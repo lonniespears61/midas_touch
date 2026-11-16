@@ -1,0 +1,83 @@
+import tempfile
+import unittest
+from pathlib import Path
+from cronkite import Collector, parse_feed
+
+SOURCE = {'id': 's', 'name': 'Test', 'status': 'reported', 'url': 'https://example.com/feed', 'relevance': 'Test relevance'}
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'state.db'
+        self.config = {'instruments': ['SPY'], 'sources': [SOURCE], 'relevance_terms': ['inflation']}
+        self.c = Collector(self.path, self.config)
+    def tearDown(self):
+        self.c.db.close()
+        self.tmp.cleanup()
+    def item(self, **changes):
+        return dict({'title': 'Test inflation report', 'url': 'https://example.com/a', 'published_at': '2026-11-16T12:00:00Z'}, **changes)
+    def test_poll_limit_survives_restart(self):
+        self.assertTrue(self.c.reserve(SOURCE, 1000))
+        self.c.db.close()
+        self.c = Collector(self.path, self.config)
+        self.assertFalse(self.c.reserve(SOURCE, 1179))
+        self.assertTrue(self.c.reserve(SOURCE, 1180))
+    def test_minimum_interval(self):
+        source = dict(SOURCE, interval_seconds=1)
+        self.assertTrue(self.c.reserve(source, 1000))
+        self.assertFalse(self.c.reserve(source, 1002))
+    def test_single_rumor_and_zero_attention_retained(self):
+        self.assertTrue(self.c.ingest(SOURCE, self.item(status='unverified', attention={'views': 0})))
+    def test_duplicate_and_tracking_url(self):
+        self.assertTrue(self.c.ingest(SOURCE, self.item()))
+        self.assertFalse(self.c.ingest(SOURCE, self.item(url='https://example.com/a?utm_source=x')))
+    def test_correction_preserved_in_same_story(self):
+        self.c.ingest(SOURCE, self.item(status='unverified'))
+        self.c.ingest(SOURCE, self.item(status='debunked', title='Correction to claim'))
+        rows = self.c.db.execute('SELECT story FROM observations').fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0], rows[1])
+    def test_attention_change_preserved(self):
+        self.c.ingest(SOURCE, self.item(attention={'views': 1}))
+        self.assertTrue(self.c.ingest(SOURCE, self.item(attention={'views': 50})))
+    def test_syndication_grouped_sources_preserved(self):
+        self.c.ingest(SOURCE, self.item())
+        self.c.ingest(dict(SOURCE, id='second'), self.item(url='https://example.org/b'))
+        self.assertEqual(self.c.db.execute('SELECT count(DISTINCT story),count(*) FROM observations').fetchone(), (1, 2))
+    def test_error_visible_and_cooldown(self):
+        def broken(url):
+            raise OSError('offline')
+        self.assertEqual(self.c.poll(SOURCE, broken)['state'], 'error')
+        self.assertEqual(self.c.poll(SOURCE, broken)['state'], 'not due')
+    def test_reversion_is_new_observation(self):
+        self.c.ingest(SOURCE, self.item(status='unverified'))
+        self.c.ingest(SOURCE, self.item(status='disputed'))
+        self.assertTrue(self.c.ingest(SOURCE, self.item(status='unverified')))
+    def test_unmatched_retained_outside_outbox(self):
+        self.c.ingest(SOURCE, self.item(title='Local entertainment awards'))
+        self.c.export(self.tmp.name)
+        self.assertEqual((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text(), '')
+        self.assertIn('Local entertainment', (Path(self.tmp.name)/'review.md').read_text())
+    def test_atom_and_missing_date(self):
+        raw = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>News</title><link href="https://example.com/a"/><summary>hello</summary></entry></feed>'
+        item = parse_feed(raw)[0]
+        self.assertIsNone(item['published_at'])
+        self.assertEqual(item['url'], 'https://example.com/a')
+    def test_rss_date(self):
+        item = parse_feed(b'<rss><channel><item><title>News</title><link>https://example.com/a</link><pubDate>Mon, 16 Nov 2026 08:00:00 -0500</pubDate></item></channel></rss>')[0]
+        self.assertEqual(item['published_at'], '2026-11-16T13:00:00+00:00')
+    def test_unsafe_xml_and_url(self):
+        with self.assertRaises(ValueError):
+            parse_feed(b'<!DOCTYPE rss><rss/>')
+        with self.assertRaises(ValueError):
+            self.c.ingest(SOURCE, self.item(url='javascript:alert(1)'))
+    def test_outbox_only_carnac(self):
+        self.c.ingest(SOURCE, self.item())
+        self.c.export(self.tmp.name)
+        import json
+        r = json.loads((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text())
+        self.assertEqual(r['destination'], 'Carnac')
+        self.assertNotIn('predicted_direction', r)
+
+if __name__ == '__main__':
+    unittest.main()

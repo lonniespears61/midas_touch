@@ -1,0 +1,224 @@
+"""Cronkite: standalone news collection and review. Python 3.11+, standard library."""
+import argparse
+import hashlib
+import html
+import json
+import re
+import sqlite3
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+BASE = Path(__file__).resolve().parent
+STATUSES = {'official', 'reported', 'unverified', 'independently corroborated', 'disputed', 'debunked'}
+
+def utc():
+    return datetime.now(timezone.utc).isoformat()
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+def clean(value):
+    return re.sub(r'\s+', ' ', html.unescape(re.sub('<[^>]+>', ' ', value or ''))).strip()
+
+def stamp(value):
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(value)
+        except (ValueError, TypeError, OverflowError):
+            return None
+    return dt.astimezone(timezone.utc).isoformat() if dt.tzinfo else None
+
+def canonical(url):
+    p = urlsplit(url)
+    if p.scheme not in ('http', 'https') or not p.netloc:
+        raise ValueError('Article URL must be HTTP(S)')
+    query = [(k, v) for k, v in parse_qsl(p.query) if not k.lower().startswith('utm_')]
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path, urlencode(query), ''))
+
+def parse_feed(raw):
+    if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():
+        raise ValueError('DTD/entity declarations are not accepted')
+    root = ET.fromstring(raw)
+    local = lambda node: node.tag.split('}')[-1]
+    if local(root) not in ('rss', 'feed', 'RDF'):
+        raise ValueError('Response is not an RSS/Atom feed')
+    result = []
+    for node in root.iter():
+        if local(node) not in ('item', 'entry'):
+            continue
+        values = {}
+        for child in node:
+            name = local(child)
+            if name == 'link' and child.get('href') and child.get('rel', 'alternate') == 'alternate':
+                values['url'] = child.get('href')
+            elif name == 'link' and child.text:
+                values['url'] = child.text.strip()
+            else:
+                values.setdefault(name, ''.join(child.itertext()))
+        result.append({'title': clean(values.get('title')), 'url': values.get('url', ''),
+                       'published_at': stamp(values.get('pubDate') or values.get('published') or values.get('date')),
+                       'source_updated_at': stamp(values.get('updated')),
+                       'raw_content_hash': hashlib.sha256(ET.tostring(node)).hexdigest(),
+                       'excerpt': clean(values.get('description') or values.get('summary') or values.get('content'))[:1200]})
+    return result
+
+class Collector:
+    def __init__(self, path, config):
+        self.config = config
+        self.db = sqlite3.connect(path, timeout=30)
+        self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS polls(source TEXT PRIMARY KEY, attempted REAL, result TEXT);
+        CREATE TABLE IF NOT EXISTS observations(id INTEGER PRIMARY KEY, story TEXT, source TEXT,
+          identity TEXT, fingerprint TEXT, observed_at TEXT, payload TEXT);
+        ''')
+
+    def reserve(self, source, now=None):
+        now = time.time() if now is None else now
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            row = self.db.execute('SELECT attempted FROM polls WHERE source=?', (source['id'],)).fetchone()
+            interval = max(180, int(source.get('interval_seconds', 180)))
+            if row and now - row[0] < interval:
+                return False
+            self.db.execute('INSERT OR REPLACE INTO polls VALUES(?,?,?)', (source['id'], now, 'in progress'))
+        return True
+
+    def ingest(self, source, item):
+        item = dict(item)
+        item['url'] = canonical(item['url'])
+        item['title'] = clean(item['title'])
+        if not item['title']:
+            raise ValueError('Missing title')
+        item['published_at'] = stamp(item.get('published_at'))
+        item['source_updated_at'] = stamp(item.get('source_updated_at'))
+        item['status'] = item.get('status', source.get('status', 'unverified'))
+        if item['status'] not in STATUSES:
+            raise ValueError('Unknown credibility status')
+        item['excerpt'] = clean(item.get('excerpt'))[:1200]
+        item.setdefault('attention', None)
+        item.setdefault('corroboration_links', [])
+        item['scope'] = self.config['instruments']
+        item.setdefault('affected_symbols', [])
+        item['relevance'] = item.get('relevance') or source['relevance']
+        text = (item['title'] + ' ' + item['excerpt']).casefold()
+        matches = [term for term in self.config.get('relevance_terms', [])
+                   if re.search(r'(?<!\w)' + re.escape(term.casefold()) + r'(?!\w)', text)]
+        eligible = source.get('always_relevant', False) or bool(matches) or source['id'] == 'manual'
+        item['relevance_status'] = 'candidate' if eligible else 'needs relevance review'
+        item['matched_terms'] = matches
+        item['affected_symbols'] = sorted(set(item['affected_symbols']) | {
+            symbol for symbol, aliases in self.config.get('symbol_aliases', {}).items()
+            if any(re.search(r'(?<!\w)' + re.escape(alias.casefold()) + r'(?!\w)', text) for alias in aliases)})
+        item['source_name'] = source['name']
+        item['source_url'] = source.get('url')
+        item['destination'] = 'Carnac' if eligible else 'review queue'
+        # Stable URL keeps corrections together. Exact same title/date can group syndication.
+        old = self.db.execute('SELECT story FROM observations WHERE identity=? LIMIT 1', (item['url'],)).fetchone()
+        key = (item['title'].casefold() + '|' + item['published_at'][:10]) if item['published_at'] else item['url']
+        story = old[0] if old else digest(key)[:20]
+        payload = json.dumps(item, sort_keys=True, ensure_ascii=False)
+        fingerprint = digest(payload)
+        with self.db:
+            previous = self.db.execute('SELECT fingerprint FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1', (source['id'], item['url'])).fetchone()
+            if previous and previous[0] == fingerprint:
+                return False
+            cur = self.db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
+                (story, source['id'], item['url'], fingerprint, utc(), payload))
+        return bool(cur.rowcount)
+
+    def poll(self, source, fetch=None):
+        if not self.reserve(source):
+            return {'source': source['name'], 'state': 'not due', 'new': 0}
+        try:
+            if fetch is None:
+                req = urllib.request.Request(source['url'], headers={'User-Agent': 'Midas-Cronkite/0.1 RSS reader'})
+                with urllib.request.urlopen(req, timeout=25) as response:
+                    raw = response.read(2_000_001)
+            else:
+                raw = fetch(source['url'])
+            if len(raw) > 2_000_000:
+                raise ValueError('Feed exceeds 2 MB limit')
+            count, invalid = 0, 0
+            for item in parse_feed(raw):
+                try:
+                    count += self.ingest(source, item)
+                except (ValueError, KeyError):
+                    invalid += 1
+            result = {'source': source['name'], 'state': 'ok' if not invalid else 'partial', 'new': count, 'invalid': invalid}
+        except Exception as error:
+            result = {'source': source['name'], 'state': 'error', 'new': 0, 'error': str(error)}
+        with self.db:
+            self.db.execute('UPDATE polls SET result=? WHERE source=?', (json.dumps(result), source['id']))
+        return result
+
+    def export(self, directory):
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        records = []
+        for row in self.db.execute('SELECT id,story,source,observed_at,fingerprint,payload FROM observations ORDER BY id'):
+            records.append(dict(observation_id=row[0], story_id=row[1], source_id=row[2], observed_at=row[3], content_hash=row[4], **json.loads(row[5])))
+        # Local outbox only; no agent or notification service is invoked.
+        (directory / 'carnac_outbox.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records if r['destination'] == 'Carnac'), encoding='utf-8')
+        groups = {}
+        for r in records:
+            groups.setdefault(r['story_id'], []).append(r)
+        lines = ['# Cronkite review', '', f'Generated: {utc()}', '',
+                 'Collected feed items, not predictions. Older feed entries are retained; publication time is shown.', '',
+                 'Coverage: starter RSS/Atom sources only. Social platforms and comprehensive company coverage are NOT connected.', '',
+                 'Relevance screening: configurable keyword candidates plus official macro feeds; unmatched items stay in the review queue. No impact ranking. Exact-title/date grouping only; paraphrases can remain separate.', '',
+                 '## Source health', '']
+        for source in self.config['sources']:
+            row = self.db.execute('SELECT result FROM polls WHERE source=?', (source['id'],)).fetchone()
+            lines.append(f"- {source['name']}: {row[0] if row else 'not checked'}")
+        lines += ['', f'## Stories ({len(groups)} groups; {len(records)} observations)', '']
+        # Review newest published stories first; no fabricated publication dates.
+        ordered = sorted(groups.values(), key=lambda g: max(r['published_at'] or '' for r in g), reverse=True)
+        for group in ordered:
+            r = group[-1]
+            lines += [f"### {r['title']}", '', f"- Routing: {r['destination']}; matched terms: {', '.join(r.get('matched_terms', [])) or 'source/manual review'}",
+                      f"- Status: {r['status']} (source attribution, not independent verification)",
+                      f"- Published: {r['published_at'] or 'unknown'} | Observed: {r['observed_at']}",
+                      f"- Potential relevance: {r['relevance']}",
+                      f"- Scope: {', '.join(r['scope'])}; affected symbols: {', '.join(r['affected_symbols']) or 'not determined'}",
+                      f"- Attention: {json.dumps(r['attention']) if r['attention'] is not None else 'not supplied'}",
+                      f"- Records: {len(group)}; unique source IDs: {len(set(x['source_id'] for x in group))} (not proof of independent origins)"]
+            for x in group:
+                lines.append(f"- [{x['source_name']}]({x['url']}) — {x['status']}; observation {x['observation_id']}")
+            lines += ['']
+        (directory / 'review.md').write_text('\n'.join(lines), encoding='utf-8')
+        return len(records)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=BASE / 'sources.json')
+    parser.add_argument('--state', type=Path, default=BASE / 'runtime' / 'cronkite.sqlite')
+    parser.add_argument('--output', type=Path, default=BASE / 'runtime')
+    parser.add_argument('--import-json', type=Path, help='Import a JSON list of supplied claims; does not poll feeds')
+    args = parser.parse_args()
+    config = json.loads(args.config.read_text(encoding='utf-8'))
+    args.state.parent.mkdir(parents=True, exist_ok=True)
+    collector = Collector(args.state, config)
+    try:
+        if args.import_json:
+            source = {'id': 'manual', 'name': 'Supplied claim', 'status': 'unverified', 'relevance': 'User-supplied candidate for review'}
+            for item in json.loads(args.import_json.read_text(encoding='utf-8')):
+                collector.ingest(source, item)
+        else:
+            for source in config['sources']:
+                if source.get('enabled', True):
+                    print(json.dumps(collector.poll(source)))
+        print(f'{collector.export(args.output)} observations; review: {args.output / "review.md"}')
+    finally:
+        collector.db.close()
+
+if __name__ == '__main__':
+    main()

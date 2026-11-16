@@ -1,0 +1,126 @@
+{
+  "instruments": [
+    "SPY"
+  ],
+  "sources": [
+    {
+      "id": "fed",
+      "name": "Federal Reserve releases",
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "status": "official",
+      "relevance": "US monetary policy, banking and financial conditions",
+      "interval_seconds": 180,
+      "always_relevant": true
+    },
+    {
+      "id": "bls-cpi",
+      "name": "BLS consumer prices",
+      "url": "https://www.bls.gov/feed/cpi.rss",
+      "status": "official",
+      "relevance": "US inflation and potential monetary-policy implications",
+      "interval_seconds": 180,
+      "always_relevant": true
+    },
+    {
+      "id": "bbc-business",
+      "name": "BBC Business",
+      "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+      "status": "reported",
+      "relevance": "Business, economic and corporate developments; broad candidate coverage",
+      "interval_seconds": 180,
+      "always_relevant": false
+    },
+    {
+      "id": "bbc-world",
+      "name": "BBC World",
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "status": "reported",
+      "relevance": "International and political developments; broad candidate coverage",
+      "interval_seconds": 180,
+      "always_relevant": false
+    }
+  ],
+  "relevance_terms": [
+    "SPY",
+    "S&P 500",
+    "Federal Reserve",
+    "Fed",
+    "inflation",
+    "interest rates",
+    "jobs",
+    "unemployment",
+    "GDP",
+    "tariff",
+    "tariffs",
+    "sanctions",
+    "war",
+    "Russia",
+    "Ukraine",
+    "China",
+    "Taiwan",
+    "oil",
+    "gas",
+    "energy",
+    "trade",
+    "earnings",
+    "stocks",
+    "bonds",
+    "Treasury",
+    "dollar",
+    "bank",
+    "banking",
+    "shutdown",
+    "cyberattack",
+    "outage",
+    "supply chain",
+    "Trump",
+    "election",
+    "Nvidia",
+    "Apple",
+    "Microsoft",
+    "Amazon",
+    "Alphabet",
+    "Google",
+    "Meta",
+    "Tesla",
+    "Broadcom",
+    "Berkshire",
+    "JPMorgan",
+    "Walmart",
+    "Exxon",
+    "merger",
+    "acquisition",
+    "regulation",
+    "recession"
+  ],
+  "symbol_aliases": {
+    "NVDA": [
+      "Nvidia"
+    ],
+    "AAPL": [
+      "Apple"
+    ],
+    "MSFT": [
+      "Microsoft"
+    ],
+    "AMZN": [
+      "Amazon"
+    ],
+    "GOOGL": [
+      "Alphabet",
+      "Google"
+    ],
+    "META": [
+      "Meta"
+    ],
+    "TSLA": [
+      "Tesla"
+    ],
+    "AVGO": [
+      "Broadcom"
+    ],
+    "JPM": [
+      "JPMorgan"
+    ]
+  }
+}
