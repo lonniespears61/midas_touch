@@ -8,4 +8,4 @@ Keep official, reported, unverified, independently corroborated, disputed and de
 
 Only Carnac receives the proposed news handoff. No direct Jones or Sherlock route. Poll enabled feeds no more frequently than every three minutes and respect longer provider limits.
 
-Current coverage is only the starter feeds in sources.json plus supplied claims. Social-platform APIs, comprehensive constituent coverage and semantic relevance assessment are not connected. The CLI is not a deployed monitoring service.
+Current coverage is only the starter feeds in sources.json plus supplied claims. A limited public Bluesky author-feed adapter is connected. Other social platforms, comprehensive constituent coverage and semantic relevance assessment are not connected. The CLI is not a deployed monitoring service.

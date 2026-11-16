@@ -13,6 +13,9 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
+from relevance import assess
+from social import parse_bluesky
+
 BASE = Path(__file__).resolve().parent
 STATUSES = {'official', 'reported', 'unverified', 'independently corroborated', 'disputed', 'debunked'}
 
@@ -108,19 +111,13 @@ class Collector:
         item.setdefault('corroboration_links', [])
         item['scope'] = self.config['instruments']
         item.setdefault('affected_symbols', [])
-        item['relevance'] = item.get('relevance') or source['relevance']
-        text = (item['title'] + ' ' + item['excerpt']).casefold()
-        matches = [term for term in self.config.get('relevance_terms', [])
-                   if re.search(r'(?<!\w)' + re.escape(term.casefold()) + r'(?!\w)', text)]
-        eligible = source.get('always_relevant', False) or bool(matches) or source['id'] == 'manual'
-        item['relevance_status'] = 'candidate' if eligible else 'needs relevance review'
-        item['matched_terms'] = matches
-        item['affected_symbols'] = sorted(set(item['affected_symbols']) | {
-            symbol for symbol, aliases in self.config.get('symbol_aliases', {}).items()
-            if any(re.search(r'(?<!\w)' + re.escape(alias.casefold()) + r'(?!\w)', text) for alias in aliases)})
+        item['relevance_status'], item['relevance'], symbols = assess(item['title'] + ' ' + item['excerpt'], source, self.config)
+        item['affected_symbols'] = sorted(set(item['affected_symbols']) | set(symbols))
+        item['rules_version'] = self.config['relevance_policy']['version']
+        eligible = item['relevance_status'] == 'candidate'
         item['source_name'] = source['name']
         item['source_url'] = source.get('url')
-        item['destination'] = 'Carnac' if eligible else 'review queue'
+        item['destination'] = 'Carnac' if eligible else ('filtered archive' if item['relevance_status'] == 'filtered' else 'review queue')
         # Stable URL keeps corrections together. Exact same title/date can group syndication.
         old = self.db.execute('SELECT story FROM observations WHERE identity=? LIMIT 1', (item['url'],)).fetchone()
         key = (item['title'].casefold() + '|' + item['published_at'][:10]) if item['published_at'] else item['url']
@@ -148,7 +145,7 @@ class Collector:
             if len(raw) > 2_000_000:
                 raise ValueError('Feed exceeds 2 MB limit')
             count, invalid = 0, 0
-            for item in parse_feed(raw):
+            for item in (parse_bluesky(raw) if source.get('kind') == 'bluesky' else parse_feed(raw)):
                 try:
                     count += self.ingest(source, item)
                 except (ValueError, KeyError):
@@ -166,15 +163,21 @@ class Collector:
         records = []
         for row in self.db.execute('SELECT id,story,source,observed_at,fingerprint,payload FROM observations ORDER BY id'):
             records.append(dict(observation_id=row[0], story_id=row[1], source_id=row[2], observed_at=row[3], content_hash=row[4], **json.loads(row[5])))
+        (directory / 'observation_history.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records), encoding='utf-8')
+        latest = {}
+        for r in records:
+            latest[(r['source_id'], r['url'])] = r
+        records = list(latest.values())
         # Local outbox only; no agent or notification service is invoked.
         (directory / 'carnac_outbox.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records if r['destination'] == 'Carnac'), encoding='utf-8')
         groups = {}
         for r in records:
-            groups.setdefault(r['story_id'], []).append(r)
+            if r['destination'] != 'filtered archive':
+                groups.setdefault(r['story_id'], []).append(r)
         lines = ['# Cronkite review', '', f'Generated: {utc()}', '',
                  'Collected feed items, not predictions. Older feed entries are retained; publication time is shown.', '',
-                 'Coverage: starter RSS/Atom sources only. Social platforms and comprehensive company coverage are NOT connected.', '',
-                 'Relevance screening: configurable keyword candidates plus official macro feeds; unmatched items stay in the review queue. No impact ranking. Exact-title/date grouping only; paraphrases can remain separate.', '',
+                 'Coverage: starter RSS/Atom feeds plus a limited Bluesky author watchlist. X, Truth Social, Reddit and comprehensive company/social coverage are NOT connected.', '',
+                 'Relevance screening: explicit US-market context plus a transmission channel, or official macro feeds. Unrelated celebrity and routine Brexit items are archived outside this report; uncertain items stay in the review queue. No impact ranking. Exact-title/date grouping only; paraphrases can remain separate.', '',
                  '## Source health', '']
         for source in self.config['sources']:
             row = self.db.execute('SELECT result FROM polls WHERE source=?', (source['id'],)).fetchone()
@@ -184,7 +187,7 @@ class Collector:
         ordered = sorted(groups.values(), key=lambda g: max(r['published_at'] or '' for r in g), reverse=True)
         for group in ordered:
             r = group[-1]
-            lines += [f"### {r['title']}", '', f"- Routing: {r['destination']}; matched terms: {', '.join(r.get('matched_terms', [])) or 'source/manual review'}",
+            lines += [f"### {r['title']}", '', f"- Routing: {r['destination']}",
                       f"- Status: {r['status']} (source attribution, not independent verification)",
                       f"- Published: {r['published_at'] or 'unknown'} | Observed: {r['observed_at']}",
                       f"- Potential relevance: {r['relevance']}",

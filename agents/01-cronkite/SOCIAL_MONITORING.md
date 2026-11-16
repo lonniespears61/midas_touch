@@ -1,7 +1,9 @@
-# Social monitoring boundary and future adapter
+# Social collection — first review stage
 
-Social reports are part of the intended mandate; live social-platform collection is not implemented in this first build. Accept supplied claims through the JSON import for review without requiring multiple sources or attention thresholds.
+Implemented: read-only Bluesky public author-feed adapter, initially bloomberg.com (including reposts). Actual ten-entry sample produced three relevance candidates; see examples/social_review.md. Future calls request at most 50 recent entries. This is a sample watchlist, not comprehensive rumor discovery. No pagination/backfill, platform-wide search, or unattended deployment is claimed.
 
-Preserve original URL, attributed title/claim, publication time if known, collection time, credibility, affected symbols if known, and available engagement counts with their measurement time. Missing metrics are unknown, not zero. Preserve corrections and changed counts as subsequent observations. Reposts are not independent corroboration. Do not label a claim verified merely because it is popular.
+Original author, post URI/URL, publication and observation times, repost attribution, linked article and engagement counts are preserved. All social claims default to unverified. Popularity never establishes truth; zero-attention and single-source claims remain eligible when relevant. Missing counts stay unknown. New counts/corrections create new observations; unchanged snapshots are deduplicated.
 
-Future adapters require authorized platform access. They must obey the persisted source polling limits and route only toward Carnac. There is no Jones input or direct Sherlock handoff. No bot classification, independent-origin inference, or comprehensive social coverage is claimed by the first version.
+Routine Brexit and unrelated celebrity coverage is archived unless a specific US-market channel is detected. Other uncertain relevance remains reviewable. No Cronkite forecasts, Jones links or Sherlock handoffs. Only a local proposed Carnac outbox is written. Prior observations remain in observation_history.jsonl; outbox uses latest eligibility so filtered corrections do not leave older candidates active.
+
+Bluesky public search returned 403 during the access check. The public author-feed endpoint succeeded; it is a different supported read operation, not a search bypass. X, Truth Social, Reddit and broad keyword discovery remain unconnected. Additional feeds/accounts require deliberate source selection; authenticated or paid services require separate setup.

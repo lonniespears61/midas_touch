@@ -9,13 +9,15 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / 'state.db'
-        self.config = {'instruments': ['SPY'], 'sources': [SOURCE], 'relevance_terms': ['inflation']}
+        import json
+        self.config = json.loads((Path(__file__).parent / 'sources.json').read_text())
+        self.config['sources'] = [SOURCE]
         self.c = Collector(self.path, self.config)
     def tearDown(self):
         self.c.db.close()
         self.tmp.cleanup()
     def item(self, **changes):
-        return dict({'title': 'Test inflation report', 'url': 'https://example.com/a', 'published_at': '2026-11-16T12:00:00Z'}, **changes)
+        return dict({'title': 'US inflation report', 'url': 'https://example.com/a', 'published_at': '2026-11-16T12:00:00Z'}, **changes)
     def test_poll_limit_survives_restart(self):
         self.assertTrue(self.c.reserve(SOURCE, 1000))
         self.c.db.close()
@@ -58,6 +60,36 @@ class Tests(unittest.TestCase):
         self.c.export(self.tmp.name)
         self.assertEqual((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text(), '')
         self.assertIn('Local entertainment', (Path(self.tmp.name)/'review.md').read_text())
+    def test_exclusion_and_exception(self):
+        from relevance import assess
+        cases = [
+            ('Brexit food trade deal agreed', 'filtered'),
+            ('Dolly Parton gets Grammy nomination', 'filtered'),
+            ('Grammy celebrity discusses Trump and trade', 'filtered'),
+            ('Brexit supply disruption hits US imports', 'candidate'),
+            ('Celebrity lawsuit cuts Nvidia profit forecast', 'candidate'),
+            ('Rumor: Federal Reserve plans rate cuts', 'candidate'),
+            ('Trump visits Russia', 'needs relevance review')]
+        for title, expected in cases:
+            with self.subTest(title=title):
+                self.assertEqual(assess(title, SOURCE, self.config)[0], expected)
+    def test_social_parse(self):
+        import json
+        from social import parse_bluesky
+        post = {'uri':'at://did:plc:test/app.bsky.feed.post/123', 'author':{'did':'did:plc:test','handle':'test.invalid'}, 'record':{'text':'Rumor: Federal Reserve rate cuts', 'createdAt':'2026-11-16T12:00:00Z'}, 'likeCount':0}
+        item = parse_bluesky(json.dumps({'feed':[{'post':post}]}).encode())[0]
+        self.assertEqual(item['attention']['likes'], 0)
+        self.assertIsNone(item['attention']['reposts'])
+        self.assertEqual(item['status'], 'unverified')
+        self.assertTrue(self.c.ingest(SOURCE, item))
+    def test_filtered_hidden_and_old_candidates_removed(self):
+        import json
+        self.c.ingest(SOURCE, self.item())
+        self.c.ingest(SOURCE, self.item(title='Brexit food deal', excerpt=''))
+        self.c.export(self.tmp.name)
+        self.assertEqual((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text(), '')
+        self.assertNotIn('### Brexit', (Path(self.tmp.name)/'review.md').read_text())
+        self.assertEqual(len((Path(self.tmp.name)/'observation_history.jsonl').read_text().splitlines()), 2)
     def test_atom_and_missing_date(self):
         raw = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>News</title><link href="https://example.com/a"/><summary>hello</summary></entry></feed>'
         item = parse_feed(raw)[0]
