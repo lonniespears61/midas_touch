@@ -45,5 +45,17 @@ class HistoricalReplayTests(unittest.TestCase):
             rows=load_candles_csv(path)
             self.assertIn("-05:00",rows[0]["timestamp"])
 
+    def test_horizon_never_crosses_session(self):
+        rows=candles(2)+[{"timestamp":"2026-11-18T14:30:00+00:00","open":120,"high":121,
+                          "low":119,"close":120,"volume":1000}]
+        result=future_outcome(rows,"2026-11-17T14:31:00Z",3)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["reason"],"same_session_horizon_not_available")
+
+    def test_multi_symbol_requires_keyed_data(self):
+        prediction={"prediction_id":"p1","input_observed_at":"2026-11-17T14:33:00Z",
+                    "symbols":["SPY","XOM"],"direction":"up"}
+        with self.assertRaises(ValueError): replay_prediction(prediction,candles(),lambda x:x)
+
 if __name__=="__main__": unittest.main()
 
