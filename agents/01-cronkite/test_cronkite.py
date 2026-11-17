@@ -73,6 +73,21 @@ class Tests(unittest.TestCase):
         for title, expected in cases:
             with self.subTest(title=title):
                 self.assertEqual(assess(title, SOURCE, self.config)[0], expected)
+    def test_event_to_market_pathways(self):
+        from relevance import assess
+        cases = [
+            ('President Trump says the war may escalate', 'candidate'),
+            ('Hot CPI report raises fears of faster rate hikes', 'candidate'),
+            ('OPEC raises crude oil production', 'candidate'),
+            ('Nvidia CEO resigns during national security investigation', 'candidate'),
+            ('Democrats seek restrictions on AI data centers', 'candidate'),
+            ('Bitcoin falls as crypto ETF outflows accelerate', 'candidate'),
+            ('FDA rejected Summit lung cancer therapy', 'needs relevance review'),
+            ('Local mayor opens a new playground', 'needs relevance review')]
+        for title, expected in cases:
+            with self.subTest(title=title):
+                self.assertEqual(assess(title, SOURCE, self.config)[0], expected)
+
     def test_social_parse(self):
         import json
         from social import parse_bluesky
