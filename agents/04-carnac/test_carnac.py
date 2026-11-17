@@ -1,7 +1,8 @@
 import json
 import unittest
+import tempfile
 from pathlib import Path
-from carnac import predict
+from carnac import predict, run
 
 RULES = json.loads((Path(__file__).parent / 'rules.json').read_text())
 
@@ -47,6 +48,26 @@ class Tests(unittest.TestCase):
     def test_direction_without_symbol_refuses_prediction(self):
         p = predict(record('Small private firm CEO resigns'), RULES)
         self.assertEqual(p['decision'], 'no-clear-prediction')
+
+    def test_government_access_restriction(self):
+        p = predict(record(
+            'Trump administration moved to limit countries from providing Chinese companies remote access to Nvidia AI chips',
+            affected_symbols=['NVDA'], status='unverified'), RULES)
+        self.assertEqual((p['decision'], p['direction']), ('prediction', 'down'))
+        self.assertIn('government_market_access_restriction', [r['rule_id'] for r in p['rules_fired']])
+
+    def test_duplicate_story_is_one_prediction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = [
+                record('Nvidia CEO resigns', story_id='same', observation_id=1, source_name='A', affected_symbols=['NVDA']),
+                record('Nvidia CEO resigns', story_id='same', observation_id=2, source_name='B', affected_symbols=['NVDA'])]
+            input_path = root / 'input.jsonl'
+            input_path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+            predictions = run(input_path, root / 'out', Path(__file__).parent / 'rules.json')
+            self.assertEqual(len(predictions), 1)
+            self.assertEqual(predictions[0]['input_record_count'], 2)
+            self.assertEqual(predictions[0]['observation_ids'], [1, 2])
 
     def test_does_not_emit_trade_instruction(self):
         p = predict(record('Hot CPI report raises fears of rate hikes'), RULES)
