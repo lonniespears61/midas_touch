@@ -19,7 +19,7 @@ def validate_order(validation_id, timestamp, order, positions, pending_order_key
     return {
         "id": validation_id, "agent": "Felix", "type": "validation",
         "timestamp": timestamp, "rules_version": rules_version,
-        "input_ids": [order.get("order_id"), risk_decision_id],
+        "input_ids": [item for item in (order.get("order_id"), risk_decision_id) if item],
         "order_id": order.get("order_id"), "valid": not errors, "errors": errors,
         "paper_only": True,
     }
