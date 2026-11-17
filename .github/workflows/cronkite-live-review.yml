@@ -1,6 +1,9 @@
 name: Cronkite live review
 
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - cronkite-first-review
