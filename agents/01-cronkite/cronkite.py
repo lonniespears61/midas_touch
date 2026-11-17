@@ -40,6 +40,35 @@ def stamp(value):
             return None
     return dt.astimezone(timezone.utc).isoformat() if dt.tzinfo else None
 
+
+def assess_freshness(item, source, policy, now=None, allow_source_update=True):
+    """Return (fresh, age_hours, window_hours, reason). None means age is unknown."""
+    windows = policy.get('freshness_hours', {'social': 3, 'breaking': 12, 'official': 24})
+    if source.get('kind') == 'bluesky' or item.get('platform'):
+        kind = 'social'
+    elif item.get('status') == 'official' or source.get('status') == 'official':
+        kind = 'official'
+    else:
+        kind = 'breaking'
+    window = float(windows[kind])
+    timestamps = [item.get('published_at')]
+    if allow_source_update:
+        timestamps.append(item.get('source_updated_at'))
+    parsed = []
+    for value in timestamps:
+        if value:
+            try:
+                parsed.append(datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(timezone.utc))
+            except ValueError:
+                pass
+    if not parsed:
+        return None, None, window, 'No trustworthy publication or update time'
+    current = now or datetime.now(timezone.utc)
+    age = max(0.0, (current - max(parsed)).total_seconds() / 3600)
+    fresh = age <= window
+    reason = f'{kind} mention is {age:.1f} hours old; limit is {window:g} hours'
+    return fresh, age, window, reason
+
 def canonical(url):
     p = urlsplit(url)
     if p.scheme not in ('http', 'https') or not p.netloc:
@@ -114,6 +143,22 @@ class Collector:
         item['relevance_status'], item['relevance'], symbols = assess(item['title'] + ' ' + item['excerpt'], source, self.config)
         item['affected_symbols'] = sorted(set(item['affected_symbols']) | set(symbols))
         item['rules_version'] = self.config['relevance_policy']['version']
+        prior = self.db.execute(
+            'SELECT payload FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1',
+            (source['id'], item['url'])).fetchone()
+        prior_hash = json.loads(prior[0]).get('raw_content_hash') if prior else None
+        allow_update = not prior_hash or item.get('raw_content_hash') != prior_hash
+        fresh, age, window, freshness_reason = assess_freshness(
+            item, source, self.config['relevance_policy'], allow_source_update=allow_update)
+        item['freshness_status'] = 'fresh' if fresh else ('expired' if fresh is False else 'unknown')
+        item['freshness_age_hours'] = round(age, 2) if age is not None else None
+        item['freshness_window_hours'] = window
+        if item['relevance_status'] == 'candidate' and fresh is False:
+            item['relevance_status'] = 'filtered'
+            item['relevance'] = freshness_reason + '; archived, not forwarded. ' + item['relevance']
+        elif item['relevance_status'] == 'candidate' and fresh is None:
+            item['relevance_status'] = 'needs relevance review'
+            item['relevance'] = freshness_reason + '; freshness must be verified. ' + item['relevance']
         eligible = item['relevance_status'] == 'candidate'
         item['source_name'] = source['name']
         item['source_url'] = source.get('url')
@@ -175,7 +220,7 @@ class Collector:
             if r['destination'] != 'filtered archive':
                 groups.setdefault(r['story_id'], []).append(r)
         lines = ['# Cronkite review', '', f'Generated: {utc()}', '',
-                 'Collected feed items, not predictions. Older feed entries are retained; publication time is shown.', '',
+                 'Collected feed items, not predictions. Expired mentions are archived; continuing events require a fresh development.', '',
                  'Coverage: starter RSS/Atom feeds plus a limited Bluesky author watchlist. X, Truth Social, Reddit and comprehensive company/social coverage are NOT connected.', '',
                  'Relevance screening: explicit US-market context plus a transmission channel, or official macro feeds. Unrelated celebrity and routine Brexit items are archived outside this report; uncertain items stay in the review queue. No impact ranking. Exact-title/date grouping only; paraphrases can remain separate.', '',
                  '## Source health', '']
@@ -190,6 +235,7 @@ class Collector:
             lines += [f"### {r['title']}", '', f"- Routing: {r['destination']}",
                       f"- Status: {r['status']} (source attribution, not independent verification)",
                       f"- Published: {r['published_at'] or 'unknown'} | Observed: {r['observed_at']}",
+                      f"- Freshness: {r.get('freshness_status', 'unknown')} ({r.get('freshness_age_hours')} hours; limit {r.get('freshness_window_hours')} hours)",
                       f"- Potential relevance: {r['relevance']}",
                       f"- Scope: {', '.join(r['scope'])}; affected symbols: {', '.join(r['affected_symbols']) or 'not determined'}",
                       f"- Attention: {json.dumps(r['attention']) if r['attention'] is not None else 'not supplied'}",
