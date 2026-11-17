@@ -10,7 +10,7 @@
       "status": "official",
       "relevance": "US monetary policy, banking and financial conditions",
       "interval_seconds": 180,
-      "always_relevant": true
+      "always_relevant": false
     },
     {
       "id": "bls-cpi",
@@ -80,7 +80,7 @@
     ]
   },
   "relevance_policy": {
-    "version": "2026-11-16.2",
+    "version": "2026-11-16.3",
     "excluded_topics": [
       "Brexit",
       "celebrity",
@@ -88,8 +88,8 @@
       "Grammys",
       "Oscars",
       "Dolly Parton",
-      "G\u00e9rard Depardieu",
-      "Rosal\u00eda"
+      "Gérard Depardieu",
+      "Rosalía"
     ],
     "us_context": [
       "US",
@@ -144,6 +144,172 @@
       "regulation",
       "antitrust",
       "lawsuit"
-    ]
+    ],
+    "trigger_classes": {
+      "geopolitics_military": {
+        "terms": [
+          "war",
+          "military strike",
+          "airstrike",
+          "missile",
+          "invasion",
+          "ceasefire",
+          "peace talks",
+          "troops",
+          "blockade",
+          "Strait of Hormuz",
+          "nuclear threat"
+        ],
+        "pathway": "geopolitics → energy, shipping, inflation, defense and risk sentiment"
+      },
+      "government_elections": {
+        "terms": [
+          "election",
+          "midterm",
+          "Congress",
+          "White House",
+          "president said",
+          "administration announced",
+          "executive order",
+          "government spending",
+          "tax plan"
+        ],
+        "pathway": "government policy → regulation, taxes, spending and sector expectations"
+      },
+      "inflation_economic_data": {
+        "terms": [
+          "CPI",
+          "consumer prices",
+          "PPI",
+          "producer prices",
+          "retail sales",
+          "industrial production",
+          "GDP",
+          "payrolls",
+          "jobless claims",
+          "economic growth"
+        ],
+        "pathway": "economic data → growth and inflation expectations"
+      },
+      "fed_interest_rates": {
+        "terms": [
+          "FOMC",
+          "Federal Reserve",
+          "Fed Chair",
+          "rate hike",
+          "rate cut",
+          "interest rates",
+          "monetary policy",
+          "Treasury yields"
+        ],
+        "pathway": "Fed and rates → borrowing costs and equity valuations"
+      },
+      "energy_commodities": {
+        "terms": [
+          "crude oil",
+          "Brent",
+          "WTI",
+          "OPEC",
+          "oil inventory",
+          "natural gas",
+          "copper",
+          "gold prices",
+          "energy supply"
+        ],
+        "pathway": "commodities → inflation, producers and input costs"
+      },
+      "trade_exports": {
+        "terms": [
+          "tariff",
+          "tariffs",
+          "trade talks",
+          "trade deal",
+          "export controls",
+          "export ban",
+          "chip restrictions",
+          "sanctions",
+          "imports",
+          "exports"
+        ],
+        "pathway": "trade policy → access, costs, supply chains and corporate revenue"
+      },
+      "leadership_legal_crisis": {
+        "terms": [
+          "CEO resigns",
+          "CEO resigned",
+          "chief executive resigns",
+          "leadership crisis",
+          "fraud investigation",
+          "national security investigation",
+          "indicted",
+          "criminal investigation"
+        ],
+        "pathway": "major-company leadership or legal crisis → company, sector and index confidence"
+      },
+      "earnings_financing": {
+        "terms": [
+          "earnings",
+          "revenue",
+          "profit",
+          "guidance",
+          "IPO",
+          "initial public offering",
+          "debt sale",
+          "refinancing",
+          "bankruptcy",
+          "merger",
+          "acquisition"
+        ],
+        "pathway": "earnings and financing → company valuation, peers and sector sentiment"
+      },
+      "technology_ai_investment": {
+        "terms": [
+          "artificial intelligence",
+          "AI chips",
+          "data center",
+          "data centers",
+          "capital spending",
+          "capital expenditure",
+          "AI valuation",
+          "AI bubble",
+          "cloud spending"
+        ],
+        "pathway": "AI investment → chips, cloud, power, financing and index concentration"
+      },
+      "regulatory_decisions": {
+        "terms": [
+          "FDA approval",
+          "FDA rejected",
+          "antitrust",
+          "regulatory approval",
+          "new regulation",
+          "regulatory restrictions",
+          "court ruling"
+        ],
+        "pathway": "regulatory action → product access, costs and industry structure"
+      },
+      "outages_operational_failures": {
+        "terms": [
+          "global outage",
+          "nationwide outage",
+          "ground stop",
+          "cyberattack",
+          "production halt",
+          "factory shutdown",
+          "recall"
+        ],
+        "pathway": "operational failure → lost output, liability and connected companies"
+      },
+      "crypto_risk": {
+        "terms": [
+          "Bitcoin",
+          "cryptocurrency",
+          "crypto ETF",
+          "crypto outflows",
+          "stablecoin"
+        ],
+        "pathway": "digital assets → crypto-linked equities and broad risk appetite"
+      }
+    }
   }
 }
