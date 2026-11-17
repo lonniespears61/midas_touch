@@ -10,6 +10,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / 'state.db'
+        self.published = datetime.now(timezone.utc).isoformat()
         import json
         self.config = json.loads((Path(__file__).parent / 'sources.json').read_text())
         self.config['sources'] = [SOURCE]
@@ -18,7 +19,7 @@ class Tests(unittest.TestCase):
         self.c.db.close()
         self.tmp.cleanup()
     def item(self, **changes):
-        return dict({'title': 'US inflation report', 'url': 'https://example.com/a', 'published_at': datetime.now(timezone.utc).isoformat()}, **changes)
+        return dict({'title': 'US inflation report', 'url': 'https://example.com/a', 'published_at': self.published}, **changes)
     def test_poll_limit_survives_restart(self):
         self.assertTrue(self.c.reserve(SOURCE, 1000))
         self.c.db.close()
