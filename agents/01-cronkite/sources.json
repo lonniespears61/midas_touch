@@ -80,7 +80,7 @@
     ]
   },
   "relevance_policy": {
-    "version": "2026-11-16.3",
+    "version": "2026-11-16.4",
     "excluded_topics": [
       "Brexit",
       "celebrity",
@@ -315,6 +315,12 @@
         ],
         "pathway": "digital assets → crypto-linked equities and broad risk appetite"
       }
-    }
+    },
+    "freshness_hours": {
+      "social": 3,
+      "breaking": 12,
+      "official": 24
+    },
+    "freshness_rule": "Expire mentions, not continuing events. A newer source update can refresh an old article only when its content changes."
   }
 }
