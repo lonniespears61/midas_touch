@@ -16,7 +16,8 @@ def payload():
             {"id":"t-2","joe_decision_id":"d-2","prediction_id":"p-2","jones_observation_ids":["j3"],"mode":"paper","status":"closed","gross_pnl":-6,"fees":0.25},
             {"id":"t-3","joe_decision_id":"d-3","jones_observation_ids":["j4"],"mode":"paper","status":"open"}],
         "suggested_rules":[{"change_id":"change-1","rule":"Fixture paper rule","evidence":"One fixture pattern.",
-            "evidence_ids":["p-1","t-1"],"test_result":"passed"}]}
+            "evidence_ids":["p-1","t-1"],"holdout_test":{"minimum_sample":3,
+            "baseline_true_net":[-2,1,-1],"candidate_true_net":[1,2,1]}}]}
 
 class BenTests(unittest.TestCase):
     def test_ben_scores_direction_from_prices(self):
@@ -56,7 +57,7 @@ class BenTests(unittest.TestCase):
         rows=audit(data)["input_output_evaluation"]["combination_results"]
         self.assertEqual(len(rows),7)
         triple=next(r for r in rows if len(r["signal_ids"])==3)
-        self.assertEqual(triple["total_true_net"],8.0)
+        self.assertEqual(triple["associated_total_true_net_non_additive"],8.0)
 
     def test_all_wins_and_all_losses_have_expectancy(self):
         data=payload(); data["trades"]=[data["trades"][0]]; data["suggested_rules"]=[]
@@ -73,7 +74,7 @@ class BenTests(unittest.TestCase):
         self.assertEqual(change["acknowledgment"],"pending"); self.assertIn("change-1",render(audit(payload())))
 
     def test_rule_change_requires_passed_test_and_known_evidence(self):
-        data=payload(); data["suggested_rules"][0]["test_result"]="failed"
+        data=payload(); data["suggested_rules"][0]["holdout_test"]["candidate_true_net"]=[-3,-2,-1]
         with self.assertRaises(ValueError): audit(data)
         data=payload(); data["suggested_rules"][0]["evidence_ids"]=["unknown"]
         with self.assertRaises(ValueError): audit(data)

@@ -28,8 +28,9 @@ class EvaluationTests(unittest.TestCase):
         ])
         war = next(r for r in rows if r["signal_ids"] == ["war"])
         pair = next(r for r in rows if r["signal_ids"] == ["rumor","war"])
-        self.assertEqual(war["total_true_net"], 6.0)
-        self.assertEqual(pair["total_true_net"], 8.0)
+        self.assertEqual(war["associated_total_true_net_non_additive"], 6.0)
+        self.assertEqual(pair["associated_total_true_net_non_additive"], 8.0)
+        self.assertIsNotNone(pair["conditional_lift"])
 
     def test_actual_and_pending_costs(self):
         total, pending = total_actual_cost([

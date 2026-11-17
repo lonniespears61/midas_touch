@@ -24,9 +24,13 @@ def carnac_records(predictions):
         parents=[f"cronkite:{value}" for value in item.get("observation_ids",[]) if value is not None]
         rows.append({
             "id":item["prediction_id"], "agent":"Carnac", "type":"output",
-            "timestamp":item["input_observed_at"], "rules_version":item["rules_version"],
+            "timestamp":item.get("predicted_at") or item.get("created_at") or item["input_observed_at"],
+            "rules_version":item["rules_version"],
             "input_ids":parents, "decision":item["decision"], "direction":item["direction"],
-            "confidence":item["confidence"], "rule_ids":[r["rule_id"] for r in item.get("rules_fired",[])],
+            "confidence":item["confidence"], "confidence_kind":item.get("confidence_kind", "heuristic_evidence_score"),
+            "input_observed_at":item["input_observed_at"],
+            "signal_age_seconds":item.get("signal_age_seconds"),
+            "rule_ids":[r["rule_id"] for r in item.get("rules_fired",[])],
         })
     return rows
 

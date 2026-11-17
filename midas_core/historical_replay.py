@@ -1,6 +1,6 @@
-"""No-lookahead historical prediction replay for Midas."""
+"""No-lookahead, market-session-aware historical replay for Midas."""
 import csv
-from datetime import datetime, timedelta
+from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -34,19 +34,35 @@ def split_at(candles, observed_at, lookback=1000):
     return past[-lookback:],future
 
 
+def _same_session_rows(candles, observed_at, market_zone="America/New_York",
+                       session_open=time(9, 30), session_close=time(16, 0)):
+    """Return regular-session rows from the prediction's ET trading date."""
+    zone = ZoneInfo(market_zone)
+    cutoff = parse_timestamp(observed_at).astimezone(zone)
+    rows = []
+    for row in candles:
+        stamp = parse_timestamp(row["timestamp"]).astimezone(zone)
+        if stamp.date() == cutoff.date() and session_open <= stamp.time() <= session_close:
+            rows.append(row)
+    return rows
+
+
 def future_outcome(candles, observed_at, horizon_minutes):
     cutoff=parse_timestamp(observed_at)
-    past,future=split_at(candles,observed_at)
+    session = _same_session_rows(candles, observed_at)
+    past=[row for row in session if parse_timestamp(row["timestamp"]) <= cutoff]
+    future=[row for row in session if parse_timestamp(row["timestamp"]) > cutoff]
     if not past:
         return {"complete":False,"reason":"no_start_price"}
-    target=cutoff+timedelta(minutes=horizon_minutes)
-    eligible=[row for row in future if parse_timestamp(row["timestamp"]) >= target]
-    if not eligible:
-        return {"complete":False,"reason":"horizon_not_available"}
-    start=float(past[-1]["close"]); end=float(eligible[0]["close"])
+    # Horizons are completed market bars, not wall-clock minutes. This prevents
+    # an intraday prediction from silently using an overnight/weekend gap.
+    if len(future) < horizon_minutes:
+        return {"complete":False,"reason":"same_session_horizon_not_available"}
+    ending = future[horizon_minutes - 1]
+    start=float(past[-1]["close"]); end=float(ending["close"])
     return {
         "complete":True, "horizon_minutes":horizon_minutes,
-        "start_timestamp":past[-1]["timestamp"], "end_timestamp":eligible[0]["timestamp"],
+        "start_timestamp":past[-1]["timestamp"], "end_timestamp":ending["timestamp"],
         "start_price":start, "end_price":end,
         "move_percent":round((end-start)/start*100,6),
     }
@@ -57,18 +73,36 @@ def replay_prediction(prediction, candles, analyze_jones, horizons=(1,3,5,15,30,
     past,_=split_at(candles,observed_at)
     if not past:
         raise ValueError("prediction has no market data available before it")
-    report=analyze_jones({
-        "symbol":prediction["symbols"][0],
-        "candles":past,
-        "market_status":"historical replay",
-        "source":"historical CSV",
-        "warnings":["Replay uses only candles timestamped at or before the prediction input time."],
-    })
-    outcomes=[future_outcome(candles,observed_at,horizon) for horizon in horizons]
-    completed=[row for row in outcomes if row["complete"]]
-    direction=prediction.get("direction")
-    for row in completed:
-        move=row["move_percent"]
-        row["direction_successful"]=(direction=="up" and move>0) or (direction=="down" and move<0)
-    return {"prediction_id":prediction["prediction_id"],"jones_report":report,"outcomes":outcomes}
+    symbols = prediction.get("symbols") or []
+    if not symbols:
+        raise ValueError("prediction has no symbols")
+    # Backward-compatible single candle stream; callers evaluating several
+    # symbols must provide {symbol: candles} so no arbitrary first symbol wins.
+    candle_sets = candles if isinstance(candles, dict) else {symbols[0]: candles}
+    if len(symbols) > 1 and not isinstance(candles, dict):
+        raise ValueError("multi-symbol predictions require candles keyed by symbol")
+    results = {}
+    for symbol in symbols:
+        symbol_candles = candle_sets.get(symbol)
+        if not symbol_candles:
+            results[symbol] = {"complete": False, "reason": "symbol_data_unavailable"}
+            continue
+        symbol_past,_=split_at(symbol_candles,observed_at)
+        if not symbol_past:
+            results[symbol] = {"complete": False, "reason": "no_market_data_before_prediction"}
+            continue
+        report=analyze_jones({
+            "symbol":symbol, "candles":symbol_past,
+            "market_status":"historical replay", "source":"historical CSV",
+            "warnings":["Replay uses only candles timestamped at or before the prediction input time."],
+        })
+        outcomes=[future_outcome(symbol_candles,observed_at,horizon) for horizon in horizons]
+        direction=prediction.get("direction")
+        for row in (x for x in outcomes if x["complete"]):
+            move=row["move_percent"]
+            row["direction_successful"]=(direction=="up" and move>0) or (direction=="down" and move<0)
+        results[symbol] = {"complete": True, "jones_report": report, "outcomes": outcomes}
+    first = results[symbols[0]]
+    return {"prediction_id":prediction["prediction_id"], "symbol_results":results,
+            "jones_report":first.get("jones_report"), "outcomes":first.get("outcomes", [])}
 
