@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-16.1",
+  "version": "2026-11-16.2",
   "principles": [
     "Predict only from Cronkite candidate records.",
     "Show every rule that affected the result.",
@@ -130,6 +130,20 @@
         "crypto selloff"
       ],
       "reason": "Crypto stress can weaken crypto-linked equities and risk appetite."
+    },
+    {
+      "id": "government_market_access_restriction",
+      "direction": "down",
+      "terms": [
+        "limit access",
+        "limits access",
+        "restrict access",
+        "restricts access",
+        "remote access restrictions",
+        "barred from selling",
+        "blocked from selling"
+      ],
+      "reason": "Government restrictions on access to products, customers or export markets can reduce company revenue and sector demand."
     }
   ],
   "systemic_terms": [
@@ -163,7 +177,10 @@
     "export ban",
     "ceo resigns",
     "bankruptcy",
-    "global outage"
+    "global outage",
+    "limit access",
+    "restrict access",
+    "remote access restrictions"
   ],
   "review_confidence_cap": 80
 }
