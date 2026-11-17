@@ -1,7 +1,8 @@
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from cronkite import Collector, parse_feed
+from cronkite import Collector, parse_feed, assess_freshness
 
 SOURCE = {'id': 's', 'name': 'Test', 'status': 'reported', 'url': 'https://example.com/feed', 'relevance': 'Test relevance'}
 
@@ -17,7 +18,7 @@ class Tests(unittest.TestCase):
         self.c.db.close()
         self.tmp.cleanup()
     def item(self, **changes):
-        return dict({'title': 'US inflation report', 'url': 'https://example.com/a', 'published_at': '2026-11-16T12:00:00Z'}, **changes)
+        return dict({'title': 'US inflation report', 'url': 'https://example.com/a', 'published_at': datetime.now(timezone.utc).isoformat()}, **changes)
     def test_poll_limit_survives_restart(self):
         self.assertTrue(self.c.reserve(SOURCE, 1000))
         self.c.db.close()
@@ -88,10 +89,31 @@ class Tests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(assess(title, SOURCE, self.config)[0], expected)
 
+    def test_approved_freshness_windows(self):
+        now = datetime(2026, 11, 17, 3, 0, tzinfo=timezone.utc)
+        policy = self.config['relevance_policy']
+        def at(hours):
+            return (now - timedelta(hours=hours)).isoformat()
+        cases = [
+            ({'published_at': at(2.9), 'status': 'unverified', 'platform': 'Bluesky'}, SOURCE, True, 3),
+            ({'published_at': at(3.1), 'status': 'unverified', 'platform': 'Bluesky'}, SOURCE, False, 3),
+            ({'published_at': at(11.9), 'status': 'reported'}, SOURCE, True, 12),
+            ({'published_at': at(12.1), 'status': 'reported'}, SOURCE, False, 12),
+            ({'published_at': at(23.9), 'status': 'official'}, dict(SOURCE, status='official'), True, 24),
+            ({'published_at': at(24.1), 'status': 'official'}, dict(SOURCE, status='official'), False, 24)]
+        for item, source, expected, window in cases:
+            with self.subTest(item=item):
+                fresh, _, actual_window, _ = assess_freshness(item, source, policy, now=now)
+                self.assertEqual(fresh, expected)
+                self.assertEqual(actual_window, window)
+        old_updated = {'published_at': at(48), 'source_updated_at': at(1), 'status': 'reported'}
+        self.assertTrue(assess_freshness(old_updated, SOURCE, policy, now=now, allow_source_update=True)[0])
+        self.assertFalse(assess_freshness(old_updated, SOURCE, policy, now=now, allow_source_update=False)[0])
+
     def test_social_parse(self):
         import json
         from social import parse_bluesky
-        post = {'uri':'at://did:plc:test/app.bsky.feed.post/123', 'author':{'did':'did:plc:test','handle':'test.invalid'}, 'record':{'text':'Rumor: Federal Reserve rate cuts', 'createdAt':'2026-11-16T12:00:00Z'}, 'likeCount':0}
+        post = {'uri':'at://did:plc:test/app.bsky.feed.post/123', 'author':{'did':'did:plc:test','handle':'test.invalid'}, 'record':{'text':'Rumor: Federal Reserve rate cuts', 'createdAt':datetime.now(timezone.utc).isoformat()}, 'likeCount':0}
         item = parse_bluesky(json.dumps({'feed':[{'post':post}]}).encode())[0]
         self.assertEqual(item['attention']['likes'], 0)
         self.assertIsNone(item['attention']['reposts'])
