@@ -1,12 +1,11 @@
 # 03 Warren — Risk manager
 
-Status: agreed design / folder scaffold, not a deployed agent.
+Status: deterministic paper-only risk skeleton using the recorded baseline; unresolved policies remain open.
 
-## Responsibilities
-Assess exposure, sizing and loss limits independently. Return risk decisions with reasons. Earlier repository design records a $500 paper account and 20% maximum single-trade cost including fees; implementation must reconcile these with current equity and aggregate risk policy.
+## Current implementation
+
+`risk.py` enforces positive account values, the recorded 20% maximum proposed cost per trade and total commitments within equity. It emits a versioned risk-decision record linked to Joe. Current equity defaults are never invented.
 
 ## Boundaries
-Administrative contract/quantity/duplicate checks belong to Felix. Closing-order approval routing remains an explicit open decision; do not silently remove the existing approval requirement.
 
-## Name origin
-Warren Buffett; association recorded in earlier design discussion.
+Administrative checks belong to Felix. Closing-order approval routing, aggregate loss/exposure rules and exit policy remain open and must fail closed until decided.
