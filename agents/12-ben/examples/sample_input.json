@@ -4,7 +4,7 @@
   "actual_trading_days_in_month": 21,
   "trading_days_covered": 1,
   "monthly_operating_cost": 20.59,
-  "daily_true_net_target": 10.0,
+  "daily_true_net_target": 10,
   "prediction_evaluations": [
     {
       "carnac": {
@@ -15,14 +15,21 @@
         "direction": "up",
         "magnitude": "medium",
         "horizon": "minutes-to-hours",
-        "rules_fired": [{"rule_id": "easier_rates"}]
+        "rules_fired": [
+          {
+            "rule_id": "easier_rates"
+          }
+        ]
       },
       "market_outcome": {
         "horizon_complete": true,
         "invalidated": false,
-        "start_price": 600.00,
-        "end_price": 603.00,
-        "jones_observation_ids": ["jones-1", "jones-2"]
+        "start_price": 600,
+        "end_price": 603,
+        "jones_observation_ids": [
+          "jones-1",
+          "jones-2"
+        ]
       }
     },
     {
@@ -34,23 +41,81 @@
         "direction": "down",
         "magnitude": "high",
         "horizon": "minutes-to-hours",
-        "rules_fired": [{"rule_id": "escalation"}]
+        "rules_fired": [
+          {
+            "rule_id": "escalation"
+          }
+        ]
       },
       "market_outcome": {
         "horizon_complete": true,
         "invalidated": false,
-        "start_price": 603.00,
-        "end_price": 604.00,
-        "jones_observation_ids": ["jones-3", "jones-4"]
+        "start_price": 603,
+        "end_price": 604,
+        "jones_observation_ids": [
+          "jones-3",
+          "jones-4"
+        ]
       }
     }
   ],
   "trades": [
-    {"id":"trade-1","joe_decision_id":"decision-1","prediction_id":"prediction-1","jones_observation_ids":["jones-2"],"mode":"paper","status":"closed","gross_pnl":16.0,"fees":0.25},
-    {"id":"trade-2","joe_decision_id":"decision-2","prediction_id":"prediction-2","jones_observation_ids":["jones-4"],"mode":"paper","status":"closed","gross_pnl":-6.0,"fees":0.25},
-    {"id":"trade-3","joe_decision_id":"decision-3","jones_observation_ids":["jones-5"],"mode":"paper","status":"open"}
+    {
+      "id": "trade-1",
+      "joe_decision_id": "decision-1",
+      "prediction_id": "prediction-1",
+      "jones_observation_ids": [
+        "jones-2"
+      ],
+      "mode": "paper",
+      "status": "closed",
+      "gross_pnl": 16,
+      "fees": 0.25
+    },
+    {
+      "id": "trade-2",
+      "joe_decision_id": "decision-2",
+      "prediction_id": "prediction-2",
+      "jones_observation_ids": [
+        "jones-4"
+      ],
+      "mode": "paper",
+      "status": "closed",
+      "gross_pnl": -6,
+      "fees": 0.25
+    },
+    {
+      "id": "trade-3",
+      "joe_decision_id": "decision-3",
+      "jones_observation_ids": [
+        "jones-5"
+      ],
+      "mode": "paper",
+      "status": "open"
+    }
   ],
   "suggested_rules": [
-    {"change_id":"change-1","rule":"Fixture paper rule: flag conflicts for later analysis.","evidence":"Fixture-only passed test; not real performance evidence.","evidence_ids":["prediction-1","trade-1"],"test_result":"passed"}
+    {
+      "change_id": "change-1",
+      "rule": "Fixture paper rule: flag conflicts for later analysis.",
+      "evidence": "Fixture-only passed test; not real performance evidence.",
+      "evidence_ids": [
+        "prediction-1",
+        "trade-1"
+      ],
+      "holdout_test": {
+        "minimum_sample": 3,
+        "baseline_true_net": [
+          -2,
+          1,
+          -1
+        ],
+        "candidate_true_net": [
+          1,
+          2,
+          1
+        ]
+      }
+    }
   ]
 }
