@@ -1,0 +1,31 @@
+name: Ben performance review
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ben-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Ben
+        run: python -m unittest discover -s agents/12-ben -p "test_*.py" -v
+      - name: Generate fixture review
+        run: python agents/12-ben/ben.py --input agents/12-ben/examples/sample_input.json --output agents/12-ben/runtime
+      - name: Show review
+        run: sed -n '1,160p' agents/12-ben/runtime/review.md
+      - name: Upload review
+        uses: actions/upload-artifact@v4
+        with:
+          name: ben-first-review
+          path: |
+            agents/12-ben/runtime/review.md
+            agents/12-ben/runtime/ben_report.json
+          retention-days: 14
