@@ -1,41 +1,22 @@
 # 12 Ben — Performance auditor
 
-Status: deterministic paper-performance review implementation; not a deployed background agent.
-
-## Responsibilities
-
-Ben independently scores completed Carnac predictions from recorded market prices, audits Joe decisions and trades, preserves the evidence chain, and reports process quality. Prediction accuracy, Joe decision outcomes and trade profitability remain separate measurements.
-
-Ben reports trading profit separately from true net profit after the approved fixed operating cost and actual transaction fees. Paper and live performance are never combined. The approved financial definitions and initial $10 true-net-per-trading-day objective are recorded in [the financial-performance baseline](../../docs/FINANCIAL_PERFORMANCE_BASELINE.md).
+Status: deterministic paper-performance evaluator; not a deployed background agent.
 
 ## Current implementation
 
-`ben.py` accepts Carnac prediction records, completed market outcomes, Joe decision IDs, Jones observation IDs and trade records. It calculates directional prediction success from start and end prices rather than accepting a supplied success label. Carnac's current categorical magnitude labels are reported as `not-assessable` until Carnac emits a numeric target or range.
+Ben independently scores completed Carnac direction predictions from recorded market prices, audits Joe decisions and trades, and preserves lineage. It validates the shared input/output record, aggregates every observed single, pair and triple signal combination by final true-net result, and keeps prediction accuracy, decision outcome and trade profitability separate.
 
-Closed trades require gross realized P/L and actual fees. Open trades are counted but excluded from realized performance. Monthly operating cost is allocated across the actual exchange trading days covered and reconciles to one monthly deduction rather than one deduction per trade. Expectancy remains valid for all-win and all-loss samples.
+True net deducts trade fees, allocated fixed operating cost and actual incremental costs. Unknown costs remain pending rather than becoming zero. Paper and live records cannot mix.
 
-The report preserves linkage from Carnac's prediction and rules version through Jones observations and Joe's decision to the resulting trade. A rule change must cite known evidence and have a passed test. It then becomes active immediately for **paper evaluation**, with acknowledgment recorded as pending. Acknowledgment is not approval. Ben has no authority to change live-money rules automatically.
+Retention logic protects open dependencies, incomplete evaluations, active-rule evidence and rollback evidence. Expired useful detail is summarized; expired detail with no learned value is eligible for deletion.
 
-From the repository root:
+A rule change must cite known evidence and pass its test. It then becomes active immediately for paper evaluation with acknowledgment pending. It cannot change live-money rules automatically.
 
-```sh
-python -m unittest discover -s agents/12-ben -p "test_*.py" -v
-python agents/12-ben/ben.py \
-  --input agents/12-ben/examples/sample_input.json \
-  --output agents/12-ben/runtime
-```
-
-The bundled input and report are fixtures, not trading results.
+See [the shared evaluation record](../../docs/EVALUATION_RECORD.md) and [financial baseline](../../docs/FINANCIAL_PERFORMANCE_BASELINE.md).
 
 ## Boundaries
 
-- Audit only; no trade decision, risk approval or order access.
-- Passed, evidenced rule changes may activate automatically only for paper evaluation.
-- Live-money rules, risk policy, cost assumptions and profit targets cannot change automatically.
-- Paper and live performance are never combined.
-- No success claim before completed paper evidence supports it.
-- Retention details and the minimum evaluation sample remain open.
-
-## Name origin
-
-Benjamin Franklin; association recorded in earlier design discussion.
+- Audit and paper-rule evaluation only; no trade decision or order access.
+- No causal claim is required: usefulness is measured by future predictive and true-net results.
+- Only information available before the decision or movement may be evaluated as an input.
+- Larger combinations require recurrence; absent combinations are not brute-forced.
