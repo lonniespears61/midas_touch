@@ -18,7 +18,8 @@ def predict(record, rules):
     fired = []
     for rule in rules['direction_rules']:
         matched = [term for term in rule['terms'] if contains(text, term)]
-        if matched:
+        required = rule.get('required_terms', [])
+        if matched and all(contains(text, term) for term in required):
             fired.append({
                 'rule_id': rule['id'], 'direction': rule['direction'],
                 'matched_terms': matched, 'reason': rule['reason']
@@ -77,6 +78,8 @@ def predict(record, rules):
         'rules_version': rules['version'],
         'story_id': record.get('story_id'),
         'observation_id': record.get('observation_id'),
+        'observation_ids': record.get('observation_ids', [record.get('observation_id')]),
+        'input_record_count': record.get('record_count', 1),
         'title': record.get('title'),
         'source_name': record.get('source_name'),
         'source_status': record.get('status'),
@@ -97,7 +100,27 @@ def predict(record, rules):
 def run(input_path, output_dir, rules_path):
     rules = json.loads(Path(rules_path).read_text(encoding='utf-8'))
     records = [json.loads(line) for line in Path(input_path).read_text(encoding='utf-8').splitlines() if line.strip()]
-    predictions = [predict(record, rules) for record in records if record.get('destination') == 'Carnac']
+    candidates = [record for record in records if record.get('destination') == 'Carnac']
+    grouped = {}
+    for record in candidates:
+        key = record.get('story_id') or record.get('content_hash') or record.get('url')
+        grouped.setdefault(key, []).append(record)
+    consolidated = []
+    for group in grouped.values():
+        primary = max(group, key=lambda record: record.get('observed_at') or '')
+        primary = dict(primary)
+        primary['affected_symbols'] = sorted({
+            symbol for record in group for symbol in (record.get('affected_symbols') or [])
+        })
+        primary['source_name'] = '; '.join(sorted({
+            record.get('source_name', 'unknown') for record in group
+        }))
+        primary['observation_ids'] = sorted({
+            record.get('observation_id') for record in group if record.get('observation_id') is not None
+        })
+        primary['record_count'] = len(group)
+        consolidated.append(primary)
+    predictions = [predict(record, rules) for record in consolidated]
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / 'predictions.jsonl').write_text(
