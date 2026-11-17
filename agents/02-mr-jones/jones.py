@@ -6,6 +6,8 @@ import statistics
 from datetime import datetime
 from pathlib import Path
 
+from boaz_candidates import measure as measure_boaz_candidates
+
 BASE = Path(__file__).resolve().parent
 TIMEFRAMES = (1, 3, 5)
 
@@ -46,6 +48,8 @@ def resample(candles, minutes):
         groups.append(group)
     result = []
     for rows in groups:
+        if minutes > 1 and len(rows) < minutes:
+            continue  # BOAZ lesson: never evaluate an unfinished larger-timeframe bar
         result.append({
             'timestamp': rows[0]['timestamp'],
             'open': rows[0]['open'],
@@ -99,6 +103,8 @@ def analyze_timeframe(candles, minutes):
     average_volume = sum(comparison) / len(comparison) if comparison else None
     relative_volume = volumes[-1] / average_volume if average_volume else None
 
+    boaz_candidates = measure_boaz_candidates(bars, vwap)
+
     return {
         'timeframe_minutes': minutes,
         'bars': len(bars),
@@ -108,6 +114,7 @@ def analyze_timeframe(candles, minutes):
         'vwap': round(vwap, 6) if vwap is not None else None,
         'position_vs_vwap': 'above' if vwap is not None and last_close > vwap else ('below' if vwap is not None and last_close < vwap else 'at-or-unknown'),
         'relative_volume': round(relative_volume, 4) if relative_volume is not None else None,
+        'boaz_candidates': boaz_candidates,
         'support': support,
         'resistance': resistance,
         'level_behavior': level_behavior,

@@ -56,6 +56,16 @@ class Tests(unittest.TestCase):
         self.assertTrue(forbidden.isdisjoint(report))
         self.assertEqual(report['mode'], 'read-only observation')
 
+    def test_boaz_candidates_are_measurements_not_rules(self):
+        report = analyze(self.payload(candles(240)))
+        for view in report['timeframes']:
+            candidate = view['boaz_candidates']
+            self.assertTrue(candidate['candidate_only'])
+            self.assertIn('votes', candidate)
+
+    def test_unfinished_larger_bar_is_excluded(self):
+        self.assertEqual(len(resample(candles(31), 5)), 6)
+
     def test_invalid_candles_rejected(self):
         rows = candles(2)
         rows[1]['timestamp'] = rows[0]['timestamp']

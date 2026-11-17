@@ -17,3 +17,7 @@ Send hypotheses toward Trader Joe only after this development gate is approved. 
 
 ## Name origin
 Carnac the Magnificent, Johnny Carson's psychic character; confirmed in earlier discussion.
+
+## BOAZ review boundary
+
+BOAZ's price indicators belong to Mr. Jones, not Carnac. Carnac remains news-based and independent of Jones. Midas adopts BOAZ's discipline of learning on earlier data and testing on unseen data through Ben, but does not copy BOAZ's technical votes or fixed confidence weights into Carnac.
