@@ -1,0 +1,160 @@
+"""Ben: deterministic Midas prediction and paper-performance auditor."""
+import argparse
+import json
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+DEFAULT_MONTHLY_COST = 20.59
+DEFAULT_DAILY_TARGET = 10.0
+
+def money(value): return round(float(value) + 0.0, 2)
+
+def score_prediction(item):
+    prediction, outcome = item["carnac"], item["market_outcome"]
+    result = {
+        "prediction_id": prediction["prediction_id"],
+        "rules_version": prediction["rules_version"],
+        "rule_ids": [rule["rule_id"] for rule in prediction.get("rules_fired", [])],
+        "story_id": prediction.get("story_id"),
+        "jones_observation_ids": outcome.get("jones_observation_ids", []),
+        "predicted_direction": prediction["direction"],
+        "predicted_magnitude": prediction.get("magnitude", "unknown"),
+        "predicted_horizon": prediction.get("horizon", "unknown"),
+        "observed_move_percent": None,
+        "direction_outcome": "pending",
+        "magnitude_outcome": "not-assessable",
+    }
+    if prediction["decision"] != "prediction":
+        result["direction_outcome"] = "abstention"
+    elif outcome.get("invalidated"):
+        result["direction_outcome"] = "invalidated"
+    elif outcome.get("horizon_complete"):
+        start, end = float(outcome["start_price"]), float(outcome["end_price"])
+        if start <= 0: raise ValueError("Prediction start price must be positive")
+        move = (end - start) / start * 100
+        result["observed_move_percent"] = round(move, 4)
+        direction = prediction["direction"]
+        result["direction_outcome"] = "successful" if (
+            (direction == "up" and move > 0) or (direction == "down" and move < 0)
+        ) else "unsuccessful"
+    return result
+
+def validate(payload):
+    mode = payload.get("mode")
+    if mode not in {"paper", "live"}: raise ValueError("Mode must be paper or live")
+    trading_days, covered_days = int(payload["actual_trading_days_in_month"]), int(payload["trading_days_covered"])
+    if trading_days <= 0 or covered_days < 0 or covered_days > trading_days:
+        raise ValueError("Trading-day counts are invalid")
+    prediction_ids = []
+    for item in payload.get("prediction_evaluations", []):
+        prediction, outcome = item.get("carnac", {}), item.get("market_outcome", {})
+        if any(field not in prediction for field in ("prediction_id", "rules_version", "decision", "direction")):
+            raise ValueError("Carnac prediction lineage is incomplete")
+        if prediction["decision"] == "prediction" and prediction["direction"] not in {"up", "down"}:
+            raise ValueError("Directional predictions must be up or down")
+        if outcome.get("horizon_complete") and not outcome.get("invalidated") and (
+            "start_price" not in outcome or "end_price" not in outcome
+        ): raise ValueError("Completed outcomes require start and end prices")
+        prediction_ids.append(prediction["prediction_id"])
+    if len(prediction_ids) != len(set(prediction_ids)): raise ValueError("Prediction IDs must be unique")
+    trade_ids, decision_ids = [], []
+    for trade in payload.get("trades", []):
+        if any(field not in trade for field in ("id", "joe_decision_id", "jones_observation_ids", "status")) or not trade["jones_observation_ids"]:
+            raise ValueError("Trade lineage is incomplete")
+        if trade.get("prediction_id") and trade["prediction_id"] not in prediction_ids:
+            raise ValueError("Trade references an unknown prediction")
+        if trade.get("mode", mode) != mode: raise ValueError("Paper and live records cannot be combined")
+        if trade["status"] not in {"open", "closed"}: raise ValueError("Trade status must be open or closed")
+        if trade["status"] == "closed" and ("gross_pnl" not in trade or "fees" not in trade):
+            raise ValueError("Closed trades require gross_pnl and fees")
+        if trade["status"] == "closed" and float(trade["fees"]) < 0: raise ValueError("Fees cannot be negative")
+        trade_ids.append(trade["id"]); decision_ids.append(trade["joe_decision_id"])
+    if len(trade_ids) != len(set(trade_ids)): raise ValueError("Trade IDs must be unique")
+    valid_evidence = set(prediction_ids + trade_ids + decision_ids)
+    for suggestion in payload.get("suggested_rules", []):
+        if (not suggestion.get("change_id") or not suggestion.get("rule") or
+                not suggestion.get("evidence") or not suggestion.get("evidence_ids") or
+                suggestion.get("test_result") != "passed"):
+            raise ValueError("Rule changes require ID, passed test and cited evidence")
+        if not set(suggestion["evidence_ids"]).issubset(valid_evidence):
+            raise ValueError("Suggested rule cites unknown evidence")
+
+def audit(payload):
+    validate(payload)
+    scored = [score_prediction(item) for item in payload.get("prediction_evaluations", [])]
+    count_outcome = lambda name: sum(item["direction_outcome"] == name for item in scored)
+    successful, unsuccessful = count_outcome("successful"), count_outcome("unsuccessful")
+    evaluated = successful + unsuccessful
+    closed = [trade for trade in payload.get("trades", []) if trade["status"] == "closed"]
+    results = [money(float(t["gross_pnl"]) - float(t["fees"])) for t in closed]
+    wins, losses = [r for r in results if r > 0], [-r for r in results if r < 0]
+    count = len(results); win_rate = len(wins) / count if count else None; loss_rate = len(losses) / count if count else None
+    average_win = sum(wins) / len(wins) if wins else 0.0
+    average_loss = sum(losses) / len(losses) if losses else 0.0
+    expectancy = win_rate * average_win - loss_rate * average_loss if count else None
+    payoff_ratio = average_win / average_loss if wins and losses else None
+    gross = sum(float(t["gross_pnl"]) for t in closed); fees = sum(float(t["fees"]) for t in closed)
+    trading_profit = gross - fees
+    monthly_cost = float(payload.get("monthly_operating_cost", DEFAULT_MONTHLY_COST))
+    if monthly_cost < 0: raise ValueError("Monthly operating cost cannot be negative")
+    trading_days, covered_days = int(payload["actual_trading_days_in_month"]), int(payload["trading_days_covered"])
+    allocated = monthly_cost * covered_days / trading_days; true_net = trading_profit - allocated
+    target = float(payload.get("daily_true_net_target", DEFAULT_DAILY_TARGET)) * covered_days
+    decisions = {}
+    for trade, net in zip(closed, results): decisions[trade["joe_decision_id"]] = decisions.get(trade["joe_decision_id"], 0) + net
+    return {
+        "agent":"Ben", "mode":payload["mode"], "period":payload.get("period","unspecified"),
+        "prediction_summary": {"total":len(scored), "evaluated":evaluated, "successful":successful,
+            "unsuccessful":unsuccessful, "pending":count_outcome("pending"), "invalidated":count_outcome("invalidated"),
+            "abstentions":count_outcome("abstention"),
+            "direction_success_rate":round(successful/evaluated,4) if evaluated else None,
+            "magnitude_scoring":"not available until Carnac emits a numeric target or range"},
+        "prediction_results":scored,
+        "joe_decision_summary":{"decisions_with_closed_trades":len(decisions),
+            "profitable":sum(v>0 for v in decisions.values()), "unprofitable":sum(v<0 for v in decisions.values()),
+            "breakeven":sum(v==0 for v in decisions.values()), "note":"No-trade decisions cannot yet be scored counterfactually."},
+        "trade_summary":{"closed":count,"open":sum(t["status"]=="open" for t in payload.get("trades",[])),
+            "winning":len(wins),"losing":len(losses),"breakeven":sum(r==0 for r in results),
+            "win_rate":round(win_rate,4) if win_rate is not None else None,"average_win":money(average_win),
+            "average_loss":money(average_loss),"payoff_ratio":round(payoff_ratio,4) if payoff_ratio else None,
+            "expectancy_per_closed_trade":money(expectancy) if expectancy is not None else None},
+        "financial_summary":{"gross_realized_pnl":money(gross),"trade_level_fees":money(fees),
+            "trading_profit":money(trading_profit),"monthly_operating_cost":money(monthly_cost),
+            "trading_days_covered":covered_days,"actual_trading_days_in_month":trading_days,
+            "allocated_operating_cost":money(allocated),"true_net_profit":money(true_net),"true_net_target":money(target),
+            "target_difference":money(true_net-target),"target_met":true_net>=target},
+        "lineage":[{"trade_id":t["id"],"joe_decision_id":t["joe_decision_id"],
+            "prediction_id":t.get("prediction_id"),"jones_observation_ids":t["jones_observation_ids"]} for t in payload.get("trades",[])],
+        "suggested_rules":[{"change_id":s["change_id"],"rule":s["rule"],"evidence":s["evidence"],
+            "evidence_ids":s["evidence_ids"],"test_result":"passed",
+            "status":"active for paper evaluation","acknowledgment":"pending"} for s in payload.get("suggested_rules",[])],
+        "boundaries":["Audit only; no trade decision or order.","Paper and live performance are never combined.",
+            "Passed rule changes activate immediately for paper evaluation and are reported for acknowledgment.",
+            "No automatic live-money rule change is authorized.",
+            "Prediction accuracy, Joe decision outcome and trade profitability remain separate."]}
+
+def render(report):
+    p,j,t,f=report["prediction_summary"],report["joe_decision_summary"],report["trade_summary"],report["financial_summary"]
+    pr="not available" if p["direction_success_rate"] is None else f'{p["direction_success_rate"]:.1%}'
+    tr="not available" if t["win_rate"] is None else f'{t["win_rate"]:.1%}'
+    lines=[f'# Ben audit — {report["period"]}',"",f'- Mode: {report["mode"]}',
+        f'- Carnac: {p["total"]} results; {p["successful"]} successful; {p["unsuccessful"]} unsuccessful; {p["pending"]} pending; {p["invalidated"]} invalidated; {p["abstentions"]} abstentions; rate {pr}',
+        f'- Joe decisions with closed trades: {j["decisions_with_closed_trades"]}; {j["profitable"]} profitable; {j["unprofitable"]} unprofitable; {j["breakeven"]} breakeven',
+        f'- Trades: {t["closed"]} closed; {t["winning"]} wins; {t["losing"]} losses; win rate {tr}',
+        f'- Average win: {t["average_win"]} | average loss: {t["average_loss"]} | payoff ratio: {t["payoff_ratio"]}',
+        f'- Expectancy per closed trade: {t["expectancy_per_closed_trade"]}',"","## Profit","",
+        f'- Trading profit: USD {f["trading_profit"]:.2f}',f'- Allocated operating cost: USD {f["allocated_operating_cost"]:.2f}',
+        f'- True net profit: USD {f["true_net_profit"]:.2f}',f'- True net target: USD {f["true_net_target"]:.2f}',
+        f'- Difference: USD {f["target_difference"]:.2f} | target met: {f["target_met"]}',"","## Suggested rules",""]
+    for s in report["suggested_rules"]: lines += [f'- Change: {s["change_id"]}',f'  Rule: {s["rule"]}',f'  Evidence: {s["evidence"]}',f'  Evidence IDs: {", ".join(s["evidence_ids"])}',f'  Status: {s["status"]}; acknowledgment {s["acknowledgment"]}']
+    if not report["suggested_rules"]: lines.append("- None")
+    lines += ["","## Boundaries",""] + [f"- {b}" for b in report["boundaries"]]
+    return "\n".join(lines)
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument("--input",type=Path,required=True); parser.add_argument("--output",type=Path,default=BASE/"runtime")
+    args=parser.parse_args(); report=audit(json.loads(args.input.read_text(encoding="utf-8"))); args.output.mkdir(parents=True,exist_ok=True)
+    (args.output/"ben_report.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8"); (args.output/"review.md").write_text(render(report)+"\n",encoding="utf-8")
+    print(f"Ben report: {args.output/'review.md'}")
+
+if __name__ == "__main__": main()
