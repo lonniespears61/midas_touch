@@ -14,6 +14,32 @@ DEFAULT_DAILY_TARGET = 10.0
 
 def money(value): return round(float(value) + 0.0, 2)
 
+def _max_drawdown(values):
+    running=peak=worst=0.0
+    for value in values:
+        running += float(value); peak=max(peak,running); worst=max(worst,peak-running)
+    return worst
+
+def validate_rule_test(suggestion):
+    """Independently verify a candidate on disclosed holdout results."""
+    test=suggestion.get("holdout_test",{})
+    baseline=[float(x) for x in test.get("baseline_true_net",[])]
+    candidate=[float(x) for x in test.get("candidate_true_net",[])]
+    minimum=int(test.get("minimum_sample",20))
+    if len(baseline) != len(candidate) or len(candidate) < minimum:
+        raise ValueError("Rule change requires equal independent holdout samples meeting minimum_sample")
+    baseline_total=sum(baseline); candidate_total=sum(candidate)
+    baseline_drawdown=_max_drawdown(baseline); candidate_drawdown=_max_drawdown(candidate)
+    passed=(candidate_total > baseline_total and candidate_total > 0 and
+            candidate_drawdown <= baseline_drawdown)
+    if not passed:
+        raise ValueError("Candidate rule did not improve holdout true-net without increasing drawdown")
+    return {"sample":len(candidate),"baseline_true_net":money(baseline_total),
+            "candidate_true_net":money(candidate_total),
+            "improvement":money(candidate_total-baseline_total),
+            "baseline_max_drawdown":money(baseline_drawdown),
+            "candidate_max_drawdown":money(candidate_drawdown),"passed":True}
+
 def score_prediction(item):
     prediction, outcome = item["carnac"], item["market_outcome"]
     result = {
@@ -78,11 +104,11 @@ def validate(payload):
     valid_evidence = set(prediction_ids + trade_ids + decision_ids)
     for suggestion in payload.get("suggested_rules", []):
         if (not suggestion.get("change_id") or not suggestion.get("rule") or
-                not suggestion.get("evidence") or not suggestion.get("evidence_ids") or
-                suggestion.get("test_result") != "passed"):
-            raise ValueError("Rule changes require ID, passed test and cited evidence")
+                not suggestion.get("evidence") or not suggestion.get("evidence_ids")):
+            raise ValueError("Rule changes require ID, test data and cited evidence")
         if not set(suggestion["evidence_ids"]).issubset(valid_evidence):
             raise ValueError("Suggested rule cites unknown evidence")
+        validate_rule_test(suggestion)
     if payload.get("evaluation_records"):
         validate_records(payload["evaluation_records"])
 
@@ -102,6 +128,7 @@ def audit(payload):
     payoff_ratio = average_win / average_loss if wins and losses else None
     gross = sum(float(t["gross_pnl"]) for t in closed); fees = sum(float(t["fees"]) for t in closed)
     trading_profit = gross - fees
+    cost_is_estimate = "monthly_operating_cost" not in payload
     monthly_cost = float(payload.get("monthly_operating_cost", DEFAULT_MONTHLY_COST))
     if monthly_cost < 0: raise ValueError("Monthly operating cost cannot be negative")
     trading_days, covered_days = int(payload["actual_trading_days_in_month"]), int(payload["trading_days_covered"])
@@ -113,6 +140,16 @@ def audit(payload):
     target = float(payload.get("daily_true_net_target", DEFAULT_DAILY_TARGET)) * covered_days
     decisions = {}
     for trade, net in zip(closed, results): decisions[trade["joe_decision_id"]] = decisions.get(trade["joe_decision_id"], 0) + net
+    decision_evaluations=[]
+    for item in payload.get("decision_evaluations",[]):
+        action=item.get("action")
+        if action not in {"trade","no_trade"}: raise ValueError("Unknown Joe decision action")
+        counterfactual=item.get("counterfactual_true_net")
+        decision_evaluations.append({**item,
+            "decision_successful": (float(counterfactual)<=0 if action=="no_trade" else float(counterfactual)>0)
+                if counterfactual is not None else None})
+    target_final = not pending_cost_ids and not cost_is_estimate
+    rule_results={s["change_id"]:validate_rule_test(s) for s in payload.get("suggested_rules",[])}
     return {
         "agent":"Ben", "mode":payload["mode"], "period":payload.get("period","unspecified"),
         "prediction_summary": {"total":len(scored), "evaluated":evaluated, "successful":successful,
@@ -123,7 +160,10 @@ def audit(payload):
         "prediction_results":scored,
         "joe_decision_summary":{"decisions_with_closed_trades":len(decisions),
             "profitable":sum(v>0 for v in decisions.values()), "unprofitable":sum(v<0 for v in decisions.values()),
-            "breakeven":sum(v==0 for v in decisions.values()), "note":"No-trade decisions cannot yet be scored counterfactually."},
+            "breakeven":sum(v==0 for v in decisions.values()),
+            "counterfactual_decisions":len(decision_evaluations),
+            "counterfactual_successful":sum(x["decision_successful"] is True for x in decision_evaluations)},
+        "decision_results":decision_evaluations,
         "trade_summary":{"closed":count,"open":sum(t["status"]=="open" for t in payload.get("trades",[])),
             "winning":len(wins),"losing":len(losses),"breakeven":sum(r==0 for r in results),
             "win_rate":round(win_rate,4) if win_rate is not None else None,"average_win":money(average_win),
@@ -135,15 +175,17 @@ def audit(payload):
             "allocated_operating_cost":money(allocated),"incremental_actual_cost":money(incremental_cost),
             "pending_cost_ids":pending_cost_ids,
             "true_net_profit":money(true_net),"true_net_target":money(target),
-            "target_difference":money(true_net-target),"target_met":true_net>=target},
+            "cost_basis":"planning estimate" if cost_is_estimate else "reported actual baseline",
+            "target_status":"final" if target_final else "provisional",
+            "target_difference":money(true_net-target),"target_met":true_net>=target if target_final else None},
         "input_output_evaluation":{
             "records_validated":len(payload.get("evaluation_records",[])),
             "combination_results":contribution_summary(payload.get("outcome_observations",[]),3),
-            "scope":"observed singles, pairs and triples scored by final true-net result"},
+            "scope":"non-additive associations plus controlled conditional lift for observed singles, pairs and triples"},
         "lineage":[{"trade_id":t["id"],"joe_decision_id":t["joe_decision_id"],
             "prediction_id":t.get("prediction_id"),"jones_observation_ids":t["jones_observation_ids"]} for t in payload.get("trades",[])],
         "suggested_rules":[{"change_id":s["change_id"],"rule":s["rule"],"evidence":s["evidence"],
-            "evidence_ids":s["evidence_ids"],"test_result":"passed",
+            "evidence_ids":s["evidence_ids"],"test_result":rule_results[s["change_id"]],
             "status":"active for paper evaluation","acknowledgment":"pending"} for s in payload.get("suggested_rules",[])],
         "boundaries":["Audit only; no trade decision or order.","Paper and live performance are never combined.",
             "Passed rule changes activate immediately for paper evaluation and are reported for acknowledgment.",
@@ -164,7 +206,7 @@ def render(report):
         f'- Incremental actual cost: USD {f["incremental_actual_cost"]:.2f}',
         f'- Pending cost IDs: {", ".join(f["pending_cost_ids"]) if f["pending_cost_ids"] else "none"}',
         f'- True net profit: USD {f["true_net_profit"]:.2f}',f'- True net target: USD {f["true_net_target"]:.2f}',
-        f'- Difference: USD {f["target_difference"]:.2f} | target met: {f["target_met"]}',"","## Suggested rules",""]
+        f'- Difference: USD {f["target_difference"]:.2f} | target: {f["target_status"]} | target met: {f["target_met"]}',"","## Suggested rules",""]
     for s in report["suggested_rules"]: lines += [f'- Change: {s["change_id"]}',f'  Rule: {s["rule"]}',f'  Evidence: {s["evidence"]}',f'  Evidence IDs: {", ".join(s["evidence_ids"])}',f'  Status: {s["status"]}; acknowledgment {s["acknowledgment"]}']
     if not report["suggested_rules"]: lines.append("- None")
     lines += ["","## Boundaries",""] + [f"- {b}" for b in report["boundaries"]]
