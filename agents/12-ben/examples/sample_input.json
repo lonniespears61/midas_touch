@@ -1,0 +1,24 @@
+{
+  "mode": "paper",
+  "period": "fixture only",
+  "actual_trading_days_in_month": 21,
+  "trading_days_covered": 1,
+  "monthly_operating_cost": 20.59,
+  "daily_true_net_target": 10.0,
+  "predictions": [
+    {"id": "prediction-1", "outcome": "successful"},
+    {"id": "prediction-2", "outcome": "unsuccessful"},
+    {"id": "prediction-3", "outcome": "pending"}
+  ],
+  "trades": [
+    {"id": "trade-1", "mode": "paper", "status": "closed", "gross_pnl": 16.0, "fees": 0.25},
+    {"id": "trade-2", "mode": "paper", "status": "closed", "gross_pnl": -6.0, "fees": 0.25},
+    {"id": "trade-3", "mode": "paper", "status": "open"}
+  ],
+  "suggested_rules": [
+    {
+      "rule": "Fixture proposal: require review of conflicting timeframes.",
+      "evidence": "Fixture only; not sufficient evidence for adoption."
+    }
+  ]
+}
