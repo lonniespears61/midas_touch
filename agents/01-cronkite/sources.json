@@ -1,0 +1,326 @@
+{
+  "instruments": [
+    "SPY"
+  ],
+  "sources": [
+    {
+      "id": "fed",
+      "name": "Federal Reserve releases",
+      "url": "https://www.federalreserve.gov/feeds/press_all.xml",
+      "status": "official",
+      "relevance": "US monetary policy, banking and financial conditions",
+      "interval_seconds": 180,
+      "always_relevant": false
+    },
+    {
+      "id": "bls-cpi",
+      "name": "BLS consumer prices",
+      "url": "https://www.bls.gov/feed/cpi.rss",
+      "status": "official",
+      "relevance": "US inflation and potential monetary-policy implications",
+      "interval_seconds": 180,
+      "always_relevant": true
+    },
+    {
+      "id": "bbc-business",
+      "name": "BBC Business",
+      "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+      "status": "reported",
+      "relevance": "Business, economic and corporate developments; broad candidate coverage",
+      "interval_seconds": 180,
+      "always_relevant": false
+    },
+    {
+      "id": "bbc-world",
+      "name": "BBC World",
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "status": "reported",
+      "relevance": "International and political developments; broad candidate coverage",
+      "interval_seconds": 180,
+      "always_relevant": false
+    },
+    {
+      "id": "bluesky-bloomberg",
+      "name": "Bluesky: bloomberg.com author feed",
+      "kind": "bluesky",
+      "url": "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=bloomberg.com&limit=50",
+      "status": "unverified",
+      "relevance": "Social claim requiring a US-market connection",
+      "interval_seconds": 180
+    }
+  ],
+  "symbol_aliases": {
+    "NVDA": [
+      "Nvidia"
+    ],
+    "AAPL": [
+      "Apple"
+    ],
+    "MSFT": [
+      "Microsoft"
+    ],
+    "AMZN": [
+      "Amazon"
+    ],
+    "GOOGL": [
+      "Alphabet",
+      "Google"
+    ],
+    "META": [
+      "Meta"
+    ],
+    "TSLA": [
+      "Tesla"
+    ],
+    "AVGO": [
+      "Broadcom"
+    ],
+    "JPM": [
+      "JPMorgan"
+    ]
+  },
+  "relevance_policy": {
+    "version": "2026-11-16.4",
+    "excluded_topics": [
+      "Brexit",
+      "celebrity",
+      "Grammy",
+      "Grammys",
+      "Oscars",
+      "Dolly Parton",
+      "Gérard Depardieu",
+      "Rosalía"
+    ],
+    "us_context": [
+      "US",
+      "U.S.",
+      "United States",
+      "Federal Reserve",
+      "Fed",
+      "Wall Street",
+      "American companies",
+      "President Trump",
+      "Trump",
+      "U.S. President",
+      "Democrats",
+      "Republicans"
+    ],
+    "mechanisms": [
+      "inflation",
+      "interest rates",
+      "rate cut",
+      "rate cuts",
+      "rate hike",
+      "tariffs",
+      "tariff",
+      "sanctions",
+      "supply chain",
+      "supply disruption",
+      "shipping disruption",
+      "oil prices",
+      "energy prices",
+      "bank failure",
+      "banking crisis",
+      "recession",
+      "unemployment",
+      "jobs report",
+      "Treasury yields",
+      "shutdown",
+      "cyberattack",
+      "outage",
+      "exports",
+      "imports",
+      "export ban"
+    ],
+    "corporate_events": [
+      "earnings",
+      "revenue",
+      "profit",
+      "profits",
+      "guidance",
+      "CEO",
+      "boss",
+      "merger",
+      "acquisition",
+      "bankruptcy",
+      "layoffs",
+      "recall",
+      "production",
+      "regulation",
+      "antitrust",
+      "lawsuit"
+    ],
+    "trigger_classes": {
+      "geopolitics_military": {
+        "terms": [
+          "war",
+          "military strike",
+          "airstrike",
+          "missile",
+          "invasion",
+          "ceasefire",
+          "peace talks",
+          "troops",
+          "blockade",
+          "Strait of Hormuz",
+          "nuclear threat"
+        ],
+        "pathway": "geopolitics → energy, shipping, inflation, defense and risk sentiment"
+      },
+      "government_elections": {
+        "terms": [
+          "election",
+          "midterm",
+          "Congress",
+          "White House",
+          "president said",
+          "administration announced",
+          "executive order",
+          "government spending",
+          "tax plan"
+        ],
+        "pathway": "government policy → regulation, taxes, spending and sector expectations"
+      },
+      "inflation_economic_data": {
+        "terms": [
+          "CPI",
+          "consumer prices",
+          "PPI",
+          "producer prices",
+          "retail sales",
+          "industrial production",
+          "GDP",
+          "payrolls",
+          "jobless claims",
+          "economic growth"
+        ],
+        "pathway": "economic data → growth and inflation expectations"
+      },
+      "fed_interest_rates": {
+        "terms": [
+          "FOMC",
+          "Federal Reserve",
+          "Fed Chair",
+          "rate hike",
+          "rate cut",
+          "interest rates",
+          "monetary policy",
+          "Treasury yields"
+        ],
+        "pathway": "Fed and rates → borrowing costs and equity valuations"
+      },
+      "energy_commodities": {
+        "terms": [
+          "crude oil",
+          "Brent",
+          "WTI",
+          "OPEC",
+          "oil inventory",
+          "natural gas",
+          "copper",
+          "gold prices",
+          "energy supply"
+        ],
+        "pathway": "commodities → inflation, producers and input costs"
+      },
+      "trade_exports": {
+        "terms": [
+          "tariff",
+          "tariffs",
+          "trade talks",
+          "trade deal",
+          "export controls",
+          "export ban",
+          "chip restrictions",
+          "sanctions",
+          "imports",
+          "exports"
+        ],
+        "pathway": "trade policy → access, costs, supply chains and corporate revenue"
+      },
+      "leadership_legal_crisis": {
+        "terms": [
+          "CEO resigns",
+          "CEO resigned",
+          "chief executive resigns",
+          "leadership crisis",
+          "fraud investigation",
+          "national security investigation",
+          "indicted",
+          "criminal investigation"
+        ],
+        "pathway": "major-company leadership or legal crisis → company, sector and index confidence"
+      },
+      "earnings_financing": {
+        "terms": [
+          "earnings",
+          "revenue",
+          "profit",
+          "guidance",
+          "IPO",
+          "initial public offering",
+          "debt sale",
+          "refinancing",
+          "bankruptcy",
+          "merger",
+          "acquisition"
+        ],
+        "pathway": "earnings and financing → company valuation, peers and sector sentiment"
+      },
+      "technology_ai_investment": {
+        "terms": [
+          "artificial intelligence",
+          "AI chips",
+          "data center",
+          "data centers",
+          "capital spending",
+          "capital expenditure",
+          "AI valuation",
+          "AI bubble",
+          "cloud spending"
+        ],
+        "pathway": "AI investment → chips, cloud, power, financing and index concentration"
+      },
+      "regulatory_decisions": {
+        "terms": [
+          "FDA approval",
+          "FDA rejected",
+          "antitrust",
+          "regulatory approval",
+          "new regulation",
+          "regulatory restrictions",
+          "court ruling"
+        ],
+        "pathway": "regulatory action → product access, costs and industry structure"
+      },
+      "outages_operational_failures": {
+        "terms": [
+          "global outage",
+          "nationwide outage",
+          "ground stop",
+          "cyberattack",
+          "production halt",
+          "factory shutdown",
+          "recall"
+        ],
+        "pathway": "operational failure → lost output, liability and connected companies"
+      },
+      "crypto_risk": {
+        "terms": [
+          "Bitcoin",
+          "cryptocurrency",
+          "crypto ETF",
+          "crypto outflows",
+          "stablecoin"
+        ],
+        "pathway": "digital assets → crypto-linked equities and broad risk appetite"
+      }
+    },
+    "freshness_hours": {
+      "social": 3,
+      "breaking": 12,
+      "official": 24
+    },
+    "freshness_rule": "Expire mentions, not continuing events. A newer source update can refresh an old article only when its content changes."
+  }
+}

@@ -1,16 +1,9 @@
-# Social media and rumor monitoring
+# Social collection — first review stage
 
-Social media is a core Cronkite input alongside traditional financial news. Monitor authorized accessible feeds and public discussions for narratives plausibly relevant to SPY, including politics, macroeconomic rumors, major constituents, geopolitics, and market structure.
+Implemented: read-only Bluesky public author-feed adapter, initially bloomberg.com (including reposts). Actual ten-entry sample produced three relevance candidates; see examples/social_review.md. Future calls request at most 50 recent entries. This is a sample watchlist, not comprehensive rumor discovery. No pagination/backfill, platform-wide search, or unattended deployment is claimed.
 
-Do **not** suppress a story merely because it is false, disputed, or unverified. False claims can affect prices. Preserve its factual status separately from evidence of attention and market reaction.
+Original author, post URI/URL, publication and observation times, repost attribution, linked article and engagement counts are preserved. All social claims default to unverified. Popularity never establishes truth; zero-attention and single-source claims remain eligible when relevant. Missing counts stay unknown. New counts/corrections create new observations; unchanged snapshots are deduplicated.
 
-Each social signal should record:
-- source platform, original post URL/identifier, author handle where public and necessary, publication UTC, collection UTC
-- original claim text or permitted excerpt, topic, SPY relevance hypothesis
-- status: unverified, corroborated, disputed, debunked, official
-- engagement counts with observation time (when available), repost/quotation links, independent origin count
-- bot/amplification concerns and duplicate/brigading indicators, with uncertainty labels
-- subsequent corrections, retractions and claim evolution
-- optional time-aligned market observations provided by Mr. Jones; correlation is not proof of causation
+Routine Brexit and unrelated celebrity coverage is archived unless a specific US-market channel is detected. Other uncertain relevance remains reviewable. No Cronkite forecasts, Jones links or Sherlock handoffs. Only a local proposed Carnac outbox is written. Prior observations remain in observation_history.jsonl; outbox uses latest eligibility so filtered corrections do not leave older candidates active.
 
-Use platform APIs and permitted public sources, respecting terms, licensing, rate limits and privacy. Do not claim comprehensive social coverage without appropriate access. No live polling or integrations are active yet. Cronkite does not place trades or assign a guaranteed price direction.
+Bluesky public search returned 403 during the access check. The public author-feed endpoint succeeded; it is a different supported read operation, not a search bypass. X, Truth Social, Reddit and broad keyword discovery remain unconnected. Additional feeds/accounts require deliberate source selection; authenticated or paid services require separate setup.

@@ -1,0 +1,38 @@
+name: Cronkite live review
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - cronkite-first-review
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: agents/01-cronkite
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Cronkite tests
+        run: python -m unittest -v
+      - name: Run fresh live collection
+        run: python cronkite.py --state runtime/test-run.sqlite --output runtime
+      - name: Show review in job log
+        run: cat runtime/review.md
+      - name: Upload Cronkite report
+        uses: actions/upload-artifact@v4
+        with:
+          name: cronkite-live-review
+          path: |
+            agents/01-cronkite/runtime/review.md
+            agents/01-cronkite/runtime/observation_history.jsonl
+            agents/01-cronkite/runtime/carnac_outbox.jsonl
+          retention-days: 14
