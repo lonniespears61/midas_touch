@@ -1,16 +1,12 @@
 import unittest
 from decimal import Decimal
 from risk import Warren
-
+def order():return {"order_id":"o1","contract_id":"SPY-C","side":"buy_to_open","quantity":1,"order_type":"limit","limit_price":1.25,"time_in_force":"day"}
 class WarrenTests(unittest.TestCase):
-    def test_twenty_percent_cap(self):
-        w=Warren()
-        self.assertTrue(w.assess(Decimal("500"),Decimal("0"),Decimal("100")).approved)
-        self.assertFalse(w.assess(Decimal("500"),Decimal("0"),Decimal("101")).approved)
-    def test_record_links_joe(self):
-        row=Warren().record("r1","2026-11-17T10:04:00Z","d1",500,0,100)
-        self.assertEqual(row["input_ids"],["d1"])
-        self.assertTrue(row["approved"])
-
-if __name__ == "__main__": unittest.main()
-
+    def test_twenty_percent_cap_includes_fees(self):
+        w=Warren(); self.assertTrue(w.assess(Decimal("500"),0,99,fees=1).approved); self.assertFalse(w.assess(500,0,100,fees=1).approved)
+    def test_record_links_exact_order_and_joe(self):
+        row=Warren().record("r1","2026-11-17T10:04:00Z","d1",order(),500,0,100)
+        self.assertEqual(row["input_ids"],["d1","o1"]); self.assertTrue(row["approved"]); self.assertTrue(row["order_fingerprint"])
+    def test_daily_loss_fails_closed(self): self.assertFalse(Warren().assess(500,0,20,daily_realized_pnl=-25).approved)
+if __name__=="__main__":unittest.main()
