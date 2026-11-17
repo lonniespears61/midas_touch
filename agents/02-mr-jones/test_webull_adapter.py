@@ -67,7 +67,7 @@ class WebullAdapterTests(unittest.TestCase):
             normalize_history_response(response, "SPY")
 
     def test_unix_milliseconds_are_normalized(self):
-        self.assertEqual(_iso_utc(1794925800000), "2026-11-17T10:30:00+00:00")
+        self.assertEqual(_iso_utc(1794925800000), "2026-11-17T14:30:00+00:00")
 
     def test_sandbox_payload_is_plainly_labeled(self):
         payload = build_payload("spy", [{"timestamp": "x"}], SANDBOX_ENDPOINT)
