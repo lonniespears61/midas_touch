@@ -41,6 +41,23 @@ class BenTests(unittest.TestCase):
         f=audit(payload())["financial_summary"]; self.assertEqual(f["trading_profit"],9.5)
         self.assertEqual(f["allocated_operating_cost"],0.98); self.assertEqual(f["true_net_profit"],8.52)
 
+    def test_actual_incremental_cost_and_pending_cost(self):
+        data=payload(); data["cost_records"]=[
+            {"id":"compute","actual_amount":1.25},
+            {"id":"unknown","actual_amount":None}]
+        f=audit(data)["financial_summary"]
+        self.assertEqual(f["incremental_actual_cost"],1.25)
+        self.assertEqual(f["true_net_profit"],7.27)
+        self.assertEqual(f["pending_cost_ids"],["unknown"])
+
+    def test_observed_signal_combinations_use_true_net(self):
+        data=payload(); data["outcome_observations"]=[
+            {"signal_ids":["war-a","war-b","rumor"],"true_net":8.0}]
+        rows=audit(data)["input_output_evaluation"]["combination_results"]
+        self.assertEqual(len(rows),7)
+        triple=next(r for r in rows if len(r["signal_ids"])==3)
+        self.assertEqual(triple["total_true_net"],8.0)
+
     def test_all_wins_and_all_losses_have_expectancy(self):
         data=payload(); data["trades"]=[data["trades"][0]]; data["suggested_rules"]=[]
         self.assertEqual(audit(data)["trade_summary"]["expectancy_per_closed_trade"],15.75)

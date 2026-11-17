@@ -1,0 +1,26 @@
+name: Evaluation and agent skeletons
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test shared evaluation
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Test Joe
+        run: python -m unittest discover -s agents/05-trader-joe -p "test_*.py" -v
+      - name: Test Felix
+        run: python -m unittest discover -s agents/15-felix -p "test_*.py" -v
+      - name: Test Warren
+        run: python -m unittest discover -s agents/agent_03_warren -p "test_*.py" -v
+      - name: Test Barry
+        run: python -m unittest discover -s agents/06-barry -p "test_*.py" -v

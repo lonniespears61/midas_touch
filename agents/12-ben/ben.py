@@ -1,9 +1,14 @@
 """Ben: deterministic Midas prediction and paper-performance auditor."""
 import argparse
 import json
+import sys
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
+ROOT = BASE if (BASE / "midas_core").exists() else BASE.parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from midas_core.evaluation import contribution_summary, total_actual_cost, validate_records
 DEFAULT_MONTHLY_COST = 20.59
 DEFAULT_DAILY_TARGET = 10.0
 
@@ -78,6 +83,8 @@ def validate(payload):
             raise ValueError("Rule changes require ID, passed test and cited evidence")
         if not set(suggestion["evidence_ids"]).issubset(valid_evidence):
             raise ValueError("Suggested rule cites unknown evidence")
+    if payload.get("evaluation_records"):
+        validate_records(payload["evaluation_records"])
 
 def audit(payload):
     validate(payload)
@@ -98,7 +105,11 @@ def audit(payload):
     monthly_cost = float(payload.get("monthly_operating_cost", DEFAULT_MONTHLY_COST))
     if monthly_cost < 0: raise ValueError("Monthly operating cost cannot be negative")
     trading_days, covered_days = int(payload["actual_trading_days_in_month"]), int(payload["trading_days_covered"])
-    allocated = monthly_cost * covered_days / trading_days; true_net = trading_profit - allocated
+    allocated = monthly_cost * covered_days / trading_days
+    incremental = [item for item in payload.get("cost_records", [])
+                   if not item.get("included_in_monthly_baseline")]
+    incremental_cost, pending_cost_ids = total_actual_cost(incremental)
+    true_net = trading_profit - allocated - incremental_cost
     target = float(payload.get("daily_true_net_target", DEFAULT_DAILY_TARGET)) * covered_days
     decisions = {}
     for trade, net in zip(closed, results): decisions[trade["joe_decision_id"]] = decisions.get(trade["joe_decision_id"], 0) + net
@@ -121,8 +132,14 @@ def audit(payload):
         "financial_summary":{"gross_realized_pnl":money(gross),"trade_level_fees":money(fees),
             "trading_profit":money(trading_profit),"monthly_operating_cost":money(monthly_cost),
             "trading_days_covered":covered_days,"actual_trading_days_in_month":trading_days,
-            "allocated_operating_cost":money(allocated),"true_net_profit":money(true_net),"true_net_target":money(target),
+            "allocated_operating_cost":money(allocated),"incremental_actual_cost":money(incremental_cost),
+            "pending_cost_ids":pending_cost_ids,
+            "true_net_profit":money(true_net),"true_net_target":money(target),
             "target_difference":money(true_net-target),"target_met":true_net>=target},
+        "input_output_evaluation":{
+            "records_validated":len(payload.get("evaluation_records",[])),
+            "combination_results":contribution_summary(payload.get("outcome_observations",[]),3),
+            "scope":"observed singles, pairs and triples scored by final true-net result"},
         "lineage":[{"trade_id":t["id"],"joe_decision_id":t["joe_decision_id"],
             "prediction_id":t.get("prediction_id"),"jones_observation_ids":t["jones_observation_ids"]} for t in payload.get("trades",[])],
         "suggested_rules":[{"change_id":s["change_id"],"rule":s["rule"],"evidence":s["evidence"],
@@ -144,6 +161,8 @@ def render(report):
         f'- Average win: {t["average_win"]} | average loss: {t["average_loss"]} | payoff ratio: {t["payoff_ratio"]}',
         f'- Expectancy per closed trade: {t["expectancy_per_closed_trade"]}',"","## Profit","",
         f'- Trading profit: USD {f["trading_profit"]:.2f}',f'- Allocated operating cost: USD {f["allocated_operating_cost"]:.2f}',
+        f'- Incremental actual cost: USD {f["incremental_actual_cost"]:.2f}',
+        f'- Pending cost IDs: {", ".join(f["pending_cost_ids"]) if f["pending_cost_ids"] else "none"}',
         f'- True net profit: USD {f["true_net_profit"]:.2f}',f'- True net target: USD {f["true_net_target"]:.2f}',
         f'- Difference: USD {f["target_difference"]:.2f} | target met: {f["target_met"]}',"","## Suggested rules",""]
     for s in report["suggested_rules"]: lines += [f'- Change: {s["change_id"]}',f'  Rule: {s["rule"]}',f'  Evidence: {s["evidence"]}',f'  Evidence IDs: {", ".join(s["evidence_ids"])}',f'  Status: {s["status"]}; acknowledgment {s["acknowledgment"]}']
