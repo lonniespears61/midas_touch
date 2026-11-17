@@ -1,36 +1,32 @@
-"""Warren deterministic risk skeleton. Unresolved policies fail closed."""
+"""Warren deterministic paper-risk gate. Unresolved inputs fail closed."""
 from dataclasses import dataclass
-from decimal import Decimal
-
+from decimal import Decimal,InvalidOperation
+from midas_core.orders import order_fingerprint
 
 @dataclass(frozen=True)
 class RiskDecision:
-    approved: bool
-    reason: str
-
+    approved:bool
+    reason:str
 
 class Warren:
-    def __init__(self, max_exposure=Decimal("0.20")):
-        self.max_exposure = Decimal(str(max_exposure))
-
-    def assess(self, equity: Decimal, committed: Decimal, proposed_cost: Decimal) -> RiskDecision:
-        if equity <= 0 or committed < 0 or proposed_cost <= 0:
-            return RiskDecision(False, "invalid_account_or_cost")
-        if proposed_cost > equity * self.max_exposure:
-            return RiskDecision(False, "single_trade_exposure_exceeded")
-        if committed + proposed_cost > equity:
-            return RiskDecision(False, "insufficient_uncommitted_equity")
-        return RiskDecision(True, "approved")
-
-    def record(self, decision_id, timestamp, joe_decision_id, equity, committed,
-               proposed_cost, rules_version="warren-v1"):
-        result = self.assess(Decimal(str(equity)), Decimal(str(committed)), Decimal(str(proposed_cost)))
-        return {
-            "id": decision_id, "agent": "Warren", "type": "risk_decision",
-            "timestamp": timestamp, "rules_version": rules_version,
-            "input_ids": [joe_decision_id], "approved": result.approved,
-            "reason": result.reason, "equity": str(equity),
-            "committed": str(committed), "proposed_cost": str(proposed_cost),
-            "paper_only": True,
-        }
-
+    def __init__(self,max_exposure=Decimal("0.20"),max_daily_loss=Decimal("0.05")):
+        self.max_exposure=Decimal(str(max_exposure)); self.max_daily_loss=Decimal(str(max_daily_loss))
+    def assess(self,equity,committed,proposed_cost,daily_realized_pnl=0,fees=0):
+        try: equity,committed,cost,pnl,fees=map(lambda x:Decimal(str(x)),(equity,committed,proposed_cost,daily_realized_pnl,fees))
+        except InvalidOperation: return RiskDecision(False,"invalid_account_or_cost")
+        if not all(x.is_finite() for x in (equity,committed,cost,pnl,fees)) or equity<=0 or committed<0 or cost<=0 or fees<0:
+            return RiskDecision(False,"invalid_account_or_cost")
+        total=cost+fees
+        if -pnl>=equity*self.max_daily_loss:return RiskDecision(False,"daily_loss_limit_reached")
+        if total>equity*self.max_exposure:return RiskDecision(False,"single_trade_exposure_exceeded")
+        if committed+total>equity:return RiskDecision(False,"insufficient_uncommitted_equity")
+        return RiskDecision(True,"approved")
+    def record(self,decision_id,timestamp,joe_decision_id,order,equity,committed,proposed_cost,
+               daily_realized_pnl=0,fees=0,rules_version="warren-v2-bound"):
+        result=self.assess(equity,committed,proposed_cost,daily_realized_pnl,fees)
+        return {"id":decision_id,"agent":"Warren","type":"risk_decision","timestamp":timestamp,
+                "rules_version":rules_version,"input_ids":[joe_decision_id,order["order_id"]],
+                "order_id":order["order_id"],"order_fingerprint":order_fingerprint(order),
+                "approved":result.approved,"reason":result.reason,"equity":str(equity),
+                "committed":str(committed),"proposed_cost":str(proposed_cost),"fees":str(fees),
+                "daily_realized_pnl":str(daily_realized_pnl),"paper_only":True}
