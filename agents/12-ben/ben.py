@@ -161,6 +161,8 @@ def render(report):
         f'- Average win: {t["average_win"]} | average loss: {t["average_loss"]} | payoff ratio: {t["payoff_ratio"]}',
         f'- Expectancy per closed trade: {t["expectancy_per_closed_trade"]}',"","## Profit","",
         f'- Trading profit: USD {f["trading_profit"]:.2f}',f'- Allocated operating cost: USD {f["allocated_operating_cost"]:.2f}',
+        f'- Incremental actual cost: USD {f["incremental_actual_cost"]:.2f}',
+        f'- Pending cost IDs: {", ".join(f["pending_cost_ids"]) if f["pending_cost_ids"] else "none"}',
         f'- True net profit: USD {f["true_net_profit"]:.2f}',f'- True net target: USD {f["true_net_target"]:.2f}',
         f'- Difference: USD {f["target_difference"]:.2f} | target met: {f["target_met"]}',"","## Suggested rules",""]
     for s in report["suggested_rules"]: lines += [f'- Change: {s["change_id"]}',f'  Rule: {s["rule"]}',f'  Evidence: {s["evidence"]}',f'  Evidence IDs: {", ".join(s["evidence_ids"])}',f'  Status: {s["status"]}; acknowledgment {s["acknowledgment"]}']
