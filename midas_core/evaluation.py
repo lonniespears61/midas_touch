@@ -30,6 +30,10 @@ def validate_records(records):
             raise ValueError("unknown evaluation record type")
         _time(record["timestamp"])
         ids.add(record["id"])
+    by_id = {record["id"]: record for record in records}
+    modes = {record.get("mode") for record in records if record.get("mode")}
+    if len(modes) > 1:
+        raise ValueError("paper and live evaluation records cannot be mixed")
     for record in records:
         missing = set(record["input_ids"]) - ids
         if missing:
@@ -37,6 +41,20 @@ def validate_records(records):
         if any(_time(next(r["timestamp"] for r in records if r["id"] == parent)) >
                _time(record["timestamp"]) for parent in record["input_ids"]):
             raise ValueError("lookahead lineage is forbidden")
+        if record["id"] in record["input_ids"]:
+            raise ValueError("evaluation record cannot reference itself")
+    visiting, visited = set(), set()
+    def visit(record_id):
+        if record_id in visiting:
+            raise ValueError("evaluation lineage cannot contain a cycle")
+        if record_id in visited:
+            return
+        visiting.add(record_id)
+        for parent in by_id[record_id]["input_ids"]:
+            visit(parent)
+        visiting.remove(record_id); visited.add(record_id)
+    for record_id in by_id:
+        visit(record_id)
     return True
 
 
@@ -64,7 +82,13 @@ def observed_combinations(signal_ids, max_size=3):
 
 
 def contribution_summary(observations, max_size=3):
-    """Aggregate final true-net result for every observed signal combination."""
+    """Report association and controlled lift without claiming additive attribution.
+
+    The same outcome may appear in several observed combinations. Consequently
+    associated totals are deliberately labelled non-additive. Conditional lift
+    compares rows containing a combination with rows not containing it; it is
+    only reported when both groups exist and is still not causal attribution.
+    """
     totals = defaultdict(lambda: {"observations": 0, "true_net": 0.0, "profitable": 0})
     for item in observations:
         net = float(item["true_net"])
@@ -76,12 +100,21 @@ def contribution_summary(observations, max_size=3):
     rows = []
     for combo, values in sorted(totals.items()):
         count = values["observations"]
+        comparison = [float(x["true_net"]) for x in observations
+                      if not set(combo).issubset(set(x.get("signal_ids", [])))]
+        observed_average = values["true_net"] / count
+        comparison_average = sum(comparison) / len(comparison) if comparison else None
         rows.append({
             "signal_ids": list(combo),
             "observations": count,
             "profitable_rate": round(values["profitable"] / count, 4),
-            "total_true_net": round(values["true_net"], 2),
-            "average_true_net": round(values["true_net"] / count, 2),
+            "associated_total_true_net_non_additive": round(values["true_net"], 2),
+            "associated_average_true_net": round(observed_average, 2),
+            "comparison_observations": len(comparison),
+            "comparison_average_true_net": round(comparison_average, 2) if comparison_average is not None else None,
+            "conditional_lift": round(observed_average-comparison_average, 2) if comparison_average is not None else None,
+            "causal_contribution": None,
+            "warning": "Association totals overlap and must not be added.",
         })
     return rows
 
@@ -96,4 +129,23 @@ def retention_action(record, now, active_evidence_ids=()):
     if not expires_at or _time(expires_at) > _time(now):
         return "keep"
     return "summarize" if record.get("learned_value") else "delete"
+
+
+def retention_plan(records, now, active_evidence_ids=()):
+    """Produce an auditable cleanup plan; deletion remains an explicit caller action."""
+    active = set(active_evidence_ids)
+    # Preserve every ancestor of evidence that is still active.
+    by_id = {row["id"]: row for row in records}
+    stack = list(active)
+    while stack:
+        current = stack.pop()
+        for parent in by_id.get(current, {}).get("input_ids", []):
+            if parent not in active:
+                active.add(parent); stack.append(parent)
+    plan = []
+    for record in records:
+        plan.append({"id": record["id"],
+                     "action": retention_action(record, now, active),
+                     "protected_by_lineage": record["id"] in active})
+    return plan
 
