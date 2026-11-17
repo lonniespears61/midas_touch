@@ -1,0 +1,252 @@
+{
+  "symbol": "SPY",
+  "market_status": "fixture",
+  "source": "deterministic review fixture",
+  "source_delay_seconds": 0,
+  "implied_volatility": 0.22,
+  "warnings": [
+    "Fixture data only; no live market provider is connected."
+  ],
+  "candles": [
+    {
+      "timestamp": "2026-11-16T14:30:00.000Z",
+      "open": 100,
+      "high": 100.18,
+      "low": 99.95,
+      "close": 100.12,
+      "volume": 1000
+    },
+    {
+      "timestamp": "2026-11-16T14:31:00.000Z",
+      "open": 100.12,
+      "high": 100.3,
+      "low": 100.07,
+      "close": 100.24,
+      "volume": 1025
+    },
+    {
+      "timestamp": "2026-11-16T14:32:00.000Z",
+      "open": 100.24,
+      "high": 100.42,
+      "low": 100.19,
+      "close": 100.36,
+      "volume": 1050
+    },
+    {
+      "timestamp": "2026-11-16T14:33:00.000Z",
+      "open": 100.36,
+      "high": 100.54,
+      "low": 100.31,
+      "close": 100.48,
+      "volume": 1075
+    },
+    {
+      "timestamp": "2026-11-16T14:34:00.000Z",
+      "open": 100.48,
+      "high": 100.66,
+      "low": 100.43,
+      "close": 100.6,
+      "volume": 1100
+    },
+    {
+      "timestamp": "2026-11-16T14:35:00.000Z",
+      "open": 100.6,
+      "high": 100.78,
+      "low": 100.55,
+      "close": 100.72,
+      "volume": 1125
+    },
+    {
+      "timestamp": "2026-11-16T14:36:00.000Z",
+      "open": 100.72,
+      "high": 100.9,
+      "low": 100.67,
+      "close": 100.84,
+      "volume": 1150
+    },
+    {
+      "timestamp": "2026-11-16T14:37:00.000Z",
+      "open": 100.84,
+      "high": 101.02,
+      "low": 100.79,
+      "close": 100.96,
+      "volume": 1175
+    },
+    {
+      "timestamp": "2026-11-16T14:38:00.000Z",
+      "open": 100.96,
+      "high": 101.14,
+      "low": 100.91,
+      "close": 101.08,
+      "volume": 1200
+    },
+    {
+      "timestamp": "2026-11-16T14:39:00.000Z",
+      "open": 101.08,
+      "high": 101.26,
+      "low": 101.03,
+      "close": 101.2,
+      "volume": 1225
+    },
+    {
+      "timestamp": "2026-11-16T14:40:00.000Z",
+      "open": 101.2,
+      "high": 101.26,
+      "low": 101.11,
+      "close": 101.16,
+      "volume": 1250
+    },
+    {
+      "timestamp": "2026-11-16T14:41:00.000Z",
+      "open": 101.16,
+      "high": 101.22,
+      "low": 101.07,
+      "close": 101.12,
+      "volume": 1275
+    },
+    {
+      "timestamp": "2026-11-16T14:42:00.000Z",
+      "open": 101.12,
+      "high": 101.18,
+      "low": 101.03,
+      "close": 101.08,
+      "volume": 1300
+    },
+    {
+      "timestamp": "2026-11-16T14:43:00.000Z",
+      "open": 101.08,
+      "high": 101.14,
+      "low": 100.99,
+      "close": 101.04,
+      "volume": 1325
+    },
+    {
+      "timestamp": "2026-11-16T14:44:00.000Z",
+      "open": 101.04,
+      "high": 101.1,
+      "low": 100.95,
+      "close": 101,
+      "volume": 1350
+    },
+    {
+      "timestamp": "2026-11-16T14:45:00.000Z",
+      "open": 101,
+      "high": 101.06,
+      "low": 100.91,
+      "close": 100.96,
+      "volume": 1375
+    },
+    {
+      "timestamp": "2026-11-16T14:46:00.000Z",
+      "open": 100.96,
+      "high": 101.02,
+      "low": 100.87,
+      "close": 100.92,
+      "volume": 1400
+    },
+    {
+      "timestamp": "2026-11-16T14:47:00.000Z",
+      "open": 100.92,
+      "high": 100.98,
+      "low": 100.83,
+      "close": 100.88,
+      "volume": 1425
+    },
+    {
+      "timestamp": "2026-11-16T14:48:00.000Z",
+      "open": 100.88,
+      "high": 100.94,
+      "low": 100.79,
+      "close": 100.84,
+      "volume": 1450
+    },
+    {
+      "timestamp": "2026-11-16T14:49:00.000Z",
+      "open": 100.84,
+      "high": 100.9,
+      "low": 100.75,
+      "close": 100.8,
+      "volume": 1475
+    },
+    {
+      "timestamp": "2026-11-16T14:50:00.000Z",
+      "open": 100.8,
+      "high": 101.04,
+      "low": 100.75,
+      "close": 100.98,
+      "volume": 1500
+    },
+    {
+      "timestamp": "2026-11-16T14:51:00.000Z",
+      "open": 100.98,
+      "high": 101.22,
+      "low": 100.93,
+      "close": 101.16,
+      "volume": 1525
+    },
+    {
+      "timestamp": "2026-11-16T14:52:00.000Z",
+      "open": 101.16,
+      "high": 101.4,
+      "low": 101.11,
+      "close": 101.34,
+      "volume": 1550
+    },
+    {
+      "timestamp": "2026-11-16T14:53:00.000Z",
+      "open": 101.34,
+      "high": 101.58,
+      "low": 101.29,
+      "close": 101.52,
+      "volume": 1575
+    },
+    {
+      "timestamp": "2026-11-16T14:54:00.000Z",
+      "open": 101.52,
+      "high": 101.76,
+      "low": 101.47,
+      "close": 101.7,
+      "volume": 1600
+    },
+    {
+      "timestamp": "2026-11-16T14:55:00.000Z",
+      "open": 101.7,
+      "high": 101.94,
+      "low": 101.65,
+      "close": 101.88,
+      "volume": 1625
+    },
+    {
+      "timestamp": "2026-11-16T14:56:00.000Z",
+      "open": 101.88,
+      "high": 102.12,
+      "low": 101.83,
+      "close": 102.06,
+      "volume": 1650
+    },
+    {
+      "timestamp": "2026-11-16T14:57:00.000Z",
+      "open": 102.06,
+      "high": 102.3,
+      "low": 102.01,
+      "close": 102.24,
+      "volume": 1675
+    },
+    {
+      "timestamp": "2026-11-16T14:58:00.000Z",
+      "open": 102.24,
+      "high": 102.48,
+      "low": 102.19,
+      "close": 102.42,
+      "volume": 1700
+    },
+    {
+      "timestamp": "2026-11-16T14:59:00.000Z",
+      "open": 102.42,
+      "high": 102.66,
+      "low": 102.37,
+      "close": 102.6,
+      "volume": 1725
+    }
+  ]
+}
