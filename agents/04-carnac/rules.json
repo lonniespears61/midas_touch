@@ -135,15 +135,21 @@
       "id": "government_market_access_restriction",
       "direction": "down",
       "terms": [
-        "limit access",
-        "limits access",
-        "restrict access",
-        "restricts access",
-        "remote access restrictions",
-        "barred from selling",
-        "blocked from selling"
+        "limit",
+        "limits",
+        "limited",
+        "restrict",
+        "restricts",
+        "restricted",
+        "restriction",
+        "restrictions",
+        "barred",
+        "blocked"
       ],
-      "reason": "Government restrictions on access to products, customers or export markets can reduce company revenue and sector demand."
+      "reason": "Government restrictions on access to products, customers or export markets can reduce company revenue and sector demand.",
+      "required_terms": [
+        "access"
+      ]
     }
   ],
   "systemic_terms": [
