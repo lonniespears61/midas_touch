@@ -34,3 +34,5 @@ This change closes the issues found in the full-code review. It does not authori
 - Starting account equity has no repository default. Each run must receive the actual paper-account equity. This avoids silently choosing between previously discussed $500 and $1,000 examples.
 - Webull credentials and actual option quote history are still required before a broker-connected paper run.
 - The $10 daily target remains a measurement target, not a promise or a reason to override risk controls.
+
+The complete regression suite is enforced by `.github/workflows/logic-hardening.yml`.
