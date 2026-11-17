@@ -182,7 +182,10 @@ class Collector:
             return {'source': source['name'], 'state': 'not due', 'new': 0}
         try:
             if fetch is None:
-                req = urllib.request.Request(source['url'], headers={'User-Agent': 'Midas-Cronkite/0.1 RSS reader'})
+                req = urllib.request.Request(source['url'], headers={
+                    'User-Agent': 'Mozilla/5.0 (compatible; Midas-Cronkite/0.1; RSS reader)',
+                    'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1'
+                })
                 with urllib.request.urlopen(req, timeout=25) as response:
                     raw = response.read(2_000_001)
             else:
