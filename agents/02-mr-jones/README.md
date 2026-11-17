@@ -42,3 +42,7 @@ The deterministic conversion layer is tested, but an authenticated Webull reques
 
 ## Name origin
 Dow Jones; association recorded in earlier design discussion.
+
+## BOAZ-derived evaluation candidates
+
+Midas reuses several transparent calculations from Quinn's BOAZ project as candidate measurements: EMA 9/21/50/100/200 stacking, MACD 12/26/9 histogram and change, Bollinger direction/width/speed, VWAP position, four-indicator votes and completed larger-timeframe bars. They are labeled candidate-only and cannot create an order or become an active rule until Ben shows improvement in final true-net paper results. Midas retains its approved one-, three- and five-minute views rather than copying BOAZ's 1/5/15-minute rule.
