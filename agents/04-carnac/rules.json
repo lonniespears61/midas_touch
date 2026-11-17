@@ -1,0 +1,192 @@
+{
+  "version": "2026-11-16.2",
+  "principles": [
+    "Predict only from Cronkite candidate records.",
+    "Show every rule that affected the result.",
+    "Use no-clear-prediction when directional evidence is absent or conflicts.",
+    "Do not select or execute trades.",
+    "Do not use price movement as the sole basis for a prediction."
+  ],
+  "direction_rules": [
+    {
+      "id": "deescalation",
+      "direction": "up",
+      "terms": [
+        "ceasefire",
+        "peace talks",
+        "de-escalation",
+        "no further strikes",
+        "war may end"
+      ],
+      "reason": "Reduced geopolitical and energy-supply risk can support broad equities."
+    },
+    {
+      "id": "escalation",
+      "direction": "down",
+      "terms": [
+        "war may escalate",
+        "military strike",
+        "airstrike",
+        "invasion",
+        "blockade",
+        "nuclear threat"
+      ],
+      "reason": "Escalation can raise energy, inflation and risk-premium pressure."
+    },
+    {
+      "id": "easier_rates",
+      "direction": "up",
+      "terms": [
+        "rate cut",
+        "rate cuts",
+        "inflation cooled",
+        "inflation slowed",
+        "lower treasury yields"
+      ],
+      "reason": "Lower expected rates can support equity valuations."
+    },
+    {
+      "id": "tighter_rates",
+      "direction": "down",
+      "terms": [
+        "rate hike",
+        "rate hikes",
+        "inflation accelerated",
+        "inflation rose",
+        "hot cpi",
+        "higher treasury yields"
+      ],
+      "reason": "Higher expected rates can pressure borrowing costs and valuations."
+    },
+    {
+      "id": "trade_restriction",
+      "direction": "down",
+      "terms": [
+        "export ban",
+        "export controls",
+        "chip restrictions",
+        "new tariffs",
+        "sanctions imposed"
+      ],
+      "reason": "New trade restrictions can reduce access, supply or revenue."
+    },
+    {
+      "id": "leadership_crisis",
+      "direction": "down",
+      "terms": [
+        "ceo resigns",
+        "ceo resigned",
+        "chief executive resigns",
+        "leadership crisis",
+        "criminal investigation",
+        "fraud investigation"
+      ],
+      "reason": "Leadership or legal crisis can damage company and sector confidence."
+    },
+    {
+      "id": "operational_failure",
+      "direction": "down",
+      "terms": [
+        "global outage",
+        "nationwide outage",
+        "ground stop",
+        "cyberattack",
+        "production halt",
+        "factory shutdown",
+        "recall"
+      ],
+      "reason": "Operational failure can cause lost output, liability or customer harm."
+    },
+    {
+      "id": "positive_company_result",
+      "direction": "up",
+      "terms": [
+        "earnings beat",
+        "profit beat",
+        "revenue beat",
+        "raises guidance",
+        "fda approval"
+      ],
+      "reason": "Positive company results or approvals can improve expected cash flows."
+    },
+    {
+      "id": "negative_company_result",
+      "direction": "down",
+      "terms": [
+        "earnings miss",
+        "profit warning",
+        "cuts guidance",
+        "fda rejected",
+        "bankruptcy"
+      ],
+      "reason": "Negative company results or regulatory rejection can reduce expected value."
+    },
+    {
+      "id": "crypto_stress",
+      "direction": "down",
+      "terms": [
+        "bitcoin falls",
+        "crypto outflows",
+        "crypto selloff"
+      ],
+      "reason": "Crypto stress can weaken crypto-linked equities and risk appetite."
+    },
+    {
+      "id": "government_market_access_restriction",
+      "direction": "down",
+      "terms": [
+        "limit",
+        "limits",
+        "limited",
+        "restrict",
+        "restricts",
+        "restricted",
+        "restriction",
+        "restrictions",
+        "barred",
+        "blocked"
+      ],
+      "reason": "Government restrictions on access to products, customers or export markets can reduce company revenue and sector demand.",
+      "required_terms": [
+        "access"
+      ]
+    }
+  ],
+  "systemic_terms": [
+    "war",
+    "ceasefire",
+    "inflation",
+    "cpi",
+    "ppi",
+    "fomc",
+    "federal reserve",
+    "rate hike",
+    "rate cut",
+    "treasury yields",
+    "crude oil",
+    "brent",
+    "wti",
+    "opec",
+    "tariffs",
+    "sanctions",
+    "bitcoin",
+    "peace talks",
+    "de-escalation"
+  ],
+  "high_impact_terms": [
+    "war may escalate",
+    "military strike",
+    "airstrike",
+    "blockade",
+    "hot cpi",
+    "rate hike",
+    "export ban",
+    "ceo resigns",
+    "bankruptcy",
+    "global outage",
+    "limit access",
+    "restrict access",
+    "remote access restrictions"
+  ],
+  "review_confidence_cap": 80
+}
