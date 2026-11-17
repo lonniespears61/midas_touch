@@ -1,12 +1,19 @@
 # 04 Carnac — Predictive analyst
 
-Status: agreed design / folder scaffold, not a deployed agent.
+Status: first transparent review implementation; paper-evaluation only.
 
 ## Responsibilities
-Receive Cronkite reports; predict affected symbol, direction, magnitude, timing, confidence and invalidation conditions. Identify replacement predictions and allow no-clear-prediction output. Consider attention emergence, acceleration, peak and decline.
+Receive only Cronkite candidates and produce an affected symbol, direction, magnitude, horizon, confidence, exact rules fired and invalidation conditions. Produce `no-clear-prediction` whenever directional evidence is absent, conflicting or lacks an identifiable symbol/systemic SPY pathway.
+
+## Current implementation
+- `carnac.py`: reads Cronkite's JSONL outbox and writes predictions plus a readable review.
+- `rules.json`: versioned, user-reviewable directional rules.
+- `test_carnac.py`: tests predictions, refusals, conflicts and the no-trade boundary.
+- Confidence is capped at 80 during this review stage.
+- No price movement is used as the sole basis for a prediction.
 
 ## Boundaries
-Send predictions to Trader Joe. No direct Mr. Jones link or reverse flow to Cronkite. Does not choose or execute trades.
+Send hypotheses toward Trader Joe only after this development gate is approved. No direct Mr. Jones link or reverse flow to Cronkite. Does not choose or execute trades. No broker connectivity.
 
 ## Name origin
 Carnac the Magnificent, Johnny Carson's psychic character; confirmed in earlier discussion.
