@@ -14,8 +14,8 @@
     },
     {
       "id": "bls-cpi",
-      "name": "BLS consumer prices",
-      "url": "https://www.bls.gov/feed/cpi.rss",
+      "name": "BLS CPI latest numbers",
+      "url": "https://www.bls.gov/feed/cpi_latest.rss",
       "status": "official",
       "relevance": "US inflation and potential monetary-policy implications",
       "interval_seconds": 180,
