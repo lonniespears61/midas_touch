@@ -35,6 +35,8 @@ def predict(record,rules):
     if decision!="prediction":confidence=0
     age=record.get("freshness_age_hours"); high=affirmed_matches(text,rules["high_impact_terms"])
     invalidation=[] if decision!="prediction" else ["Credible correction, retraction or debunking changes the underlying fact.","A newer development reverses the event pathway.","The expected transmission channel fails within the stated horizon."]
+    if decision=="prediction" and record.get("status")=="unverified":
+        invalidation.insert(0,"The claim is not confirmed by a credible independent or official source.")
     return {"prediction_id":prediction_id(record,rules["version"]),"rules_version":rules["version"],
         "story_id":record.get("story_id"),"observation_id":record.get("observation_id"),
         "observation_ids":record.get("observation_ids",[record.get("observation_id")]),"input_record_count":record.get("record_count",1),
