@@ -17,12 +17,12 @@ class OptionsAndOrchestratorTests(unittest.TestCase):
 
     def test_orchestration_is_idempotent_and_retriable(self):
         with tempfile.TemporaryDirectory() as d:
-            runner=PaperOrchestrator(Path(d)/"state.db")
-            runner.enqueue("x","Cronkite",{"a":1}); runner.enqueue("x","Cronkite",{"a":2})
-            self.assertEqual(len(runner.pending()),1)
-            runner.fail("x","temporary",max_attempts=2)
-            self.assertEqual(runner.pending()[0]["attempts"],1)
-            runner.fail("x","terminal",max_attempts=2)
-            self.assertEqual(runner.pending(),[])
+            with PaperOrchestrator(Path(d)/"state.db") as runner:
+                runner.enqueue("x","Cronkite",{"a":1}); runner.enqueue("x","Cronkite",{"a":2})
+                self.assertEqual(len(runner.pending()),1)
+                runner.fail("x","temporary",max_attempts=2)
+                self.assertEqual(runner.pending()[0]["attempts"],1)
+                runner.fail("x","terminal",max_attempts=2)
+                self.assertEqual(runner.pending(),[])
 
 if __name__=="__main__": unittest.main()
