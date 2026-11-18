@@ -13,6 +13,17 @@ class PaperOrchestrator:
             updated_at text not null, error text)""")
         self.db.commit()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+
+    def close(self):
+        if self.db is not None:
+            self.db.close()
+            self.db = None
+
     def enqueue(self, event_id, stage, payload):
         now=datetime.now(timezone.utc).isoformat()
         self.db.execute("insert or ignore into events(id,stage,payload,status,updated_at) values(?,?,?,?,?)",
