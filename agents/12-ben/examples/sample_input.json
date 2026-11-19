@@ -3,7 +3,11 @@
   "period": "fixture only",
   "actual_trading_days_in_month": 21,
   "trading_days_covered": 1,
-  "monthly_operating_cost": 20.59,
+  "monthly_bills": [
+    {"id": "fixture-data-subscription", "category": "subscription", "actual_amount": 12.00},
+    {"id": "fixture-codex-plan-share", "category": "subscription", "actual_amount": 6.00},
+    {"id": "fixture-extra-codex-usage", "category": "codex_usage", "actual_amount": 3.00}
+  ],
   "daily_true_net_target": 10,
   "prediction_evaluations": [
     {

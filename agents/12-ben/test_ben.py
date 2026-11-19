@@ -51,6 +51,46 @@ class BenTests(unittest.TestCase):
         self.assertEqual(f["true_net_profit"],7.27)
         self.assertEqual(f["pending_cost_ids"],["unknown"])
 
+    def test_billed_subscription_and_codex_usage_cover_no_trade_days(self):
+        data = payload()
+        del data["monthly_operating_cost"]
+        data.update(trades=[], suggested_rules=[], trading_days_covered=21)
+        data["monthly_bills"] = [
+            {"id":"plan", "category":"subscription", "actual_amount":18},
+            {"id":"extra", "category":"codex_usage", "actual_amount":3}]
+        f = audit(data)["financial_summary"]
+        self.assertEqual((f["true_net_profit"], f["target_status"]), (-21, "final"))
+        data["trading_days_covered"] = 1
+        self.assertEqual(audit(data)["financial_summary"]["true_net_profit"], -1)
+        data["monthly_bills"][1]["actual_amount"] = 0
+        self.assertEqual(audit(data)["financial_summary"]["monthly_operating_cost"], 18)
+        self.assertEqual(audit(data)["financial_summary"]["target_status"], "final")
+
+    def test_unreconciled_or_partial_billing_keeps_target_provisional(self):
+        data = payload()
+        for baseline in (True, False):
+            if not baseline:
+                del data["monthly_operating_cost"]
+            f = audit(data)["financial_summary"]
+            self.assertIsNone(f["target_met"])
+            self.assertCountEqual(f["pending_monthly_bills"], ["subscription", "codex_usage"])
+        data["monthly_bills"] = [{"id":"plan", "category":"subscription", "actual_amount":None}]
+        report = audit(data)
+        self.assertCountEqual(report["financial_summary"]["pending_monthly_bills"], ["plan", "codex_usage"])
+        self.assertIn("True net profit (provisional)", render(report))
+
+    def test_duplicate_billing_is_rejected(self):
+        data = payload()
+        bill = {"id":"plan", "category":"subscription", "actual_amount":15}
+        data["monthly_bills"] = [bill]
+        with self.assertRaises(ValueError): audit(data)
+        del data["monthly_operating_cost"]
+        data["monthly_bills"].append(bill)
+        with self.assertRaises(ValueError): audit(data)
+        data["monthly_bills"].pop()
+        data["cost_records"] = [bill]
+        with self.assertRaises(ValueError): audit(data)
+
     def test_observed_signal_combinations_use_true_net(self):
         data=payload(); data["outcome_observations"]=[
             {"signal_ids":["war-a","war-b","rumor"],"true_net":8.0}]

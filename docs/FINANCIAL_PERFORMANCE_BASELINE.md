@@ -8,18 +8,18 @@ Decision date: November 17, 2026. These are reporting requirements, not evidence
 - The target may grow later, but no automatic growth rule has been approved.
 - The target must never force a trade. A no-trade day is reported as such.
 
-## Approved fixed operating cost
+## Monthly operating cost
 
-Current go-live planning amount: $20.59 per calendar month.
+The November 17 infrastructure and data estimate was $20.59 per calendar month.
 
 - Cloud server: $12.00
 - Daily server backup: $3.60
 - Webull Nasdaq Basic Non-Display OpenAPI: $0.00
 - Webull OPRA Real-Time Non-Display OpenAPI: $4.99
 
-This amount is a planning baseline until actual invoices replace it. Transaction fees and taxes are recorded separately at their actual amounts.
+Effective November 19, operating cost includes the actual subscriptions and Codex usage attributable to building, testing, maintaining and running Midas, including the paper phase. Count the whole charge for a dedicated subscription. For a shared plan, document how the Midas share was determined and enter that amount. Count any separately billed Codex usage once. If all usage is covered by a subscription, record the plan share under subscriptions and a verified zero for additional usage.
 
-The monthly fixed cost is allocated across the actual number of exchange trading days in that month for daily reporting. Monthly reconciliation must deduct exactly $20.59 once, including months or days with no trades. It must not be deducted once per trade.
+Reconcile each calendar month's charges against billing statements. Allocate the monthly total over the actual exchange trading days, including days with no trades. Record other incremental costs once in the period incurred. Until all expected charges and shared allocations are known, mark true net and target performance provisional. Keep invoice and account details private.
 
 ## Required calculations
 
@@ -32,16 +32,13 @@ trading_profit = realized_gains - realized_losses - trade_level_fees
 True net profit includes the allocated operating expense:
 
 ```
-daily_operating_allocation = 20.59 / actual_trading_days_in_month
-daily_true_net = daily_trading_profit - daily_operating_allocation
-monthly_true_net = monthly_trading_profit - 20.59
+monthly_billed_cost = subscription_shares + separately_billed_codex_usage + other_monthly_costs
+daily_operating_allocation = monthly_billed_cost / actual_trading_days_in_month
+daily_true_net = daily_trading_profit - daily_operating_allocation - daily_incremental_cost
+monthly_true_net = monthly_trading_profit - monthly_billed_cost - monthly_incremental_cost
 ```
 
-For a 21-trading-day illustration only:
-
-- Target true net: $210.00
-- Required trading profit before fixed operating cost: $230.59 plus any fees not already included
-- Average required trading profit: about $10.98 per trading day plus any fees not already included
+For a 21-trading-day month, the target is $210 after all costs. Trading profit after trade fees must cover $210 plus the month's billed and incremental costs.
 
 The actual monthly target is $10 multiplied by the actual number of trading days, not a permanent assumption of 21 days.
 

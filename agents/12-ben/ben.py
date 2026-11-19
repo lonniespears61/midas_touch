@@ -1,6 +1,7 @@
 """Ben: deterministic Midas prediction and paper-performance auditor."""
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -13,6 +14,36 @@ DEFAULT_MONTHLY_COST = 20.59
 DEFAULT_DAILY_TARGET = 10.0
 
 def money(value): return round(float(value) + 0.0, 2)
+
+def monthly_billing(payload, incremental_ids):
+    required = {"subscription", "codex_usage"}
+    if "monthly_bills" not in payload:
+        estimate = float(payload.get("monthly_operating_cost", DEFAULT_MONTHLY_COST))
+        if not math.isfinite(estimate) or estimate < 0:
+            raise ValueError("Monthly operating cost must be finite and nonnegative")
+        return estimate, {}, sorted(required), "unreconciled baseline"
+    if "monthly_operating_cost" in payload:
+        raise ValueError("Supply monthly_bills or the legacy baseline, never both")
+
+    totals, pending, seen_ids, categories = {}, [], set(), set()
+    for bill in payload["monthly_bills"]:
+        category = bill["category"]
+        if category not in required | {"other"}:
+            raise ValueError("Unknown monthly bill category")
+        bill_id = bill["id"]
+        if not bill_id or bill_id in seen_ids or bill_id in incremental_ids:
+            raise ValueError("Each charge must have a unique ID across billed costs")
+        seen_ids.add(bill_id)
+        categories.add(category)
+        if bill.get("actual_amount") is None:
+            pending.append(bill_id)
+            continue
+        amount = float(bill["actual_amount"])
+        if not math.isfinite(amount) or amount < 0:
+            raise ValueError("Billed amount must be finite and nonnegative")
+        totals[category] = totals.get(category, 0.0) + amount
+    pending.extend(sorted(required - categories))
+    return sum(totals.values()), totals, pending, "itemized monthly bills"
 
 def _max_drawdown(values):
     running=peak=worst=0.0
@@ -128,14 +159,13 @@ def audit(payload):
     payoff_ratio = average_win / average_loss if wins and losses else None
     gross = sum(float(t["gross_pnl"]) for t in closed); fees = sum(float(t["fees"]) for t in closed)
     trading_profit = gross - fees
-    cost_is_estimate = "monthly_operating_cost" not in payload
-    monthly_cost = float(payload.get("monthly_operating_cost", DEFAULT_MONTHLY_COST))
-    if monthly_cost < 0: raise ValueError("Monthly operating cost cannot be negative")
     trading_days, covered_days = int(payload["actual_trading_days_in_month"]), int(payload["trading_days_covered"])
-    allocated = monthly_cost * covered_days / trading_days
     incremental = [item for item in payload.get("cost_records", [])
                    if not item.get("included_in_monthly_baseline")]
     incremental_cost, pending_cost_ids = total_actual_cost(incremental)
+    monthly_cost, bill_totals, pending_bills, cost_basis = monthly_billing(
+        payload, {item.get("id") for item in incremental})
+    allocated = monthly_cost * covered_days / trading_days
     true_net = trading_profit - allocated - incremental_cost
     target = float(payload.get("daily_true_net_target", DEFAULT_DAILY_TARGET)) * covered_days
     decisions = {}
@@ -148,7 +178,7 @@ def audit(payload):
         decision_evaluations.append({**item,
             "decision_successful": (float(counterfactual)<=0 if action=="no_trade" else float(counterfactual)>0)
                 if counterfactual is not None else None})
-    target_final = not pending_cost_ids and not cost_is_estimate
+    target_final = not pending_cost_ids and not pending_bills
     rule_results={s["change_id"]:validate_rule_test(s) for s in payload.get("suggested_rules",[])}
     return {
         "agent":"Ben", "mode":payload["mode"], "period":payload.get("period","unspecified"),
@@ -175,7 +205,8 @@ def audit(payload):
             "allocated_operating_cost":money(allocated),"incremental_actual_cost":money(incremental_cost),
             "pending_cost_ids":pending_cost_ids,
             "true_net_profit":money(true_net),"true_net_target":money(target),
-            "cost_basis":"planning estimate" if cost_is_estimate else "reported actual baseline",
+            "cost_basis":cost_basis,"monthly_billed_by_category":{k:money(v) for k,v in bill_totals.items()},
+            "pending_monthly_bills":pending_bills,
             "target_status":"final" if target_final else "provisional",
             "target_difference":money(true_net-target),"target_met":true_net>=target if target_final else None},
         "input_output_evaluation":{
@@ -194,6 +225,7 @@ def audit(payload):
 
 def render(report):
     p,j,t,f=report["prediction_summary"],report["joe_decision_summary"],report["trade_summary"],report["financial_summary"]
+    bill_labels = {"subscription":"Subscriptions", "codex_usage":"Additional Codex usage", "other":"Other monthly bills"}
     pr="not available" if p["direction_success_rate"] is None else f'{p["direction_success_rate"]:.1%}'
     tr="not available" if t["win_rate"] is None else f'{t["win_rate"]:.1%}'
     lines=[f'# Ben audit — {report["period"]}',"",f'- Mode: {report["mode"]}',
@@ -204,8 +236,11 @@ def render(report):
         f'- Expectancy per closed trade: {t["expectancy_per_closed_trade"]}',"","## Profit","",
         f'- Trading profit: USD {f["trading_profit"]:.2f}',f'- Allocated operating cost: USD {f["allocated_operating_cost"]:.2f}',
         f'- Incremental actual cost: USD {f["incremental_actual_cost"]:.2f}',
+        f'- Monthly operating cost ({f["cost_basis"]}): USD {f["monthly_operating_cost"]:.2f}',
+        *[f'- {bill_labels[category]} billed this month: USD {amount:.2f}' for category,amount in f["monthly_billed_by_category"].items()],
+        f'- Pending monthly bills: {", ".join(f["pending_monthly_bills"]) or "none"}',
         f'- Pending cost IDs: {", ".join(f["pending_cost_ids"]) if f["pending_cost_ids"] else "none"}',
-        f'- True net profit: USD {f["true_net_profit"]:.2f}',f'- True net target: USD {f["true_net_target"]:.2f}',
+        f'- True net profit ({f["target_status"]}): USD {f["true_net_profit"]:.2f}',f'- True net target: USD {f["true_net_target"]:.2f}',
         f'- Difference: USD {f["target_difference"]:.2f} | target: {f["target_status"]} | target met: {f["target_met"]}',"","## Suggested rules",""]
     for s in report["suggested_rules"]: lines += [f'- Change: {s["change_id"]}',f'  Rule: {s["rule"]}',f'  Evidence: {s["evidence"]}',f'  Evidence IDs: {", ".join(s["evidence_ids"])}',f'  Status: {s["status"]}; acknowledgment {s["acknowledgment"]}']
     if not report["suggested_rules"]: lines.append("- None")
