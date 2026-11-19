@@ -1,6 +1,8 @@
 import unittest
+from importlib.util import find_spec
+from unittest.mock import Mock, patch
 
-from midas_core.webull_paper import run_connection_check
+from midas_core.webull_paper import create_trade_client, paper_request, run_connection_check
 
 
 class Response:
@@ -27,7 +29,7 @@ class AccountApi:
 
 
 class OrderApi:
-    def get_order_open(self, account_id):
+    def list_order_open(self, account_id, pagination_key=None):
         return Response({"data": []})
 
 
@@ -63,6 +65,53 @@ class WebullPaperConnectionTests(unittest.TestCase):
         ])
         report = run_connection_check(client, requested_account_id="A2")
         self.assertEqual(report["account_type"], "MARGIN")
+
+    def test_unique_account_class_and_open_order_pagination(self):
+        client = TradeClient([{"account_id": "c", "account_class": "INDIVIDUAL_CASH"},
+                              {"account_id": "m", "account_class": "INDIVIDUAL_MARGIN"}])
+        client.order_v3.list_order_open = Mock(side_effect=[
+            Response({"data": [{"orders": [{}, {}]}], "pagination_key": "next"}),
+            Response({"data": [{"orders": [{}]}]})])
+        report = run_connection_check(client, account_class="INDIVIDUAL_CASH")
+        self.assertEqual(report["open_order_count"], 3)
+        client.order_v3.list_order_open.assert_called_with("c", pagination_key="next")
+        with self.assertRaisesRegex(RuntimeError, "exactly one"):
+            run_connection_check(client, account_class="FUTURES")
+
+    def test_sdk_error_omits_signed_request_details(self):
+        error = RuntimeError("private request contents")
+        error.http_status = 417
+        error.error_code = "OPENAPI_PARAM_ERR"
+        with self.assertRaisesRegex(RuntimeError, r"^Webull PaperTrade status failed \(HTTP 417, OPENAPI_PARAM_ERR\)$"):
+            paper_request("status", Mock(side_effect=error))
+
+    @unittest.skipUnless(find_spec("webull"), "requires official SDK")
+    def test_sdk_initialization_and_orders_target_sandbox(self):
+        import json
+        from urllib.parse import urlsplit
+        from requests import Response as HttpResponse
+
+        urls = []
+        def send(request, **kwargs):
+            url = urlsplit(request.url)
+            urls.append((url.scheme, url.netloc, url.path))
+            self.assertIs(kwargs["verify"], True)
+            self.assertIs(kwargs["allow_redirects"], False)
+            response = HttpResponse()
+            response.status_code = 200
+            response._content = json.dumps({"token_check_enabled": False}).encode()
+            return response
+
+        with patch("webull.core.http.response.Session.send", side_effect=send):
+            orders = create_trade_client("test-key", "test-secret").order_v3
+            payload = [{"client_order_id": "o1", "market": "US", "instrument_type": "OPTION"}]
+            orders.preview_order("test-account", payload)
+            orders.place_order("test-account", payload)
+            orders.get_order_detail("test-account", "o1")
+            orders.cancel_order("test-account", "o1")
+        self.assertEqual(urls, [("https", "api.sandbox.webull.com", path) for path in
+                                ("/openapi/config", "/trading/orders/preview", "/trading/orders/place",
+                                 "/trading/orders/get", "/trading/orders/cancel")])
 
 
 if __name__ == "__main__":

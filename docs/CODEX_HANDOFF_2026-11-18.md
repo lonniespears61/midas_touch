@@ -44,3 +44,11 @@ Branch: main
 - All inputs, outputs, agent combinations, results, and actual costs must be evaluated.
 - Ben may suggest rule changes but must show the proposed rule for approval.
 - Keep agent responsibilities separate and traceable.
+
+## November 18 PaperTrade results
+
+The local keys authenticated to the sandbox. Five accounts were available. Read-only checks on Individual Cash returned a readable balance, zero positions and zero open orders.
+
+Webull listed the standard 100-share SPY January 15, 2027 $600 call. For the authorized integration test, Joe used labeled fixture inputs, Warren checked the paper account and fee allowance, and Felix validated the exact order. Webull previewed one buy-to-open contract at a $0.01 limit with $1.00 estimated cost and $0.05 estimated transaction fee. Placement returned HTTP 417. The diagnostic at the time retained only the placement HTTP status. The subsequent order-detail query returned HTTP 417 with `OPENAPI_PARAM_ERR`. History and open orders were empty and the position count remained zero.
+
+The local journal is `webull-paper-orders.sqlite3` in the repository root. Reconcile Joe order `webull-paper-smoke-20261118-01` with that journal. Broker acceptance and cancellation still need verification. The automated tests exercise placement, status and cancellation with a simulated broker.

@@ -1,0 +1,144 @@
+"""Barry's approved single-leg option orders on Webull PaperTrade."""
+import hashlib
+import os
+import re
+import sqlite3
+from contextlib import closing
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from midas_core.webull_paper import create_trade_client, paper_request
+
+if __package__:
+    from .barry import execute_paper
+else:
+    from barry import execute_paper
+
+
+def _amount(value, label):
+    try:
+        amount = Decimal(str(value))
+    except (ValueError, InvalidOperation):
+        amount = None
+    if amount is None or not amount.is_finite():
+        raise ValueError(f"Invalid {label}")
+    return amount
+
+
+def _option_payload(order, client_id):
+    """Decode an OCC contract symbol so Felix and the broker use the same contract."""
+    contract = re.fullmatch(r"([A-Z][A-Z0-9.]{0,5}) *(\d{6})([CP])(\d{8})", order["contract_id"])
+    if not contract:
+        raise ValueError("Webull requires an OCC option contract_id")
+    symbol, expiry, right, strike = contract.groups()
+    expiration = date.fromisoformat(f"20{expiry[:2]}-{expiry[2:4]}-{expiry[4:]}")
+    quantity = order["quantity"]
+    limit = _amount(order.get("limit_price"), "limit price")
+    if (type(quantity) is not int or quantity < 1 or limit <= 0 or int(strike) == 0
+            or order["order_type"] != "limit" or order["time_in_force"] != "day"):
+        raise ValueError("A positive day limit option order is required")
+    sides = {"buy_to_open": "BUY", "sell_to_close": "SELL"}
+    if order["side"] not in sides:
+        raise ValueError("Unsupported option side")
+    common = {"market": "US", "instrument_type": "OPTION", "symbol": symbol,
+              "side": sides[order["side"]], "quantity": str(quantity)}
+    leg = {**common, "option_expire_date": expiration.isoformat(),
+           "strike_price": str(Decimal(strike).scaleb(-3)),
+           "option_type": "CALL" if right == "C" else "PUT"}
+    return {**common, "client_order_id": client_id, "combo_type": "NORMAL",
+            "order_type": "LIMIT", "limit_price": format(limit, "f"), "time_in_force": "DAY",
+            "entrust_type": "QTY", "option_strategy": "SINGLE", "legs": [leg],
+            "position_intent": order["side"].upper()}
+
+
+class WebullPaperOrders:
+    """Use a shared on-disk journal for submission claims and recovery by Joe order ID."""
+
+    def __init__(self, account_id, database_path):
+        if not account_id or not database_path or str(database_path) == ":memory:":
+            raise ValueError("A paper account and durable database path are required")
+        self._account_id = account_id
+        self._account_key = hashlib.sha256(account_id.encode()).hexdigest()
+        self._database = database_path
+        self._orders = create_trade_client(os.getenv("WEBULL_APP_KEY"), os.getenv("WEBULL_APP_SECRET")).order_v3
+        with closing(sqlite3.connect(self._database)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS webull_paper_submissions (
+                account_key TEXT NOT NULL, order_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                client_id TEXT NOT NULL UNIQUE, PRIMARY KEY (account_key, order_id))""")
+
+    def submit(self, execution_id, timestamp, order, validation, risk_decision):
+        """Preview and place once. Recover an uncertain placement with status(order_id)."""
+        if order.get("paper_only") is not True or order.get("paper_account_id") != self._account_id:
+            raise ValueError("The paper intent must name this exact account")
+        if (risk_decision.get("approved") is not True or validation.get("valid") is not True
+                or risk_decision.get("paper_only") is not True or validation.get("paper_only") is not True):
+            raise ValueError("Explicit paper approval from Warren and Felix is required")
+        decision_id = order.get("joe_decision_id")
+        if (not decision_id or risk_decision.get("input_ids") != [decision_id, order["order_id"]]
+                or validation.get("input_ids") != [order["order_id"], risk_decision["id"]]):
+            raise ValueError("Joe, Warren and Felix records must belong to the same approval chain")
+        execution = execute_paper(execution_id, timestamp, order, validation, risk_decision)
+        fingerprint = execution["order_fingerprint"]
+        if order.get("order_fingerprint") != fingerprint:
+            raise ValueError("Joe's order fingerprint does not match")
+        client_id = fingerprint[:32]
+        payload = _option_payload(order, client_id)
+        preview = paper_request("preview", self._orders.preview_order, self._account_id, [payload])
+        if not isinstance(preview, dict):
+            raise RuntimeError("Missing paper order preview")
+        if preview.get("currency", "USD") != "USD":
+            raise ValueError("Paper preview must be priced in USD")
+        cost = _amount(preview.get("estimated_cost"), "preview cost")
+        fee = _amount(preview.get("estimated_transaction_fee"), "preview fee")
+        approved_cost = _amount(risk_decision["proposed_cost"], "approved cost")
+        approved_fee = _amount(risk_decision["fees"], "approved fee")
+        if fee < 0 or fee > approved_fee:
+            raise ValueError("Preview fee outside Warren approval")
+        if order["side"] == "buy_to_open":
+            premium = Decimal(payload["limit_price"]) * order["quantity"] * 100
+            if premium > approved_cost or cost <= 0 or cost > approved_cost + approved_fee:
+                raise ValueError("Order cost outside Warren approval")
+
+        # Commit before transmission. A crash or timeout must not release the claim.
+        with closing(sqlite3.connect(self._database)) as db, db:
+            try:
+                db.execute("INSERT INTO webull_paper_submissions VALUES (?, ?, ?, ?)",
+                           (self._account_key, order["order_id"], fingerprint, client_id))
+            except sqlite3.IntegrityError:
+                raise ValueError("Order already claimed. Reconcile its status before taking action") from None
+        ack = paper_request("placement", self._orders.place_order, self._account_id, [payload])
+        self._check_ack(ack, client_id)
+        return {**execution, "client_order_id": client_id, "estimated_cost": str(cost),
+                "estimated_transaction_fee": str(fee), "environment": "Webull PaperTrade sandbox"}
+
+    @staticmethod
+    def _check_ack(response, client_id):
+        if not isinstance(response, dict) or response.get("client_order_id") != client_id:
+            raise RuntimeError("Unconfirmed paper order acknowledgement. Reconcile via status")
+
+    def status(self, order_id):
+        with closing(sqlite3.connect(self._database)) as db:
+            row = db.execute("SELECT client_id FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
+                             (self._account_key, order_id)).fetchone()
+        if row is None:
+            raise ValueError("Unknown paper order for this account")
+        client_id = row[0]
+        detail = paper_request("status", self._orders.get_order_detail, self._account_id, client_id)
+        items = detail.get("orders") if isinstance(detail, dict) else None
+        if not isinstance(items, list) or len(items) != 1:
+            raise RuntimeError("Expected one paper order detail")
+        item = items[0]
+        self._check_ack(item, client_id)
+        if not item.get("status"):
+            raise RuntimeError("Missing paper order status")
+        fields = ("status", "client_order_id", "filled_quantity", "filled_price", "commission")
+        return {field: item[field] for field in fields if field in item}
+
+    def cancel(self, order_id):
+        current = self.status(order_id)
+        if current["status"] in {"PENDING", "SUBMITTED", "PARTIAL_FILLED"}:
+            client_id = current["client_order_id"]
+            ack = paper_request("cancel", self._orders.cancel_order, self._account_id, client_id)
+            self._check_ack(ack, client_id)
+            return self.status(order_id)
+        return current

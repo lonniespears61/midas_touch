@@ -1,0 +1,121 @@
+import tempfile
+import unittest
+from importlib import import_module
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from webull_paper_orders import WebullPaperOrders
+
+joe = import_module("agents.05-trader-joe.joe")
+felix = import_module("agents.15-felix.felix")
+Warren = import_module("agents.agent_03_warren.risk").Warren
+
+
+def response(data, status=200):
+    return Mock(status_code=status, json=Mock(return_value=data))
+
+
+class WebullOrderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "paper.sqlite"
+        factory = patch("webull_paper_orders.create_trade_client")
+        self.sdk = factory.start().return_value.order_v3
+        self.addCleanup(factory.stop)
+        self.broker = WebullPaperOrders("paper-test", self.path)
+        self.intent = {"order_id": "o1", "contract_id": "SPY270115C00500000",
+                       "side": "buy_to_open", "quantity": 1, "order_type": "limit",
+                       "limit_price": "1.25", "time_in_force": "day", "paper_account_id": "paper-test"}
+        self.approve()
+        self.sdk.preview_order.return_value = response({"estimated_cost": "125.25",
+                                                       "estimated_transaction_fee": "0.25"})
+
+    def approve(self):
+        side = self.intent["side"]
+        decision = joe.record_decision("d1", "t", "enter" if side == "buy_to_open" else "exit",
+                                       "fixture", "test", ["c"], ["j"])
+        self.order = joe.create_order_intent(self.intent, decision)
+        self.risk = Warren().record("r1", "t", decision["id"], self.order, 10000, 0, 125, fees=0.25)
+        self.validation = felix.validate_order("v1", "t", self.order, {self.order["contract_id"]: 1}, [], self.risk)
+        self.cid = self.order["order_fingerprint"][:32]
+        self.sdk.place_order.return_value = response({"client_order_id": self.cid, "order_id": "w1"})
+
+    def submit(self):
+        return self.broker.submit("execution", "t", self.order, self.validation, self.risk)
+
+    def detail(self, status):
+        return response({"orders": [{"client_order_id": self.cid, "status": status, "filled_quantity": "0"}]})
+
+    def test_submit_observe_cancel_across_restart(self):
+        record = self.submit()
+        self.assertEqual(record["input_ids"], ["o1", "v1", "r1"])
+        account, payload = self.sdk.place_order.call_args.args
+        self.sdk.preview_order.assert_called_once_with(account, payload)
+        self.assertEqual(account, "paper-test")
+        self.assertEqual(payload[0]["position_intent"], "BUY_TO_OPEN")
+        self.assertEqual(payload[0]["legs"], [{"symbol": "SPY", "market": "US", "instrument_type": "OPTION",
+                                               "side": "BUY", "quantity": "1", "option_type": "CALL",
+                                               "option_expire_date": "2027-01-15", "strike_price": "500.000"}])
+        self.broker = WebullPaperOrders(account, self.path)
+        self.sdk.get_order_detail.side_effect = [self.detail("SUBMITTED"), self.detail("CANCELLED")]
+        self.sdk.cancel_order.return_value = response({"client_order_id": self.cid})
+        self.assertEqual(self.broker.cancel("o1")["status"], "CANCELLED")
+        self.sdk.cancel_order.assert_called_once_with(account, self.cid)
+        with self.assertRaisesRegex(ValueError, "claimed"):
+            self.submit()
+        self.sdk.place_order.assert_called_once()
+
+    def test_sell_to_close_cannot_open_short(self):
+        self.intent.update(side="sell_to_close", contract_id="SPY270115P00500000")
+        self.approve()
+        self.submit()
+        payload = self.sdk.place_order.call_args.args[1][0]
+        self.assertEqual((payload["side"], payload["position_intent"]), ("SELL", "SELL_TO_CLOSE"))
+        self.assertEqual(payload["legs"][0]["option_type"], "PUT")
+
+    def test_reject_crossed_or_modified_approvals_before_preview(self):
+        for target, changes in [(self.order, {"paper_account_id": "other"}),
+                                (self.order, {"quantity": 2}), (self.order, {"paper_only": False}),
+                                (self.validation, {"valid": False}), (self.risk, {"approved": False}),
+                                (self.risk, {"approved": "false"}), (self.validation, {"paper_only": False}),
+                                (self.risk, {"input_ids": ["other", "o1"]}),
+                                (self.validation, {"input_ids": ["o1", "other"]})]:
+            with self.subTest(changes=changes), patch.dict(target, changes), self.assertRaises(ValueError):
+                self.submit()
+        self.sdk.preview_order.assert_not_called()
+        self.sdk.place_order.assert_not_called()
+
+    def test_bad_preview_never_places(self):
+        for preview in [response({}, 403), response({}),
+                        response({"currency": "CAD", "estimated_cost": "125", "estimated_transaction_fee": "0"}),
+                        response({"estimated_cost": "NaN", "estimated_transaction_fee": "0"}),
+                        response({"estimated_cost": "130", "estimated_transaction_fee": "0"}),
+                        response({"estimated_cost": "125", "estimated_transaction_fee": "0.26"})]:
+            self.sdk.preview_order.return_value = preview
+            with self.assertRaises((ValueError, RuntimeError)):
+                self.submit()
+        self.sdk.place_order.assert_not_called()
+
+    def test_ambiguous_placement_stays_claimed_and_terminal_order_is_not_cancelled(self):
+        self.sdk.place_order.side_effect = TimeoutError("sensitive SDK error")
+        with self.assertRaisesRegex(RuntimeError, "^Webull PaperTrade placement failed \\(no usable response\\)$"):
+            self.submit()
+        self.broker = WebullPaperOrders("paper-test", self.path)
+        with self.assertRaisesRegex(ValueError, "claimed"):
+            self.submit()
+        self.sdk.place_order.assert_called_once()
+        self.sdk.get_order_detail.return_value = self.detail("FILLED")
+        self.assertEqual(self.broker.cancel("o1")["status"], "FILLED")
+        self.sdk.cancel_order.assert_not_called()
+
+    def test_cancel_requires_matching_account_and_order_detail(self):
+        self.submit()
+        other = WebullPaperOrders("other", self.path)
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            other.cancel("o1")
+        self.sdk.get_order_detail.assert_not_called()
+        self.sdk.get_order_detail.return_value = response({"orders": [{"client_order_id": "other", "status": "PENDING"}]})
+        with self.assertRaises(RuntimeError):
+            self.broker.cancel("o1")
+        self.sdk.cancel_order.assert_not_called()
