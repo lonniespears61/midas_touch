@@ -52,3 +52,11 @@ The local keys authenticated to the sandbox. Five accounts were available. Read-
 Webull listed the standard 100-share SPY January 15, 2027 $600 call. For the authorized integration test, Joe used labeled fixture inputs, Warren checked the paper account and fee allowance, and Felix validated the exact order. Webull previewed one buy-to-open contract at a $0.01 limit with $1.00 estimated cost and $0.05 estimated transaction fee. Placement returned HTTP 417. The diagnostic at the time retained only the placement HTTP status. The subsequent order-detail query returned HTTP 417 with `OPENAPI_PARAM_ERR`. History and open orders were empty and the position count remained zero.
 
 The local journal is `webull-paper-orders.sqlite3` in the repository root. Reconcile Joe order `webull-paper-smoke-20261118-01` with that journal. Broker acceptance and cancellation still need verification. The automated tests exercise placement, status and cancellation with a simulated broker.
+
+## November 19 PaperTrade launch
+
+During regular hours the sandbox accepted one SPY January 15, 2027 $600 call at a $0.01 buy limit on Individual Cash. Warren and Felix approved Joe's labeled integration-test intent. The preview returned $1.00 estimated cost and $0.05 estimated fees. Barry observed PENDING, requested cancellation, and confirmed CANCELLED with zero contracts filled. History showed one order and the account had zero positions and zero open orders. The journal ID is `webull-paper-smoke-20261119-01`. The cause of the prior evening's HTTP 417 is still unknown.
+
+The Windows scheduled task `Midas PaperTrade Monitor` runs `python -m midas_core.paper_monitor` every five minutes under the signed-in user from this checkout. Each pass stores the account position and open-order counts and the SPY one-, three- and five-minute bar summaries in `paper-monitor.sqlite3`. Check the latest timestamp and any failed read with `.\.venv\Scripts\python.exe -m midas_core.paper_monitor --status`. Use Windows Task Scheduler to disable or resume monitoring.
+
+The next strategy milestone is a supervised paper session in which Joe records an intent from current Carnac and Jones inputs. Entry criteria, profit and loss exits, and the pre-expiry sell-to-close cutoff still need approved rules before unattended execution.

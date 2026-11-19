@@ -27,13 +27,19 @@ def _iso_utc(value):
 def normalize_history_response(response, symbol, regular_hours_only=True):
     """Convert a Webull stock/ETF history response into Jones OHLCV input."""
     container = response
-    if isinstance(response, list):
-        matches = [item for item in response if str(item.get("symbol", "")).upper() == symbol.upper()]
+    if isinstance(response, dict) and "symbol" not in response:
+        groups = response.get("result")
+        if isinstance(groups, list) and any(isinstance(g, dict) and "result" in g for g in groups):
+            container = groups
+    if isinstance(container, list):
+        matches = [item for item in container if isinstance(item, dict) and str(item.get("symbol", "")).upper() == symbol.upper()]
         if len(matches) != 1:
             raise ValueError("Webull response must contain exactly one matching symbol")
         container = matches[0]
     if not isinstance(container, dict) or not isinstance(container.get("result"), list):
         raise ValueError("Webull response is missing its result bar list")
+    if "symbol" in container and str(container["symbol"]).upper() != symbol.upper():
+        raise ValueError("Webull response symbol does not match requested symbol")
 
     candles = []
     for row in container["result"]:

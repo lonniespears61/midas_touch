@@ -60,6 +60,13 @@ class WebullAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_history_response(response, "SPY")
 
+    def test_broker_result_envelope_preserves_symbol_selection(self):
+        group = self.response()
+        envelope = {"result": [{**group, "symbol": "QQQ"}, group]}
+        self.assertEqual(normalize_history_response(envelope, "spy"), normalize_history_response(group, "SPY"))
+        with self.assertRaises(ValueError):
+            normalize_history_response(envelope, "IWM")
+
     def test_duplicate_timestamps_are_rejected(self):
         response = self.response()
         response["result"][1]["time"] = response["result"][0]["time"]
