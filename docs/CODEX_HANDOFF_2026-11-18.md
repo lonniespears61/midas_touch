@@ -60,3 +60,9 @@ During regular hours the sandbox accepted one SPY January 15, 2027 $600 call at 
 The Windows scheduled task `Midas PaperTrade Monitor` runs `python -m midas_core.paper_monitor` every five minutes under the signed-in user from this checkout. Each pass stores the account position and open-order counts and the SPY one-, three- and five-minute bar summaries in `paper-monitor.sqlite3`. Check the latest timestamp and any failed read with `.\.venv\Scripts\python.exe -m midas_core.paper_monitor --status`. Use Windows Task Scheduler to disable or resume monitoring.
 
 The next strategy milestone is a supervised paper session in which Joe records an intent from current Carnac and Jones inputs. Entry criteria, profit and loss exits, and the pre-expiry sell-to-close cutoff still need approved rules before unattended execution.
+
+## November 19 connection recheck
+
+At 12:23 p.m. Central the Individual Cash sandbox balance was readable, with zero positions and zero open orders. Jones returned SPY bars for all three monitored intervals. Webull also returned a two-sided quote for the January 15, 2027 SPY $600 call. Its quote timestamp was 12:08:24 p.m. Central and Webull reported a 15-minute delay. Use that timestamp when evaluating paper decisions or fills against the quote.
+
+At 3:34 p.m. Central the local journal entry for the morning's paper test matched exactly one broker history order. Order detail and history both showed CANCELLED with zero contracts filled. A fresh monitor read again found zero positions and zero open orders. The most recent SPY bar was the 2:59 p.m. Central bar. All follow-up broker calls were read-only.
