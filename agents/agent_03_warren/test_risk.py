@@ -5,6 +5,10 @@ def order():return {"order_id":"o1","contract_id":"SPY-C","side":"buy_to_open","
 class WarrenTests(unittest.TestCase):
     def test_twenty_percent_cap_includes_fees(self):
         w=Warren(); self.assertTrue(w.assess(Decimal("500"),0,99,fees=1).approved); self.assertFalse(w.assess(500,0,100,fees=1).approved)
+    def test_trade_limit_scales_with_current_equity(self):
+        warren = Warren()
+        self.assertTrue(warren.assess(3000, 0, 599, fees=1).approved)
+        self.assertFalse(warren.assess(3000, 0, 600, fees=1).approved)
     def test_record_links_exact_order_and_joe(self):
         row=Warren().record("r1","2026-11-17T10:04:00Z","d1",order(),500,0,100)
         self.assertEqual(row["input_ids"],["d1","o1"]); self.assertTrue(row["approved"]); self.assertTrue(row["order_fingerprint"])

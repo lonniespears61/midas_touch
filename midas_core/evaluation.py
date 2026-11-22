@@ -38,7 +38,7 @@ def validate_records(records):
         missing = set(record["input_ids"]) - ids
         if missing:
             raise ValueError("evaluation record references unknown inputs")
-        if any(_time(next(r["timestamp"] for r in records if r["id"] == parent)) >
+        if any(_time(by_id[parent]["timestamp"]) >
                _time(record["timestamp"]) for parent in record["input_ids"]):
             raise ValueError("lookahead lineage is forbidden")
         if record["id"] in record["input_ids"]:

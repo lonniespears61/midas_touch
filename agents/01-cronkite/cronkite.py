@@ -111,6 +111,8 @@ class Collector:
         CREATE TABLE IF NOT EXISTS polls(source TEXT PRIMARY KEY, attempted REAL, result TEXT);
         CREATE TABLE IF NOT EXISTS observations(id INTEGER PRIMARY KEY, story TEXT, source TEXT,
           identity TEXT, fingerprint TEXT, observed_at TEXT, payload TEXT);
+        CREATE INDEX IF NOT EXISTS obs_source_identity ON observations(source, identity, id);
+        CREATE INDEX IF NOT EXISTS obs_identity ON observations(identity);
         ''')
 
     def reserve(self, source, now=None):

@@ -8,6 +8,6 @@ Joe can act predictively without price confirmation and can take profit on unpre
 
 Ben audits and tests improvements. Ops monitors health. News Boy delivers alerts and summaries. Sherlock investigates without delaying initial alerts. Mike coordinates and serves as user liaison, without replacing operational links.
 
-Initial focus SPY 0DTE paper options; symbol scope must be configurable. Earlier recorded paper risk baseline: $500 and at most 20% of current equity per proposed trade including fees; total commitments within equity. Aggregate exposure/loss details and broker-specific exit cutoffs still require resolution.
+The initial focus is SPY 0DTE paper options. Symbol scope must be configurable. The planned starting paper balance is $500. Warren uses the actual current paper-account equity for each decision. A proposed trade, including fees, may use at most 20% of that equity, and total commitments must stay within equity. Aggregate exposure and loss limits and broker-specific exit cutoffs still require resolution.
 
 See the root agent index for ownership, the decision checkpoint for detailed history, and PENDING_NOTES.md for open work. Current documents supersede conflicting earlier files preserved under history; existing prototype code is not proof of compliance.
