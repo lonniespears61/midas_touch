@@ -24,8 +24,8 @@ def _iso_utc(value):
     return parsed.astimezone(timezone.utc).isoformat()
 
 
-def normalize_history_response(response, symbol, regular_hours_only=True):
-    """Convert a Webull stock/ETF history response into Jones OHLCV input."""
+def history_group(response, symbol):
+    """Select the requested symbol's bar group and feed metadata."""
     container = response
     if isinstance(response, dict) and "symbol" not in response:
         groups = response.get("result")
@@ -40,7 +40,11 @@ def normalize_history_response(response, symbol, regular_hours_only=True):
         raise ValueError("Webull response is missing its result bar list")
     if "symbol" in container and str(container["symbol"]).upper() != symbol.upper():
         raise ValueError("Webull response symbol does not match requested symbol")
+    return container
 
+def normalize_history_response(response, symbol, regular_hours_only=True):
+    """Convert a Webull stock/ETF history response into Jones OHLCV input."""
+    container = history_group(response, symbol)
     candles = []
     for row in container["result"]:
         if regular_hours_only and row.get("trading_sessions") not in (None, "RTH"):

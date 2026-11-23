@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from importlib import import_module
 from pathlib import Path
+from time import time_ns
 from unittest.mock import Mock, patch
 
 from webull_paper_orders import WebullPaperOrders
@@ -24,6 +25,12 @@ class WebullOrderTests(unittest.TestCase):
         self.sdk = factory.start().return_value.order_v3
         self.addCleanup(factory.stop)
         self.broker = WebullPaperOrders("paper-test", self.path)
+        reader = patch("webull_paper_orders.read_option_quote")
+        self.quote_reader = reader.start()
+        self.addCleanup(reader.stop)
+        self.quote_reader.side_effect = lambda client, contract: {
+            "symbol": contract, "quote_time": time_ns() // 1_000_000, "delay_minutes": 0,
+            "bid": "1.20", "ask": "1.25"}
         self.intent = {"order_id": "o1", "contract_id": "SPY270115C00500000",
                        "side": "buy_to_open", "quantity": 1, "order_type": "limit",
                        "limit_price": "1.25", "time_in_force": "day", "paper_account_id": "paper-test"}
@@ -85,6 +92,17 @@ class WebullOrderTests(unittest.TestCase):
                 self.submit()
         self.sdk.preview_order.assert_not_called()
         self.sdk.place_order.assert_not_called()
+
+    def test_delayed_quote_blocks_both_sides_and_leaves_intent_unclaimed(self):
+        for side in ("sell_to_close", "buy_to_open"):
+            self.intent["side"] = side
+            self.approve()
+            with patch("webull_paper_orders.read_option_quote", return_value={"delay_minutes":15}) as read:
+                with self.assertRaisesRegex(ValueError, "delayed"):
+                    self.submit()
+                self.assertEqual(read.call_args.args[1], self.intent["contract_id"])
+        self.sdk.place_order.assert_not_called()
+        self.submit()
 
     def test_bad_preview_never_places(self):
         for preview in [response({}, 403), response({}),

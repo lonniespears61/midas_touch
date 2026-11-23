@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from midas_core.webull_paper import create_trade_client, paper_request
+from midas_core.option_quotes import quote_status, read_option_quote
 
 if __package__:
     from .barry import execute_paper
@@ -60,7 +61,8 @@ class WebullPaperOrders:
         self._account_id = account_id
         self._account_key = hashlib.sha256(account_id.encode()).hexdigest()
         self._database = database_path
-        self._orders = create_trade_client(os.getenv("WEBULL_APP_KEY"), os.getenv("WEBULL_APP_SECRET")).order_v3
+        self._client = create_trade_client(os.getenv("WEBULL_APP_KEY"), os.getenv("WEBULL_APP_SECRET"))
+        self._orders = self._client.order_v3
         with closing(sqlite3.connect(self._database)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS webull_paper_submissions (
                 account_key TEXT NOT NULL, order_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -99,8 +101,13 @@ class WebullPaperOrders:
             if premium > approved_cost or cost <= 0 or cost > approved_cost + approved_fee:
                 raise ValueError("Order cost outside Warren approval")
 
-        # Commit before transmission. A crash or timeout must not release the claim.
+        quote = read_option_quote(self._client, order["contract_id"])
+        # Check after acquiring the writer lock so lock contention cannot age out the quote.
         with closing(sqlite3.connect(self._database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            status = quote_status(quote)
+            if status != "fresh":
+                raise ValueError(f"Paper option order blocked: {status}")
             try:
                 db.execute("INSERT INTO webull_paper_submissions VALUES (?, ?, ?, ?)",
                            (self._account_key, order["order_id"], fingerprint, client_id))
@@ -108,7 +115,7 @@ class WebullPaperOrders:
                 raise ValueError("Order already claimed. Reconcile its status before taking action") from None
         ack = paper_request("placement", self._orders.place_order, self._account_id, [payload])
         self._check_ack(ack, client_id)
-        return {**execution, "client_order_id": client_id, "estimated_cost": str(cost),
+        return {**execution, "client_order_id": client_id, "option_quote": quote, "estimated_cost": str(cost),
                 "estimated_transaction_fee": str(fee), "environment": "Webull PaperTrade sandbox"}
 
     @staticmethod
