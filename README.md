@@ -2,6 +2,11 @@
 
 Private project. Paper-only design and limited prototype; no live trading authorized.
 
+## Rules
+
+- [Midas behavior rules](docs/MIDAS_BEHAVIOR_RULES.md) cover data freshness, agent authority, order handling, monitoring and accounting.
+- [Investment rules](docs/INVESTMENT_RULES.md) cover trade selection, sizing, exits and the strategies under paper evaluation.
+
 ## Agent folders
 
 - [01 Cronkite](agents/01-cronkite/README.md) — News and rumor gatherer

@@ -1,0 +1,20 @@
+# Midas investment rules
+
+These rules govern what Joe may trade, how much Warren may approve and when a position should close. Every strategy also follows the [Midas behavior rules](MIDAS_BEHAVIOR_RULES.md).
+
+## Agreed rules
+
+| Decision | Rule | Current state |
+|---|---|---|
+| Instrument and sizing | Start with SPY same-day-expiry options and a planned $500 paper balance. Each proposed trade, including fees, may use up to 20% of actual current equity. Total commitments must fit within equity. | Warren enforces the percentage and available equity. At $500, the per-trade limit is $100 including fees. [Warren](../agents/agent_03_warren/risk.py) |
+| Entry | Joe may act on Carnac's forecast before the price moves. Jones provides independent market context. Joe may also hold or do nothing. | Joe records decisions. An autonomous entry strategy still needs evaluation. [Trader Joe](../agents/05-trader-joe/README.md) |
+| Exit | Sell purchased options to close before the broker's exercise deadline. Joe may take an available net profit even if Carnac missed the move. | The broker-specific cutoff, exit buffer, profit and loss thresholds and partial exits are open. Joe's current record format still requires a Carnac input for exits. [Exit policy](Midas_Checkpoint_2026-11-15.md) |
+| Objective | Measure progress against $10 true net per trading day. The target never forces an entry. | Ben reports results after costs under the [financial baseline](FINANCIAL_PERFORMANCE_BASELINE.md). |
+
+## Implemented setting needing review
+
+Warren currently rejects a proposal when the realized daily loss reaches 5% of current equity. The same check can block a sell-to-close. The scope of this limit and the handling of risk-reducing exits need a decision before unattended trading.
+
+## Candidates for paper research
+
+Test opening-range breaks, higher-than-usual volume and VWAP retests as possible call or put signals. Compare news alone, charts alone and both together on unseen dates. For news surprises, use the forecast available before the release and score only movement after Midas received the news. These are research candidates. None is an approved automatic entry condition.

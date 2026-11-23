@@ -2,6 +2,8 @@
 
 Design checkpoint, November 15, 2026; not implemented behavior.
 
+For current rules and their implementation status, see the [Midas behavior rules](MIDAS_BEHAVIOR_RULES.md) and [investment rules](INVESTMENT_RULES.md).
+
 Cronkite sends news one-way to Carnac; Carnac sends forecasts to Trader Joe. Mr. Jones independently supplies market information to Joe and answers Joe's requests. Carnac and Jones do not communicate directly. Joe owns trade selection and ongoing position management. Warren owns risk; Felix owns administrative validation; Barry executes only. Required risk approval must accompany validated orders; precise closing-order risk routing remains unresolved.
 
 Joe can act predictively without price confirmation and can take profit on unpredicted moves. Purchased options must be sold to close, not exercised; confirm fills and escalate failed execution through News Boy to Lonnie with confirmed outcomes returned to Joe. No duplicate unresolved orders.
