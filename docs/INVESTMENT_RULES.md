@@ -1,6 +1,6 @@
 # Midas investment rules
 
-These rules govern what Joe may trade, how much Warren may approve and when a position should close. Every strategy also follows the [Midas behavior rules](MIDAS_BEHAVIOR_RULES.md).
+These rules govern what Joe may trade, how much Warren may approve and when a position should close. Every strategy routes its orders to Webull PaperTrade, whichever source supplies its quotes. See the [broker and data-provider rule](MIDAS_BEHAVIOR_RULES.md).
 
 ## Agreed rules
 
