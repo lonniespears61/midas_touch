@@ -4,7 +4,7 @@ These rules govern what Joe may trade, how much Warren may approve and when a po
 
 ## Agreed rules
 
-Carnac records one of four outlooks for each evaluated story: **up**, **down**, **no prediction**, or **hold steady**. Hold steady forecasts little change in the underlying price over the forecast window. No prediction records insufficient evidence to make a forecast. Joe decides independently whether to hold an existing position.
+At each forecast, Carnac considers SPY's movement and any relevant news known at that time. A new story is optional. The four outlooks are **up**, **down**, **no prediction**, and **hold steady**. Hold steady forecasts little change in the underlying price over the forecast window. No prediction records insufficient evidence to make a forecast. Joe decides independently whether to hold an existing position.
 
 | Decision | Rule | Current state |
 |---|---|---|
