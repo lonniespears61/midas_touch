@@ -1,0 +1,14 @@
+# WP2C — Independent research review
+
+Date: 2026-11-24. Source: Anthropic Claude.ai, independent review of WP2B supplied by the project owner. Claude explicitly stated that literature references were recalled from memory and not verified. Its recommendations are research hypotheses, not established Midas performance or approved trading rules. Attribution: Anthropic Claude, https://claude.ai/; underlying research references must be verified before reliance. No third-party code incorporated.
+
+## Management decisions
+- Accept the review of WP2B as complete. Retain simple frozen benchmarks; no validated directional edge or options profitability has been established.
+- Prioritize economically meaningful movement, magnitude/volatility forecasts, time-of-day normalization and volatility-scaled trend/reversal definitions over arbitrary clock-block signs alone. The 9.2-minute run statistic is definition-dependent.
+- Improve evaluation: report flat outcomes separately, direction and magnitude, matched coverage and discordant predictions; maintain trial ledger; guard against multiple testing, dependence, leakage and prior holdout exposure. Freeze definitions before fresh testing. Use lightweight local statistics before complex ML.
+- Seek existing or free post-July data for a genuinely prospective or previously unseen sample, subject to provenance and access. Do not purchase multi-year data without owner approval. The sample-size estimates in Claude's review are illustrative and assume independence; they are not guarantees.
+- Keep news, social developments and options positioning as core research inputs. Do not accept the recommendation to restrict news to volatility or defer collection until last without evidence; assess direction, magnitude, duration and incremental predictive value with actual availability timestamps. Separate collection from strategy testing. Historical overlapping news and options quotes remain unavailable in verified inventory.
+- Options economics require realistic quotes, costs, decay, IV and execution assumptions. Underlying direction accuracy is not net profit. Real-time quote access remains a separate unresolved gate.
+
+## Next proposed package WP2D
+Define and test a small set of volatility-scaled movement and reversal measures, time-of-day magnitude baselines, and simple conditional duration estimates using existing WP2A data. Freeze definitions and evaluation design before calculating new outcomes; exploratory only on the already inspected archive. Record trial ledger, uncertainty, coverage, costs and prospective validation requirements. Inspect availability of existing/free fresh data by reference only; no new purchases. Verify only directly relevant external research references before relying on them. No changes to active strategy rules or broker execution. Stop for management review.
