@@ -4,6 +4,8 @@ These rules govern what Joe may trade, how much Warren may approve and when a po
 
 ## Agreed rules
 
+Carnac records one of four outlooks for each evaluated story: **up**, **down**, **no prediction**, or **hold steady**. Hold steady forecasts little change in the underlying price over the forecast window. No prediction records insufficient evidence to make a forecast. Joe decides independently whether to hold an existing position.
+
 | Decision | Rule | Current state |
 |---|---|---|
 | Instrument and sizing | Start with SPY same-day-expiry options and a planned $500 paper balance. Each proposed trade, including fees, may use up to 20% of actual current equity. Total commitments must fit within equity. | Warren enforces the percentage and available equity. At $500, the per-trade limit is $100 including fees. [Warren](../agents/agent_03_warren/risk.py) |

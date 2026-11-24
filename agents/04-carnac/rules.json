@@ -1,13 +1,20 @@
 {
-  "version": "2026-11-16.2",
+  "version": "2026-11-24.1",
   "principles": [
     "Predict only from Cronkite candidate records.",
     "Show every rule that affected the result.",
-    "Use no-clear-prediction when directional evidence is absent or conflicts.",
+    "Use no prediction when directional evidence is absent or conflicts.",
     "Do not select or execute trades.",
     "Do not use price movement as the sole basis for a prediction."
   ],
   "direction_rules": [
+    {
+      "id": "spy_steady_outlook",
+      "symbol": "SPY",
+      "direction": "hold steady",
+      "terms": ["SPY expected to trade sideways", "SPY expected to remain flat", "S&P 500 expected to trade sideways", "S&P 500 expected to remain flat"],
+      "reason": "The source explicitly expects a flat outlook for the index."
+    },
     {
       "id": "deescalation",
       "direction": "up",

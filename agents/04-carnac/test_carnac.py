@@ -17,6 +17,13 @@ def record(title, **changes):
     return base
 
 class Tests(unittest.TestCase):
+    def test_steady_requires_affirmative_evidence(self):
+        result = predict(record("SPY expected to trade sideways"), RULES)
+        self.assertEqual((result["decision"], result["direction"], result["symbols"]),
+                         ("prediction", "hold steady", ["SPY"]))
+        conflict = predict(record("SPY expected to trade sideways despite hot CPI"), RULES)
+        self.assertEqual(conflict["direction"], "no prediction")
+
     def test_president_war_escalation_predicts_spy_down(self):
         p = predict(record('President Trump says the war may escalate'), RULES)
         self.assertEqual((p['decision'], p['direction']), ('prediction', 'down'))
@@ -37,17 +44,17 @@ class Tests(unittest.TestCase):
 
     def test_no_direction_is_explicit(self):
         p = predict(record('President Trump heads to China for talks'), RULES)
-        self.assertEqual(p['decision'], 'no-clear-prediction')
+        self.assertEqual(p['decision'], 'no prediction')
         self.assertEqual(p['confidence'], 0)
 
     def test_conflicting_rules_refuse_prediction(self):
         p = predict(record('Peace talks continue as military strike begins'), RULES)
-        self.assertEqual(p['decision'], 'no-clear-prediction')
-        self.assertEqual(p['direction'], 'unclear')
+        self.assertEqual(p['decision'], 'no prediction')
+        self.assertEqual(p['direction'], 'no prediction')
 
     def test_direction_without_symbol_refuses_prediction(self):
         p = predict(record('Small private firm CEO resigns'), RULES)
-        self.assertEqual(p['decision'], 'no-clear-prediction')
+        self.assertEqual(p['decision'], 'no prediction')
 
     def test_government_access_restriction(self):
         p = predict(record(

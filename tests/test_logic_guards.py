@@ -24,7 +24,7 @@ class LogicGuardTests(unittest.TestCase):
         rules={"version":"x","review_confidence_cap":80,"systemic_terms":[],"high_impact_terms":[],
                "direction_rules":[{"id":"war","direction":"down","terms":["war"],"reason":"war"}]}
         out=carnac.predict({"title":"President denies war plans","excerpt":"","affected_symbols":["SPY"],"observed_at":"x"},rules)
-        self.assertEqual(out["decision"],"no-clear-prediction")
+        self.assertEqual(out["decision"],"no prediction")
         self.assertIn("not_probability",out["confidence_kind"])
 
 if __name__=="__main__":unittest.main()

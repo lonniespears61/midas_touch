@@ -1,5 +1,6 @@
 """No-lookahead, market-session-aware historical replay for Midas."""
 import csv
+from midas_core.evaluation import direction_success
 from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -69,6 +70,8 @@ def future_outcome(candles, observed_at, horizon_minutes):
 
 
 def replay_prediction(prediction, candles, analyze_jones, horizons=(1,3,5,15,30,60)):
+    if prediction.get("direction") in {"unclear", "no prediction"} and not prediction.get("symbols"):
+        return {"prediction_id":prediction["prediction_id"], "symbol_results":{}, "jones_report":None, "outcomes":[]}
     observed_at=prediction["input_observed_at"]
     past,_=split_at(candles,observed_at)
     if not past:
@@ -97,10 +100,8 @@ def replay_prediction(prediction, candles, analyze_jones, horizons=(1,3,5,15,30,
             "warnings":["Replay uses only candles timestamped at or before the prediction input time."],
         })
         outcomes=[future_outcome(symbol_candles,observed_at,horizon) for horizon in horizons]
-        direction=prediction.get("direction")
         for row in (x for x in outcomes if x["complete"]):
-            move=row["move_percent"]
-            row["direction_successful"]=(direction=="up" and move>0) or (direction=="down" and move<0)
+            row["direction_successful"] = direction_success(prediction, row["start_price"], row["end_price"])
         results[symbol] = {"complete": True, "jones_report": report, "outcomes": outcomes}
     first = results[symbols[0]]
     return {"prediction_id":prediction["prediction_id"], "symbol_results":results,

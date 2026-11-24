@@ -9,7 +9,7 @@ BASE = Path(__file__).resolve().parent
 ROOT = BASE if (BASE / "midas_core").exists() else BASE.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from midas_core.evaluation import contribution_summary, total_actual_cost, validate_records
+from midas_core.evaluation import direction_success, contribution_summary, total_actual_cost, validate_records
 DEFAULT_MONTHLY_COST = 20.59
 DEFAULT_DAILY_TARGET = 10.0
 
@@ -79,7 +79,7 @@ def score_prediction(item):
         "rule_ids": [rule["rule_id"] for rule in prediction.get("rules_fired", [])],
         "story_id": prediction.get("story_id"),
         "jones_observation_ids": outcome.get("jones_observation_ids", []),
-        "predicted_direction": prediction["direction"],
+        "predicted_direction": prediction["direction"] if prediction["decision"] == "prediction" else "no prediction",
         "predicted_magnitude": prediction.get("magnitude", "unknown"),
         "predicted_horizon": prediction.get("horizon", "unknown"),
         "observed_move_percent": None,
@@ -87,7 +87,7 @@ def score_prediction(item):
         "magnitude_outcome": "not-assessable",
     }
     if prediction["decision"] != "prediction":
-        result["direction_outcome"] = "abstention"
+        result["direction_outcome"] = "no prediction"
     elif outcome.get("invalidated"):
         result["direction_outcome"] = "invalidated"
     elif outcome.get("horizon_complete"):
@@ -95,10 +95,12 @@ def score_prediction(item):
         if start <= 0: raise ValueError("Prediction start price must be positive")
         move = (end - start) / start * 100
         result["observed_move_percent"] = round(move, 4)
-        direction = prediction["direction"]
-        result["direction_outcome"] = "successful" if (
-            (direction == "up" and move > 0) or (direction == "down" and move < 0)
-        ) else "unsuccessful"
+        success = direction_success(prediction, outcome["start_price"], outcome["end_price"])
+        if success is None:
+            result["direction_outcome"] = "pending"
+            result["pending_reason"] = "steady tolerance unspecified"
+        else:
+            result["direction_outcome"] = "successful" if success else "unsuccessful"
     return result
 
 def validate(payload):
@@ -112,9 +114,9 @@ def validate(payload):
         prediction, outcome = item.get("carnac", {}), item.get("market_outcome", {})
         if any(field not in prediction for field in ("prediction_id", "rules_version", "decision", "direction")):
             raise ValueError("Carnac prediction lineage is incomplete")
-        if prediction["decision"] == "prediction" and prediction["direction"] not in {"up", "down"}:
-            raise ValueError("Directional predictions must be up or down")
-        if outcome.get("horizon_complete") and not outcome.get("invalidated") and (
+        if prediction["decision"] == "prediction" and prediction["direction"] not in {"up", "down", "hold steady"}:
+            raise ValueError("Directional predictions must be up, down, or hold steady")
+        if prediction["decision"] == "prediction" and outcome.get("horizon_complete") and not outcome.get("invalidated") and (
             "start_price" not in outcome or "end_price" not in outcome
         ): raise ValueError("Completed outcomes require start and end prices")
         prediction_ids.append(prediction["prediction_id"])
@@ -184,7 +186,9 @@ def audit(payload):
         "agent":"Ben", "mode":payload["mode"], "period":payload.get("period","unspecified"),
         "prediction_summary": {"total":len(scored), "evaluated":evaluated, "successful":successful,
             "unsuccessful":unsuccessful, "pending":count_outcome("pending"), "invalidated":count_outcome("invalidated"),
-            "abstentions":count_outcome("abstention"),
+            "no_predictions":count_outcome("no prediction"),
+            "hold_steady":sum(item["predicted_direction"] == "hold steady" for item in scored),
+            "abstentions":count_outcome("no prediction"),  # Legacy report key.
             "direction_success_rate":round(successful/evaluated,4) if evaluated else None,
             "magnitude_scoring":"not available until Carnac emits a numeric target or range"},
         "prediction_results":scored,
@@ -229,7 +233,7 @@ def render(report):
     pr="not available" if p["direction_success_rate"] is None else f'{p["direction_success_rate"]:.1%}'
     tr="not available" if t["win_rate"] is None else f'{t["win_rate"]:.1%}'
     lines=[f'# Ben audit — {report["period"]}',"",f'- Mode: {report["mode"]}',
-        f'- Carnac: {p["total"]} results; {p["successful"]} successful; {p["unsuccessful"]} unsuccessful; {p["pending"]} pending; {p["invalidated"]} invalidated; {p["abstentions"]} abstentions; rate {pr}',
+        f'- Carnac: {p["total"]} results; {p["successful"]} successful; {p["unsuccessful"]} unsuccessful; {p["pending"]} pending; {p["invalidated"]} invalidated; {p["no_predictions"]} no prediction; {p["hold_steady"]} hold steady forecasts; rate {pr}',
         f'- Joe decisions with closed trades: {j["decisions_with_closed_trades"]}; {j["profitable"]} profitable; {j["unprofitable"]} unprofitable; {j["breakeven"]} breakeven',
         f'- Trades: {t["closed"]} closed; {t["winning"]} wins; {t["losing"]} losses; win rate {tr}',
         f'- Average win: {t["average_win"]} | average loss: {t["average_loss"]} | payoff ratio: {t["payoff_ratio"]}',

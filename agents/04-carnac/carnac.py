@@ -19,16 +19,18 @@ def prediction_id(record,version):
     return hashlib.sha256(f"{record.get('story_id')}|{record.get('content_hash')}|{version}".encode()).hexdigest()[:20]
 def predict(record,rules):
     text=(record.get("title","")+" "+record.get("excerpt","")).strip(); fired=[]
+    symbols=list(record.get("affected_symbols") or [])
     for rule in rules["direction_rules"]:
         matched=affirmed_matches(text,rule["terms"]); required=rule.get("required_terms",[])
         if matched and len(affirmed_matches(text,required))==len(required):
             fired.append({"rule_id":rule["id"],"direction":rule["direction"],"matched_terms":matched,"reason":rule["reason"]})
+            if rule.get("symbol") and rule["symbol"] not in symbols:
+                symbols.append(rule["symbol"])
     directions=sorted({x["direction"] for x in fired}); systemic=affirmed_matches(text,rules["systemic_terms"])
-    symbols=list(record.get("affected_symbols") or [])
     if systemic and "SPY" not in symbols:symbols.append("SPY")
-    if not fired: direction,decision,explanation="unclear","no-clear-prediction","No approved, affirmed directional rule matched."
-    elif len(directions)>1: direction,decision,explanation="unclear","no-clear-prediction","Approved rules conflict; Carnac does not break the tie."
-    elif not symbols: direction,decision,explanation="unclear","no-clear-prediction","Directional language matched, but no affected symbol or systemic pathway was identified."
+    if not fired: direction,decision,explanation="no prediction","no prediction","No approved, affirmed directional rule matched."
+    elif len(directions)>1: direction,decision,explanation="no prediction","no prediction","Approved rules conflict; Carnac does not break the tie."
+    elif not symbols: direction,decision,explanation="no prediction","no prediction","Directional language matched, but no affected symbol or systemic pathway was identified."
     else: direction,decision,explanation=directions[0],"prediction","; ".join(x["reason"] for x in fired)
     official=record.get("status")=="official"
     confidence=min(rules["review_confidence_cap"],max(0,35+(15 if official else 0)+(10 if symbols else 0)+min(20,10*len(fired))-(10 if record.get("status")=="unverified" else 0)))
@@ -41,8 +43,9 @@ def predict(record,rules):
         "story_id":record.get("story_id"),"observation_id":record.get("observation_id"),
         "observation_ids":record.get("observation_ids",[record.get("observation_id")]),"input_record_count":record.get("record_count",1),
         "title":record.get("title"),"source_name":record.get("source_name"),"source_status":record.get("status"),
+        **({"steady_band_percent":rules["steady_band_percent"]} if "steady_band_percent" in rules else {}),
         "symbols":sorted(set(symbols)),"decision":decision,"direction":direction,
-        "magnitude":"unknown" if decision!="prediction" else "high" if high else "medium",
+        "magnitude":"unknown" if decision!="prediction" else "low" if direction=="hold steady" else "high" if high else "medium",
         "horizon":"unknown" if decision!="prediction" else "minutes-to-hours" if age is not None and age<=3 else "same-session-to-3-sessions",
         "confidence":confidence,"confidence_kind":"heuristic_evidence_score_not_probability",
         "systemic_terms":systemic,"rules_fired":fired,"explanation":explanation,

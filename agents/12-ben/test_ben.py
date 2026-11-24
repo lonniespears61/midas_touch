@@ -20,6 +20,19 @@ def payload():
             "baseline_true_net":[-2,1,-1],"candidate_true_net":[1,2,1]}}]}
 
 class BenTests(unittest.TestCase):
+    def test_steady_and_no_prediction_are_distinct(self):
+        data = payload()
+        steady = prediction("p-1", "hold steady", 100, 100.1)
+        legacy = prediction("p-2", "unclear")
+        legacy["carnac"]["decision"] = "no-clear-prediction"
+        data["prediction_evaluations"] = [steady, legacy]
+        summary = audit(data)["prediction_summary"]
+        self.assertEqual((summary["hold_steady"], summary["no_predictions"], summary["pending"]), (1, 1, 1))
+        steady["carnac"]["steady_band_percent"] = 0.1
+        self.assertEqual(audit(data)["prediction_summary"]["successful"], 1)
+        steady["market_outcome"]["end_price"] = 100.11
+        self.assertEqual(audit(data)["prediction_summary"]["unsuccessful"], 1)
+
     def test_ben_scores_direction_from_prices(self):
         report=audit(payload()); self.assertEqual(report["prediction_summary"]["successful"],1)
         self.assertEqual(report["prediction_summary"]["unsuccessful"],1)
