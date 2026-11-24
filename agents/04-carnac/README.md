@@ -3,7 +3,9 @@
 Status: first transparent review implementation; paper-evaluation only.
 
 ## Responsibilities
-Receive only Cronkite candidates and produce an affected symbol, direction, magnitude, horizon, confidence, exact rules fired and invalidation conditions. Produce `no-clear-prediction` whenever directional evidence is absent, conflicting or lacks an identifiable symbol/systemic SPY pathway.
+Carnac answers one question for Joe: given the news Cronkite has delivered, is SPY more likely to move up or down over the forecast window? When the evidence is weak or conflicting, Carnac records `no-clear-prediction`. This counts as an abstention.
+
+The forecast record includes the affected symbol, timestamps, horizon, estimated magnitude, confidence, rules fired and invalidation conditions so Ben can review each call. Ben scores the direction and reports how often Carnac abstains. Jones supplies market observations independently. Joe decides whether a trade is worthwhile.
 
 ## Current implementation
 - `carnac.py`: reads Cronkite's JSONL outbox and writes predictions plus a readable review.
