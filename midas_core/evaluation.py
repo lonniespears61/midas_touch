@@ -2,33 +2,13 @@
 
 from collections import defaultdict
 from datetime import datetime, timezone
-from decimal import Decimal
+from midas_core.pythagoras import direction_success
 from itertools import combinations
 
 RECORD_TYPES = {
     "input", "rejection", "output", "decision", "risk_decision",
     "validation", "execution", "market_outcome", "cost",
 }
-
-
-def direction_success(prediction, start, end):
-    """Grade the endpoint move using the tolerance recorded with the forecast."""
-    direction = prediction["direction"]
-    if direction in {"unclear", "no prediction"}:
-        return None
-    band = prediction.get("steady_band_percent")
-    if band is None and direction == "hold steady":
-        return None
-    tolerance = Decimal(str(band if band is not None else 0))
-    if not tolerance.is_finite() or tolerance < 0:
-        raise ValueError("Invalid steady band percent")
-    initial, final = Decimal(str(start)), Decimal(str(end))
-    if not all(value.is_finite() and value > 0 for value in (initial, final)):
-        raise ValueError("Prediction prices must be finite and positive")
-    delta = (final - initial) * 100
-    limit = initial * tolerance
-    observed = "up" if delta > limit else "down" if delta < -limit else "hold steady"
-    return direction == observed
 
 
 def _time(value):

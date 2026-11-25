@@ -4,32 +4,17 @@ Adapted from Quinn's BOAZ indicators/signals implementation. These are
 observations, not approved trading rules.
 """
 import statistics
+import sys
+from pathlib import Path
+
+# Jones also runs directly from its agent directory.
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from midas_core.pythagoras import ema_series as ema, macd_series as macd
 
 CANDIDATE_VERSION = "boaz-candidates-v1"
 EMA_LENGTHS = (9, 21, 50, 100, 200)
-
-
-def ema(values, length):
-    result = [None] * len(values)
-    if len(values) < length:
-        return result
-    current = sum(values[:length]) / length
-    result[length - 1] = current
-    weight = 2 / (length + 1)
-    for index in range(length, len(values)):
-        current += weight * (values[index] - current)
-        result[index] = current
-    return result
-
-
-def macd(values):
-    fast, slow = ema(values, 12), ema(values, 26)
-    line = [None if a is None or b is None else a - b for a, b in zip(fast, slow)]
-    ready = [value for value in line if value is not None]
-    compact_signal = ema(ready, 9)
-    signal = [None] * (len(line) - len(ready)) + compact_signal
-    hist = [None if a is None or b is None else a - b for a, b in zip(line, signal)]
-    return line, signal, hist
 
 
 def _sign(value):

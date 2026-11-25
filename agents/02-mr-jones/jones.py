@@ -2,6 +2,12 @@
 import argparse,json,math,statistics
 from datetime import datetime,timedelta
 from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from midas_core.pythagoras import aggregate_ohlcv
 try:
     from boaz_candidates import measure as measure_boaz_candidates
 except ImportError:
@@ -38,9 +44,7 @@ def resample(candles,minutes):
         if len(rows)!=minutes: continue
         stamps=[parse_time(x["timestamp"]) for x in rows]
         if any(b-a!=timedelta(minutes=1) for a,b in zip(stamps,stamps[1:])): continue
-        result.append({"timestamp":rows[0]["timestamp"],"open":rows[0]["open"],
-            "high":max(x["high"] for x in rows),"low":min(x["low"] for x in rows),
-            "close":rows[-1]["close"],"volume":sum(x["volume"] for x in rows)})
+        result.append(aggregate_ohlcv(rows))
     return result
 
 def trend(closes):
