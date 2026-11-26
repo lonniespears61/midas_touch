@@ -1,0 +1,10 @@
+# Premarket source notes and WP2G supplement
+Owner-directed review November 26, 2026.
+
+Directly inspected TWOWS-PaperTrades.xlsx via Google Drive (modified July 11 2024). Workbook contains two small sets of timestamped price observations and notes, not verified executions. Notes identify low float of 1M or less, time of day, unspecified low-volume threshold, risk minimization/avoid continued adding when overly bullish, distraction stocks (DBT), and a question about a 7am drop. VRPX example identifies 7:12 as spike start with later rises and retreats. Date/timezone, authorship, completeness and official TWOWS rule status unverified. Do not treat examples as actual fills or performance evidence.
+
+Owner recalls FMP stocks under $4; treat as configurable candidate price ceiling, separate from prior $2 scanner threshold. Compare price strata under $1, $1–2, $2–3, $3–4 and broader controls. Do not restrict historical acquisition by current prices.
+
+WP2G supplement: quote historical point-in-time float availability and cost separately; distinguish shares outstanding from public float. Verify market-wide extended session trade coverage beginning 04:00 ET and previous close, regular-session exits, corporate actions, symbol mapping and delistings. Investigate historical quote/spread/size availability, particularly for low-float names; minute bars alone cannot prove execution. Evaluate time-of-day activity, low volume before spikes, acceleration, renewed momentum, competition across stocks and risk of adding to extended moves as hypotheses, not approved rules. Do not presume timezone of workbook entries.
+
+Original twowsRules.png identified by local Codex WP2F inventory but not accessible through current cloud/Library searches. Local Codex should inspect exact image and other narrowly relevant local FMP/TWOWS artifacts, record provenance, extract paraphrased rules with uncertainties, and reconcile against workbook and existing research. No copying restricted materials into repository. No purchase, historical outcome inspection, code modification or trading-rule activation. This supplements WP2G, not a separate development package.
