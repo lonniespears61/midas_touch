@@ -1,0 +1,5 @@
+# Execution feedback requirements
+
+Owner-approved mandatory rule — November 26, 2026.
+
+All Midas operational scripts and commands (Python, PowerShell, batch and automated local processes) must provide visible execution feedback appropriate to their duration: starting message identifying the task; progress for nontrivial operations (count/total, percentage or current activity; heartbeat where exact progress is unavailable); completion summary with results and elapsed time; explicit failure details and nonzero process exit status for failed standalone scripts. Never report success when verification fails. For interactive commands avoid terminating the user's shell. Background processes must record equivalent status in logs or reporting channels. Never expose secrets or reserved market outcomes in progress output. Apply to new scripts and when existing scripts are revised. Do not interrupt a healthy operation solely to retrofit feedback. This is a cross-project development requirement, not a separate work package.
