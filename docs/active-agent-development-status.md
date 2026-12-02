@@ -1,0 +1,29 @@
+# Carnac, Joe and Ben paper replay — December 2, 2026
+
+A local command now runs the existing Carnac forecast, Jones trend, Joe decisions and order intents, Warren risk check, Felix position/order validation, Barry simulated fills and Ben financial audit together. Ben validates the linked evaluation records and grades direction with Pi. The path uses deterministic Python and requires neither broker connectivity nor model inference.
+
+From the repository root, run the following command with a new local output filename. The supplied JSON contains invented prices and headlines.
+
+```powershell
+.\.venv\Scripts\python.exe -m midas_core.paper_session tests/fixtures/paper_sessions.json "$env:TEMP\midas-demo-01.json"
+```
+
+## Frozen development candidate
+
+`spy-news-jones-paper-v1` is an engineering baseline chosen before any reserved outcomes were read. One scheduled 10:00 Eastern decision per registered SPY trading session selects the most recently observed same-day Cronkite candidate, with observation ID as the tie breaker. This intentionally admits one candidate across the stream. Preserve individual story versions and source timestamps. Carnac uses rules version 2026-11-24.1. Enter only when its SPY up/down forecast matches Jones's one-minute trend over the five contiguous, available bar closes ending at 10:00. Abstain on missing evidence, insufficient bars, flat or conflicting signals.
+
+Joe requests one standard same-day SPY call for up or put for down, strike nearest whole dollar (half rounds up). A missing eligible strike produces no entry. Use the observed ask for entry and bid for exit with at least one displayed contract on the executable side. Each simulated fill samples the latest available valid two-sided quote one second after the decision, with the existing five-second maximum quote age and zero feed delay. Exit decision time is 10:15 Eastern. Warren checks the opening exposure and fees; a close has to reduce an existing position, and Felix checks the exact contract and quantity. Each session uses the same stated paper starting equity. An unresolved exit suppresses period net, drawdown and target judgments. A later session in that case is a standalone trial. The runner does not model assignment or account carryover.
+
+## Input and accounting
+
+The fixture is the packet format. Supply a prespecified list of exchange trading dates within one month and one session for every date. The caller must verify session-calendar and source completeness, including the distinction between a quiet day and a feed outage. Bar timestamps label minute starts, and availability follows the minute end. Use timezone-aware event and receipt timestamps for raw source versions, quotes and bars. Historical quote snapshots need a defensible quote-event clock as well as the time the snapshot became available. Refreshing the event timestamp to the snapshot boundary would allow stale markets to pass. No archive importer or permission to open reserved outcomes is implied.
+
+Enter the combined commission and exchange fee per contract per side, adverse round-trip dollar slippage per contract, actual trading days in the month and Ben's itemized monthly bills. Supply any incremental costs under the corresponding session in `daily_cost_records`. Preserve unknown billed amounts as pending. Ben charges the spread through observed fill sides, then fees and slippage once, and allocates operating costs to idle days too. The per-trade pricing record separates fees and slippage, and Ben's legacy deduction field totals them. Output includes decision and order lineage, prediction grades, unresolved exits, daily financials, mean net, sample standard deviation and peak-to-trough drawdown of daily net. Keep real packets and generated reports local.
+
+## Verification and evidence limits
+
+The normal CLI completed on two synthetic sessions. A $1.10 ask to $1.25 bid yielded $15 gross on one contract. After $1.30 in fees, $1 slippage and $1 daily operating cost, Ben reported $11.70. The idle session incurred $1, bringing the mean to **$5.35 per day**, daily sample standard deviation to $8.98 and drawdown to $1. A separate test produced a successful bearish forecast and a losing put. These are arithmetic and integration checks. Two invented sessions provide no estimate of repeatable profitability, fill probability or out-of-sample uncertainty.
+
+In the checkout's existing virtual environment, `python -m unittest discover -s tests` passed all 44 tests. Separate discovery under Carnac, Joe, Ben, Warren, Felix, Barry and Jones passed 10, 2, 15, 4, 2, 9 and 17 tests respectively (103 total). Targeted cases cover both option rights, delayed inputs, bar gaps, invalid/stale/crossed quotes, unavailable exits, rejected entries, cost completeness and inclusion of idle days.
+
+The read-only acquisition checkpoint showed 21 of 67 downloads marked complete during verification. Off-site reconciliation remains pending the [WP2H completion gate](wp2h-completion-gate.md). No acquisition command, reserved market-data read, purchase or broker order was part of this development run. Before a performance evaluation, register the chronology, quote-clock assumptions and cost packet, verify source coverage on exposed dates and retain session-level uncertainty. The $10 net-per-day objective remains open.

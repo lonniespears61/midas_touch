@@ -22,11 +22,19 @@ class Warren:
         if committed+total>equity:return RiskDecision(False,"insufficient_uncommitted_equity")
         return RiskDecision(True,"approved")
     def record(self,decision_id,timestamp,joe_decision_id,order,equity,committed,proposed_cost,
-               daily_realized_pnl=0,fees=0,rules_version="warren-v2-bound"):
-        result=self.assess(equity,committed,proposed_cost,daily_realized_pnl,fees)
+               daily_realized_pnl=0,fees=0,rules_version="warren-v2-bound",held_quantity=None):
+        if held_quantity is not None:
+            quantity = order.get("quantity")
+            covered = (order.get("side") == "sell_to_close" and
+                       type(quantity) is int and type(held_quantity) is int and
+                       0 < quantity <= held_quantity and proposed_cost == 0)
+            result = RiskDecision(covered, "covered_close" if covered else "invalid_close")
+        else:
+            result=self.assess(equity,committed,proposed_cost,daily_realized_pnl,fees)
         return {"id":decision_id,"agent":"Warren","type":"risk_decision","timestamp":timestamp,
                 "rules_version":rules_version,"input_ids":[joe_decision_id,order["order_id"]],
                 "order_id":order["order_id"],"order_fingerprint":order_fingerprint(order),
                 "approved":result.approved,"reason":result.reason,"equity":str(equity),
                 "committed":str(committed),"proposed_cost":str(proposed_cost),"fees":str(fees),
-                "daily_realized_pnl":str(daily_realized_pnl),"paper_only":True}
+                "daily_realized_pnl":str(daily_realized_pnl),"paper_only":True,
+                **({"held_quantity":held_quantity} if held_quantity is not None else {})}

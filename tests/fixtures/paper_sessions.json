@@ -1,0 +1,125 @@
+{
+  "trading_dates": [
+    "2026-06-01",
+    "2026-06-02"
+  ],
+  "actual_trading_days_in_month": 21,
+  "equity": 1000,
+  "fee_per_side": 0.65,
+  "round_trip_slippage": 1,
+  "monthly_bills": [
+    {
+      "id": "fixture-sub",
+      "category": "subscription",
+      "actual_amount": 21
+    },
+    {
+      "id": "fixture-usage",
+      "category": "codex_usage",
+      "actual_amount": 0
+    }
+  ],
+  "sessions": [
+    {
+      "session": "2026-06-01",
+      "symbol": "SPY",
+      "stories": [
+        {
+          "story_id": "synthetic-rate",
+          "content_hash": "fixture-v1",
+          "observation_id": "fixture-news",
+          "destination": "Carnac",
+          "title": "Federal Reserve rate cut",
+          "status": "official",
+          "published_at": "2026-06-01T09:45:00-04:00",
+          "observed_at": "2026-06-01T09:46:00-04:00"
+        }
+      ],
+      "bars": [
+        {
+          "timestamp": "2026-06-01T09:55:00-04:00",
+          "available_at": "2026-06-01T09:56:00-04:00",
+          "open": 596,
+          "high": 596,
+          "low": 596,
+          "close": 596,
+          "volume": 100
+        },
+        {
+          "timestamp": "2026-06-01T09:56:00-04:00",
+          "available_at": "2026-06-01T09:57:00-04:00",
+          "open": 597,
+          "high": 597,
+          "low": 597,
+          "close": 597,
+          "volume": 100
+        },
+        {
+          "timestamp": "2026-06-01T09:57:00-04:00",
+          "available_at": "2026-06-01T09:58:00-04:00",
+          "open": 598,
+          "high": 598,
+          "low": 598,
+          "close": 598,
+          "volume": 100
+        },
+        {
+          "timestamp": "2026-06-01T09:58:00-04:00",
+          "available_at": "2026-06-01T09:59:00-04:00",
+          "open": 599,
+          "high": 599,
+          "low": 599,
+          "close": 599,
+          "volume": 100
+        },
+        {
+          "timestamp": "2026-06-01T09:59:00-04:00",
+          "available_at": "2026-06-01T10:00:00-04:00",
+          "open": 600,
+          "high": 600,
+          "low": 600,
+          "close": 600,
+          "volume": 100
+        },
+        {
+          "timestamp": "2026-06-01T10:14:00-04:00",
+          "available_at": "2026-06-01T10:15:00-04:00",
+          "open": 601,
+          "high": 601,
+          "low": 601,
+          "close": 601,
+          "volume": 100
+        }
+      ],
+      "quotes": [
+        {
+          "contract_id": "SPY   260601C00600000",
+          "timestamp": "2026-06-01T10:00:00-04:00",
+          "available_at": "2026-06-01T10:00:00-04:00",
+          "delay_minutes": 0,
+          "bid": 1,
+          "ask": 1.1,
+          "bid_size": 1,
+          "ask_size": 1
+        },
+        {
+          "contract_id": "SPY   260601C00600000",
+          "timestamp": "2026-06-01T10:15:00-04:00",
+          "available_at": "2026-06-01T10:15:00-04:00",
+          "delay_minutes": 0,
+          "bid": 1.25,
+          "ask": 1.35,
+          "bid_size": 1,
+          "ask_size": 1
+        }
+      ]
+    },
+    {
+      "session": "2026-06-02",
+      "symbol": "SPY",
+      "stories": [],
+      "bars": [],
+      "quotes": []
+    }
+  ]
+}
