@@ -1,0 +1,9 @@
+# Local execution policy — owner directive 2026-12-02
+
+Keep the local PC productive while useful authorized work remains. Critical path: issue #11, December 14 autonomous paper launch, December 24 acceptance. No routine approval pauses. Run independent acquisition, integration, tests and local-model benchmarking concurrently within hardware capacity. Prioritize broker runner and risk gates over speculative work.
+
+Inventory installed Ollama models and actual call sites. Benchmark bounded code review, test generation, log diagnosis, news classification and extraction against known answers; assign only tasks that pass quality checks. Use deterministic Python for math, risk, execution and verification. Local Codex integrates verified outputs. Do not grant Ollama unrestricted shell or broker access. No new paid services or model downloads without authorization. No live money.
+
+Maintain durable task queue with task ID, priority, dependency, worker, status, attempts, result, test evidence and commit. Use bounded retries, resource limits, restart recovery and avoid duplicate work. Track Ollama model/version, tokens where available, latency, quality, failures, CPU/GPU utilization and measured or explicitly estimated energy costs. Avoid logging secrets. Pause or throttle noncritical jobs if acquisition or trading processes need resources. Do not manufacture tasks merely to maximize utilization.
+
+Local Codex: implement issue #11 using existing components; continue independent tasks when blocked; commit and push tested increments, update status with evidence and schedule risk. Preserve reserved data gates. Verify backups and migrate credentials after WP2H. Report actual running processes and completed work, not assumed background activity. An active local executor is required; this document does not itself start processes.
