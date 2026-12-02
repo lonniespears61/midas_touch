@@ -1,0 +1,15 @@
+# WP2H acquisition status — December 2, 2026
+
+Both authorized equity deliveries are local and passed provider-manifest verification. The historical options order remains pending management review under the [authorization](WP2H_ACQUISITION_AUTHORIZATION.md). This review submitted zero orders, incurred zero additional charges and left all reserved outcomes unopened.
+
+| Authorized delivery | Coverage (UTC end exclusive) | Refreshed USD estimate | Local verification |
+|---|---|---:|---|
+| EQUS.MINI OHLCV-1m, SPY | 2025-10-29 to 2026-03-19 | 0.026494681835 | 96 daily DBN files, 98 manifest entries, 897,202 bytes |
+| EQUS.MINI OHLCV-1m, all symbols | 2026-07-29 to 2026-10-31 | 46.563131600618 | 67 daily DBN files, 69 manifest entries, 1,108,011,943 bytes |
+| OPRA.PILLAR CBBO-1m, standard SPY same-day expiry calls and puts, all strikes | 2026-07-29 to 2026-10-31 | 1.464052796365 | 67 sessions, 24,270 contract-days. Metadata only. No options delivery verified. |
+
+Under `C:\PremarketResearch\data\raw\EQUS.MINI\WP2H`, the SPY and market-wide directories are `EQUS-20261126-FYGVDRBPGA` and `EQUS-20261126-M3NQCLVH4Q` respectively. Databento's batch listing returned both completed job IDs. Every manifest-listed file matched its byte count and SHA-256. Verification read compressed bytes without decoding bars. Original files, manifests and local planning records remain in place. The prior 90 sessions require no repeat purchase. The [November 26 checkpoint](checkpoints/2026-11-26_END_OF_DAY.md) records the initial off-site backup and distinguishes it from the later SPY delivery.
+
+**Billing reconciliation.** The latest owner-confirmed balance was $13.57 after the equity acquisitions, implying $46.43 of the original $60 consumed. No cash charge was reported. Per-job invoiced amounts and today's live balance were unavailable to this review. The $48.05 hard limit therefore leaves $1.62 for OPRA on the last confirmed accounting. The options estimate matches the saved November 26 plan. At that estimate, total credit usage would be approximately $47.89 and remaining credit $12.11.
+
+**Decision.** Databento offers historical OPRA on usage-based terms and advertises eligibility for promotional credits. The authenticated cost and job-list responses do not identify this account's credit grant, show its application to OPRA, or confirm the settlement amount and zero cash due. Before submission, management needs account-specific verification that these historical OPRA requests qualify for the remaining credit and internal research use, with charges within $1.62 and zero cash. The existing plan at `C:\PremarketResearch\WP2H_SPY_0DTE_plan_20261126_155809_221436.json` can then be reconciled against existing jobs. No new subscription is needed for the published usage-based product. [OPRA product terms](https://databento.com/datasets/OPRA.PILLAR) · [Billing and applicable credits](https://databento.com/docs/portal/billing) · [Provider cost estimates](https://databento.com/docs/api-historical/metadata/metadata-get-cost)
