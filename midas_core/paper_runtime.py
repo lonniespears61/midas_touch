@@ -15,7 +15,7 @@ def run_cycle(queue, broker, read_positions, handlers, now):
         for report in reports
     ):
         return {"status": "blocked_reconciliation", "processed": None}
-    if queue.interrupted():
+    if queue.unresolved_claims():
         return {"status": "blocked_interrupted", "processed": None}
     positions = read_positions()
     if not isinstance(positions, list):
