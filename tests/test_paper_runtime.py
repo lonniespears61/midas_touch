@@ -1,0 +1,41 @@
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import Mock
+from midas_core.orchestrator import PaperOrchestrator
+from midas_core.event_worker import Handler
+from midas_core.paper_runtime import run_cycle
+
+
+class RuntimeTests(unittest.TestCase):
+    def test_reconciliation_blocks_processing(self):
+        broker = Mock()
+        broker.reconcile_submissions.return_value = [{"resolved": False}]
+        reader = Mock()
+        with PaperOrchestrator(":memory:") as queue:
+            result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
+            self.assertEqual(result["status"], "blocked_reconciliation")
+            reader.assert_not_called()
+
+    def test_review_is_processed(self):
+        broker = Mock()
+        broker.reconcile_submissions.return_value = []
+        reader = Mock(return_value=[{"paper_only": True, "paper_account_id": "paper-test",
+                                    "contract_id": "SPY", "quantity": 1}])
+        handler = Mock()
+        with PaperOrchestrator(":memory:") as queue:
+            now = datetime.now(timezone.utc)
+            result = run_cycle(queue, broker, reader, {"position_review": Handler(handler)}, now)
+            self.assertEqual(result["processed"], "complete")
+            run_cycle(queue, broker, reader, {"position_review": Handler(handler)}, now)
+            handler.assert_called_once()
+
+    def test_interrupted_claim_blocks_cycle(self):
+        broker = Mock()
+        broker.reconcile_submissions.return_value = []
+        reader = Mock()
+        with PaperOrchestrator(":memory:") as queue:
+            queue.enqueue("b", "broker", {})
+            queue.claim_next(["broker"])
+            result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
+            self.assertEqual(result["status"], "blocked_interrupted")
+            reader.assert_not_called()
