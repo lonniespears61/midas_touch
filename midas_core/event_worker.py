@@ -1,0 +1,27 @@
+"""Single-step durable event worker; broker handlers must reconcile before recovery."""
+from dataclasses import dataclass
+from typing import Callable
+
+
+@dataclass(frozen=True)
+class Handler:
+    run: Callable
+    retry_safe: bool = False
+
+
+def process_one(queue, handlers):
+    """Claim one supported event; default to quarantine on handler failure."""
+    event = queue.claim_next(handlers.keys())
+    if event is None:
+        return None
+    handler = handlers[event["stage"]]
+    try:
+        handler.run(event)
+    except Exception as exc:
+        if handler.retry_safe:
+            queue.fail(event["id"], type(exc).__name__)
+            return "retry_or_failed"
+        queue.recover_claim(event["id"])
+        return "reconcile"
+    queue.complete(event["id"])
+    return "complete"
