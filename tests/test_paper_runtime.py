@@ -78,3 +78,26 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(result["status"], "blocked_open_orders")
             observer.assert_called_once_with(positions, now)
             handler.assert_not_called()
+
+
+    def test_reconciliation_exception_blocks_orders_not_observation(self):
+        broker = Mock()
+        broker.reconcile_submissions.side_effect = TimeoutError
+        observer, handler = Mock(), Mock()
+        now = datetime.now(timezone.utc)
+        with PaperOrchestrator(":memory:") as queue:
+            queue.enqueue("order", "broker", {})
+            result = run_cycle(queue, broker, lambda: [],
+                               {"broker": Handler(handler)}, now,
+                               observe_positions=observer)
+            self.assertEqual(result["status"], "blocked_reconciliation")
+            observer.assert_called_once_with([], now)
+            handler.assert_not_called()
+            self.assertEqual(len(queue.pending()), 1)
+
+    def test_malformed_reconciliation_detail_blocks_orders(self):
+        broker = Mock()
+        broker.reconcile_submissions.return_value = [{"resolved": True, "detail": None}]
+        with PaperOrchestrator(":memory:") as queue:
+            result = run_cycle(queue, broker, lambda: [], {}, datetime.now(timezone.utc))
+            self.assertEqual(result["status"], "blocked_open_orders")
