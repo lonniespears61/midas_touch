@@ -1,0 +1,11 @@
+# Historical comparison protocol — proposed, not released for reserved evaluation
+
+Preserve spy-news-jones-paper-v1 unchanged. Compare three explicitly named candidates on identical pre-registered sessions: Jones-only (five completed one-minute bars, directional trend), Carnac-only (existing frozen latest eligible same-day story forecast), and combined (existing agreement rule). All require directional SPY signals; no missing news is to be represented as a verified quiet day.
+
+Hold fixed: 10:00 ET decision, 10:15 ET exit, one-second execution latency, nearest whole-dollar same-day SPY call or put, entry ask/exit bid, maximum quote age five seconds, displayed executable size at least one, existing risk checks, identical starting equity and cost assumptions. No parameter selection on reserved outcomes.
+
+Jones-only may be evaluated on verified market-only sessions, but paired comparisons require verified news and market coverage on the same dates. Report missing coverage separately from abstentions. Use actual trading calendar and verified source clocks; if receipt clocks cannot be established, label the analysis exploratory rather than executable validation. Do not substitute quote snapshot timestamps for underlying event timestamps.
+
+Ben reports registered and eligible dates, forecast count and direction accuracy with denominators, abstentions by reason, trades, unresolved exits, daily gross and net P&L including idle days, fees, slippage, operating costs, drawdown, and paired daily net differences (combined minus Jones; combined minus Carnac). Report uncertainty using session-level paired differences; do not treat individual quote updates as independent samples. Unresolved exits or unknown costs prevent final profitability conclusions. Report input combinations only as exploratory until a separate frozen evaluation is available.
+
+The $10/day net target is not a guarantee. No new data purchase, broker operation, or reserved outcome inspection is authorized by this protocol. Before execution verify acquisition manifests, chronological split, news availability, cost ledger and provider schema; register exact dates and code revision. Use local deterministic Python, not Codex inference, for the actual replay. Keep licensed data and reports local.
