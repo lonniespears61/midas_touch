@@ -20,3 +20,21 @@ class ComparisonTests(unittest.TestCase):
     def test_dates_must_match(self):
         with self.assertRaises(ValueError):
             paired_net(report([12]), report([2, -1]))
+
+
+    def test_three_candidates(self):
+        import json
+        from pathlib import Path
+        from midas_core.historical_comparison import compare
+        packet = json.loads(Path(__file__).with_name("fixtures").joinpath("paper_sessions.json").read_text())
+        with self.assertRaises(ValueError):
+            compare(packet)
+        packet["comparison_evidence_verified"] = True
+        result = compare(packet)
+        self.assertEqual(set(result["reports"]), {"combined", "jones", "carnac"})
+        self.assertEqual(result["combined_minus_jones"]["mean_daily_difference"], 0)
+        packet["sessions"][0]["stories"] = []
+        result = compare(packet)
+        self.assertEqual(result["reports"]["jones"]["closed_trades"], 1)
+        self.assertEqual(result["reports"]["combined"]["closed_trades"], 0)
+        self.assertEqual(result["reports"]["carnac"]["closed_trades"], 0)
