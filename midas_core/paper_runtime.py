@@ -9,6 +9,11 @@ def run_cycle(queue, broker, read_positions, handlers, now):
     read_positions must return a current, account-scoped paper snapshot.
     Handlers must revalidate position and order evidence before execution.
     """
+    # Schedule read-only reviews independently of order authorization.
+    positions = read_positions()
+    if not isinstance(positions, list):
+        return {"status": "blocked_positions", "processed": None}
+    schedule_position_reviews(queue, positions, now)
     reports = broker.reconcile_submissions()
     if not isinstance(reports, list) or any(
         not isinstance(report, dict) or report.get("resolved") is not True
@@ -19,8 +24,4 @@ def run_cycle(queue, broker, read_positions, handlers, now):
         return {"status": "blocked_open_orders", "processed": None}
     if queue.unresolved_claims():
         return {"status": "blocked_interrupted", "processed": None}
-    positions = read_positions()
-    if not isinstance(positions, list):
-        return {"status": "blocked_positions", "processed": None}
-    schedule_position_reviews(queue, positions, now)
     return {"status": "ready", "processed": process_one(queue, handlers)}
