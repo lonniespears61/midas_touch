@@ -89,7 +89,7 @@ def fill(decision, contract, quote, positions, equity, fee):
     return result
 
 
-def session(row, rules, costs):
+def session(row, rules, costs, *, candidate='combined'):
     if row["symbol"] != "SPY":
         raise ValueError("Session requires SPY underlying bars")
     day = date.fromisoformat(row["session"])
@@ -129,6 +129,12 @@ def session(row, rules, costs):
     direction = prediction["direction"]
     agree = (direction in {"up", "down"} and "SPY" in prediction["symbols"]
              and view and view["trend"] == direction)
+    # All candidates retain the same completed-bar price reference and execution rules.
+    if candidate == "jones":
+        direction = view["trend"] if view else None
+        agree = direction in {"up", "down"}
+    elif candidate == "carnac":
+        agree = direction in {"up", "down"} and "SPY" in prediction["symbols"] and bool(view)
     contract = contract_for(day, direction, view["last_close"]) if agree else None
     entry_at, exit_at = cutoff + timedelta(seconds=1), end + timedelta(seconds=1)
     quotes = row["quotes"]
@@ -144,6 +150,8 @@ def session(row, rules, costs):
         reason = "missing entry liquidity"
     else:
         reason = "direction agreement and entry liquidity"
+    if candidate != "combined":
+        reason = f"{candidate} candidate: " + ("eligible entry" if can_enter else "abstain")
     inputs = [prediction["prediction_id"]]
     market_ids = []
     if view:
@@ -206,7 +214,11 @@ def session(row, rules, costs):
     return result
 
 
-def replay(packet):
+def replay(packet, *, candidate="combined"):
+    if candidate not in {"combined", "jones", "carnac"}:
+        raise ValueError("Unknown historical candidate")
+    if candidate != "combined" and packet.get("comparison_evidence_verified") is not True:
+        raise ValueError("Comparison requires verified source coverage")
     dates = packet["trading_dates"]
     if not dates or dates != sorted(set(dates)) or any(d[:7] != dates[0][:7] for d in dates):
         raise ValueError("Expected unique chronological trading dates within one month")
@@ -227,7 +239,7 @@ def replay(packet):
     costs = {k: amount(packet[k]) for k in ("equity", "fee_per_side", "round_trip_slippage")}
     if costs["equity"] <= 0:
         raise ValueError("A positive paper account balance is required")
-    rows = [session(r, rules, costs) for r in packet["sessions"]]
+    rows = [session(r, rules, costs, candidate=candidate) for r in packet["sessions"]]
     daily = []
     for row in rows:
         records = row["signal_records"] + row["decisions"]
@@ -256,7 +268,7 @@ def replay(packet):
         daily.append(row["financials"]["true_net_profit"])
     complete = all(r["status"] != "unresolved_exit" and r["financials"]["target_status"] == "final"
                    for r in rows)
-    return {"strategy": VERSION, "sessions": rows, "session_count": len(rows),
+    return {"strategy": VERSION if candidate == "combined" else VERSION + "/" + candidate, "sessions": rows, "session_count": len(rows),
             "paper_assumptions": costs,
             "closed_trades": sum(r["status"] == "closed" for r in rows),
             "unresolved_exits": sum(r["status"] == "unresolved_exit" for r in rows),
