@@ -39,3 +39,15 @@ class RuntimeTests(unittest.TestCase):
             result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
             self.assertEqual(result["status"], "blocked_interrupted")
             reader.assert_not_called()
+
+    def test_quarantined_claim_blocks_subsequent_cycle(self):
+        broker = Mock()
+        broker.reconcile_submissions.return_value = []
+        reader = Mock()
+        with PaperOrchestrator(":memory:") as queue:
+            queue.enqueue("b", "broker", {})
+            queue.claim_next(["broker"])
+            queue.recover_claim("b")
+            result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
+            self.assertEqual(result["status"], "blocked_interrupted")
+            reader.assert_not_called()
