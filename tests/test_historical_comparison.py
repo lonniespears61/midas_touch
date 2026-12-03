@@ -38,3 +38,17 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(result["reports"]["jones"]["closed_trades"], 1)
         self.assertEqual(result["reports"]["combined"]["closed_trades"], 0)
         self.assertEqual(result["reports"]["carnac"]["closed_trades"], 0)
+
+
+    def test_jones_lineage_and_offline_origin(self):
+        import json
+        from pathlib import Path
+        from midas_core.historical_comparison import compare
+        packet = json.loads(Path(__file__).with_name("fixtures").joinpath("paper_sessions.json").read_text())
+        packet["comparison_evidence_verified"] = True
+        row = compare(packet)["reports"]["jones"]["sessions"][0]
+        self.assertIsNone(row["trade"]["prediction_id"])
+        self.assertEqual(row["decisions"][0]["input_ids"], row["trade"]["jones_observation_ids"])
+        self.assertEqual(row["candidate_direction_grade"], "successful")
+        for attempt in row["orders"]:
+            self.assertEqual(attempt["order"]["execution_origin"], "offline_replay")
