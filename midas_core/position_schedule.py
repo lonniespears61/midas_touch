@@ -9,6 +9,7 @@ def schedule_position_reviews(queue, positions, now):
         raise ValueError("An aware timestamp is required")
     bucket = int(now.timestamp()) // 300
     due = datetime.fromtimestamp(bucket * 300, timezone.utc).isoformat()
+    events = []
     ids = []
     for position in positions:
         if position.get("paper_only") is not True:
@@ -22,9 +23,11 @@ def schedule_position_reviews(queue, positions, now):
             raise ValueError("A positive open position quantity is required")
         key = json.dumps([account, contract, bucket], separators=(",", ":"))
         event_id = "position-review:" + hashlib.sha256(key.encode()).hexdigest()
-        queue.enqueue(event_id, "position_review", {
+        events.append((event_id, {
             "paper_only": True, "paper_account_id": account,
             "contract_id": contract, "scheduled_at": due,
-        })
+        }))
         ids.append(event_id)
+    for event_id, payload in events:
+        queue.enqueue(event_id, "position_review", payload)
     return ids
