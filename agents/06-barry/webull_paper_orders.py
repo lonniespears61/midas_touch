@@ -151,3 +151,19 @@ class WebullPaperOrders:
             self._check_ack(ack, client_id)
             return self.status(order_id)
         return current
+
+    def reconcile_submissions(self):
+        """Read broker status for every durable claim; never place or cancel orders."""
+        with closing(sqlite3.connect(self._database)) as db:
+            rows = db.execute(
+                "SELECT order_id FROM webull_paper_submissions WHERE account_key=? ORDER BY order_id",
+                (self._account_key,)).fetchall()
+        results = []
+        for (order_id,) in rows:
+            try:
+                detail = self.status(order_id)
+                results.append({"order_id": order_id, "detail": detail, "resolved": True})
+            except Exception as exc:
+                results.append({"order_id": order_id, "resolved": False,
+                                "error_type": type(exc).__name__})
+        return results
