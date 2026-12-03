@@ -15,7 +15,8 @@ class PositionRowsTests(unittest.TestCase):
     def test_incomplete_snapshot_rejected(self):
         client = Mock()
         method = client.account_v2.get_account_position
-        for payload in ({"data": [], "pagination_key": "next"}, {}, [None]):
+        for payload in ({"data": [], "pagination_key": "next"}, {}, [None],
+                        {"account_id": "other", "data": []}, [{"account_id": "other"}]):
             method.return_value = Mock(status_code=200, json=Mock(return_value=payload))
             with self.assertRaises(RuntimeError):
                 read_position_rows(client, "paper-test")

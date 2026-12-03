@@ -8,7 +8,11 @@ from datetime import datetime, timezone
 from importlib import import_module
 from pathlib import Path
 
-from midas_core.webull_paper import SANDBOX_ENDPOINT, create_trade_client, paper_request, run_connection_check
+from midas_core.webull_paper import (
+    SANDBOX_ENDPOINT, account_checks, create_trade_client, paper_request, read_position_rows,
+    select_paper_account,
+)
+from midas_core.webull_position_observation import observe_account_positions
 from midas_core.option_quotes import read_option_quote, quote_status
 
 
@@ -39,8 +43,14 @@ def poll(database, option_contract=None):
     try:
         client = create_trade_client(os.getenv("WEBULL_APP_KEY"), os.getenv("WEBULL_APP_SECRET"))
         stage = "account"
-        account = run_connection_check(client, account_class="INDIVIDUAL_CASH")
-        report.update(position_count=account["position_count"], open_order_count=account["open_order_count"])
+        account = select_paper_account(client, account_class=report["account_class"])
+        stage = "positions"
+        rows = read_position_rows(client, account["account_id"])
+        report["position_observations"] = observe_account_positions(client, account["account_id"], rows)
+        report["position_count"] = len(rows)
+        stage = "account checks"
+        checks = account_checks(client, account, rows)
+        report.update(account=checks["account"], open_order_count=checks["open_order_count"])
         stage = "market data"
         report["market"] = market_snapshot(client)
         if option_contract:

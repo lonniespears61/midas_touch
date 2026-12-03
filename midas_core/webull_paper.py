@@ -98,10 +98,13 @@ def read_position_rows(trade_client, account_id):
         raise RuntimeError("Unexpected paper positions response")
     if isinstance(positions, dict) and positions.get("pagination_key"):
         raise RuntimeError("Incomplete paper position snapshot")
+    if ((isinstance(positions, dict) and positions.get("account_id", account_id) != account_id)
+            or any(row.get("account_id", account_id) != account_id for row in rows)):
+        raise RuntimeError("Paper position account mismatch")
     return rows
 
 
-def run_connection_check(trade_client, requested_account_id=None, *, account_class=None):
+def select_paper_account(trade_client, requested_account_id=None, *, account_class=None):
     accounts = paper_request("account list", trade_client.account_v2.get_account_list)
     if not isinstance(accounts, list) or not accounts:
         raise RuntimeError("Webull sandbox returned no paper accounts")
@@ -131,16 +134,17 @@ def run_connection_check(trade_client, requested_account_id=None, *, account_cla
     account_id = account.get("account_id")
     if not account_id:
         raise RuntimeError("Paper account response is missing account_id")
+    return account
 
+
+def account_checks(trade_client, account, position_rows):
+    account_id = account["account_id"]
     balance = paper_request("balance", trade_client.account_v2.get_account_balance, account_id)
-    positions = paper_request("positions", trade_client.account_v2.get_account_position, account_id)
-    open_count = _open_order_count(trade_client.order_v3, account_id)
-
-    position_rows = positions.get("data", positions) if isinstance(positions, dict) else positions
     if not balance or not isinstance(balance, dict):
         raise RuntimeError("Paper account balance missing")
-    if not isinstance(position_rows, list):
-        raise RuntimeError("Unexpected paper positions response")
+    if "account_id" in balance and balance["account_id"] != account_id:
+        raise RuntimeError("Paper balance account mismatch")
+    open_count = _open_order_count(trade_client.order_v3, account_id)
     return {
         "environment": "Webull PaperTrade sandbox",
         "connected": True,
@@ -152,6 +156,11 @@ def run_connection_check(trade_client, requested_account_id=None, *, account_cla
         "permissions_verified": ["accounts", "balances", "positions", "open_orders"],
         "trading_attempted": False,
     }
+
+
+def run_connection_check(trade_client, requested_account_id=None, *, account_class=None):
+    account = select_paper_account(trade_client, requested_account_id, account_class=account_class)
+    return account_checks(trade_client, account, read_position_rows(trade_client, account["account_id"]))
 
 
 def main():
