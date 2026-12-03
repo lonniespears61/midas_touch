@@ -15,6 +15,8 @@ def run_cycle(queue, broker, read_positions, handlers, now):
         for report in reports
     ):
         return {"status": "blocked_reconciliation", "processed": None}
+    if any(report.get("detail", {}).get("status") not in {"FILLED", "CANCELLED", "REJECTED", "FAILED", "EXPIRED"} for report in reports):
+        return {"status": "blocked_open_orders", "processed": None}
     if queue.unresolved_claims():
         return {"status": "blocked_interrupted", "processed": None}
     positions = read_positions()
