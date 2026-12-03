@@ -1,0 +1,24 @@
+"""Dependency-injected paper runtime cycle; no live broker configuration."""
+from midas_core.event_worker import process_one
+from midas_core.position_schedule import schedule_position_reviews
+
+
+def run_cycle(queue, broker, read_positions, handlers, now):
+    """Fail closed before processing if any submission status is uncertain.
+
+    read_positions must return a current, account-scoped paper snapshot.
+    Handlers must revalidate position and order evidence before execution.
+    """
+    reports = broker.reconcile_submissions()
+    if not isinstance(reports, list) or any(
+        not isinstance(report, dict) or report.get("resolved") is not True
+        for report in reports
+    ):
+        return {"status": "blocked_reconciliation", "processed": None}
+    if queue.interrupted():
+        return {"status": "blocked_interrupted", "processed": None}
+    positions = read_positions()
+    if not isinstance(positions, list):
+        return {"status": "blocked_positions", "processed": None}
+    schedule_position_reviews(queue, positions, now)
+    return {"status": "ready", "processed": process_one(queue, handlers)}
