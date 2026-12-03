@@ -89,6 +89,18 @@ def fill(decision, contract, quote, positions, equity, fee):
     return result
 
 
+def historical_decision(candidate, decision_id, timestamp, action, reason, inputs, market_ids):
+    if candidate == "combined":
+        return joe.record_decision(decision_id, timestamp, action, reason, VERSION, inputs, market_ids, "SPY")
+    selected = list(market_ids) if candidate == "jones" else list(inputs) + list(market_ids)
+    if action != "do_nothing" and not selected:
+        raise ValueError("Historical decision requires source evidence")
+    return {"id": decision_id, "agent": "Trader Joe", "type": "decision",
+            "timestamp": timestamp, "rules_version": VERSION + "/" + candidate,
+            "input_ids": selected, "action": action, "reason": reason,
+            "symbol": "SPY", "paper_only": True, "execution_origin": "offline_replay"}
+
+
 def session(row, rules, costs, *, candidate='combined'):
     if row["symbol"] != "SPY":
         raise ValueError("Session requires SPY underlying bars")
@@ -160,9 +172,9 @@ def session(row, rules, costs, *, candidate='combined'):
         observation["timestamp"] = cutoff.isoformat()
         market_ids.append(observation["id"])
         records.append(observation)
-    decision = joe.record_decision(f"{day}/entry", entry_at.isoformat(),
+    decision = historical_decision(candidate, f"{day}/entry", entry_at.isoformat(),
                                    "enter" if can_enter else "do_nothing", reason,
-                                   VERSION, inputs, market_ids, "SPY")
+                                   inputs, market_ids)
     ending = completed(end)
     start = completed(cutoff)
     outcome = {"horizon_complete": bool(start and ending), "jones_observation_ids": market_ids}
@@ -180,7 +192,7 @@ def session(row, rules, costs, *, candidate='combined'):
         result["status"] = "entry_rejected"
         return result
     trade = {"id": f"{day}/trade", "mode": "paper", "status": "open", "contract_id": contract,
-             "joe_decision_id": decision["id"], "prediction_id": inputs[0],
+             "joe_decision_id": decision["id"], "prediction_id": inputs[0] if candidate != "jones" else None,
              "jones_observation_ids": market_ids}
     result.update(trade=trade, status="unresolved_exit")
     # Offline position checks follow only the simulated opening fill. Each check
@@ -189,16 +201,16 @@ def session(row, rules, costs, *, candidate='combined'):
     for minutes in (5, 10):
         at = entry_at + minutes * MINUTE
         quote = quote_at(quotes, contract, at)
-        hold = joe.record_decision(f"{day}/hold/{minutes}", at.isoformat(), "hold",
-                                   "fixed exit pending", VERSION, inputs, market_ids, "SPY")
+        hold = historical_decision(candidate, f"{day}/hold/{minutes}", at.isoformat(), "hold",
+                                   "fixed exit pending", inputs, market_ids)
         hold["input_ids"].append(opening["execution"]["id"])
         result["decisions"].append(hold)
         checks.append({"timestamp": at.isoformat(), "contract_id": contract, "quantity": 1,
                        "decision_id": hold["id"], "opening_fill_id": opening["execution"]["id"],
                        "fresh_bid": quote["bid"] if quote and amount(quote["bid_size"]) >= 1 else None})
     result["position_checks"] = checks
-    exit_decision = joe.record_decision(f"{day}/exit", exit_at.isoformat(), "exit",
-                                        "fixed fifteen-minute exit", VERSION, inputs, market_ids, "SPY")
+    exit_decision = historical_decision(candidate, f"{day}/exit", exit_at.isoformat(), "exit",
+                                        "fixed fifteen-minute exit", inputs, market_ids)
     exit_decision["input_ids"].append(opening["execution"]["id"])
     result["decisions"].append(exit_decision)
     exit_quote = quote_at(quotes, contract, exit_at)
