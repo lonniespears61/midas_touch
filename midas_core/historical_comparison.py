@@ -22,3 +22,27 @@ def paired_net(candidate, baseline):
     return {"sessions": len(dates), "complete": True,
             "mean_daily_difference": statistics.mean(differences), "sample_sd": sd,
             "standard_error": sd / math.sqrt(len(differences)) if sd is not None else None}
+
+
+def compare(packet):
+    from midas_core.paper_session import replay
+    if packet.get("comparison_evidence_verified") is not True:
+        raise ValueError("Comparison requires verified matched source coverage")
+    reports = {name: replay(packet, candidate=name)
+               for name in ("combined", "jones", "carnac")}
+    return {"reports": reports,
+            "combined_minus_jones": paired_net(reports["combined"], reports["jones"]),
+            "combined_minus_carnac": paired_net(reports["combined"], reports["carnac"])}
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from pathlib import Path
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    result = compare(json.loads(args.input.read_text(encoding="utf-8-sig")))
+    with args.output.open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, indent=2, allow_nan=False)
