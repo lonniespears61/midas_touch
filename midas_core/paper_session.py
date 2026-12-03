@@ -168,7 +168,7 @@ def session(row, rules, costs, *, candidate='combined'):
     outcome = {"horizon_complete": bool(start and ending), "jones_observation_ids": market_ids}
     if outcome["horizon_complete"]:
         outcome.update(start_price=start["close"], end_price=ending["close"])
-    result = {"session": str(day), "prediction": prediction, "jones": view, "decisions": [decision],
+    result = {"session": str(day), "candidate": candidate, "candidate_direction": direction, "prediction": prediction, "jones": view, "decisions": [decision],
               "market_outcome": outcome, "orders": [], "trade": None, "status": "no_trade",
               "signal_records": records}
     if not can_enter:
@@ -261,6 +261,15 @@ def replay(packet, *, candidate="combined"):
                                                "market_outcome": row["market_outcome"]}]}
         audited = ben.audit(payload)
         row["direction_grade"] = audited["prediction_results"][0]
+        if candidate != "combined":
+            direction = row["candidate_direction"]
+            outcome = row["market_outcome"]
+            grade = "unscorable"
+            if direction in {"up", "down"} and outcome["horizon_complete"]:
+                delta = outcome["end_price"] - outcome["start_price"]
+                actual = "up" if delta > 0 else "down" if delta < 0 else "flat"
+                grade = "successful" if direction == actual else "unsuccessful"
+            row["candidate_direction_grade"] = grade
         row["financials"] = audited["financial_summary"]
         if row["status"] == "unresolved_exit":
             row["financials"].update(target_status="provisional", target_met=None,
