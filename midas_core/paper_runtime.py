@@ -17,13 +17,16 @@ def run_cycle(queue, broker, read_positions, handlers, now, *, observe_positions
     schedule_position_reviews(queue, positions, now)
     if observe_positions is not None:
         observe_positions(positions, now)
-    reports = broker.reconcile_submissions()
+    try:
+        reports = broker.reconcile_submissions()
+    except Exception:
+        return {"status": "blocked_reconciliation", "processed": None}
     if not isinstance(reports, list) or any(
         not isinstance(report, dict) or report.get("resolved") is not True
         for report in reports
     ):
         return {"status": "blocked_reconciliation", "processed": None}
-    if any(report.get("detail", {}).get("status") not in {"FILLED", "CANCELLED", "REJECTED", "FAILED", "EXPIRED"} for report in reports):
+    if any((not isinstance(report.get("detail"), dict) or report["detail"].get("status") not in {"FILLED", "CANCELLED", "REJECTED", "FAILED", "EXPIRED"}) for report in reports):
         return {"status": "blocked_open_orders", "processed": None}
     if queue.unresolved_claims():
         return {"status": "blocked_interrupted", "processed": None}
