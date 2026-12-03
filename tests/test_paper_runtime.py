@@ -51,3 +51,13 @@ class RuntimeTests(unittest.TestCase):
             result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
             self.assertEqual(result["status"], "blocked_interrupted")
             reader.assert_not_called()
+
+    def test_pending_order_blocks_new_processing(self):
+        broker = Mock()
+        broker.reconcile_submissions.return_value = [
+            {"resolved": True, "detail": {"status": "PARTIAL_FILLED"}}]
+        reader = Mock()
+        with PaperOrchestrator(":memory:") as queue:
+            result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
+            self.assertEqual(result["status"], "blocked_open_orders")
+            reader.assert_not_called()
