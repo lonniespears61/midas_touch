@@ -1,0 +1,22 @@
+import unittest
+from midas_core.historical_comparison import paired_net
+
+def report(values):
+    return {"sessions": [{"session": f"2026-08-{i+1:02d}", "status": "no_trade",
+                          "financials": {"target_status": "final", "true_net_profit": v}}
+                         for i, v in enumerate(values)]}
+
+class ComparisonTests(unittest.TestCase):
+    def test_matched_daily_difference(self):
+        result = paired_net(report([12, -1]), report([2, -1]))
+        self.assertEqual(result["mean_daily_difference"], 5)
+        self.assertAlmostEqual(result["standard_error"], 5)
+    def test_missing_or_unresolved(self):
+        for value in (None, float("nan")):
+            self.assertFalse(paired_net(report([12, value]), report([2, -1]))["complete"])
+        a = report([12, -1])
+        a["sessions"][0]["status"] = "unresolved_exit"
+        self.assertFalse(paired_net(a, report([2, -1]))["complete"])
+    def test_dates_must_match(self):
+        with self.assertRaises(ValueError):
+            paired_net(report([12]), report([2, -1]))
