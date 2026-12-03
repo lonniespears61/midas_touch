@@ -146,3 +146,16 @@ class WebullOrderTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.broker.cancel("o1")
         self.sdk.cancel_order.assert_not_called()
+
+    def test_reconcile_submissions_is_read_only_and_reports_unknown(self):
+        self.submit()
+        self.broker = WebullPaperOrders("paper-test", self.path)
+        self.sdk.get_order_detail.return_value = self.detail("SUBMITTED")
+        result = self.broker.reconcile_submissions()
+        self.assertEqual(result[0]["order_id"], "o1")
+        self.assertTrue(result[0]["resolved"])
+        self.assertEqual(result[0]["detail"]["status"], "SUBMITTED")
+        self.sdk.get_order_detail.side_effect = TimeoutError()
+        self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
+        self.sdk.place_order.assert_called_once()
+        self.sdk.cancel_order.assert_not_called()
