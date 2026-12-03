@@ -75,7 +75,8 @@ def fill(decision, contract, quote, positions, equity, fee):
     key, ts = decision["id"], decision["timestamp"]
     order = joe.create_order_intent({
         "order_id": key + "/order", "contract_id": contract, "side": side,
-        "quantity": 1, "order_type": "limit", "limit_price": price, "time_in_force": "day"
+        "quantity": 1, "order_type": "limit", "limit_price": price, "time_in_force": "day",
+        "execution_origin": "offline_replay"
     }, decision)
     risk = warren.Warren().record(key + "/risk", ts, key, order, equity, 0,
                                   0 if closing else price * 100, fees=fee,
@@ -133,8 +134,16 @@ def session(row, rules, costs):
     quotes = row["quotes"]
     entry = quote_at(quotes, contract, entry_at) if contract else None
     can_enter = entry is not None and amount(entry["ask_size"]) >= 1
-    reason = ("direction agreement and entry liquidity" if can_enter else
-              "missing entry liquidity" if agree else "missing or disagreeing forecast and trend")
+    if direction not in {"up", "down"} or "SPY" not in prediction["symbols"]:
+        reason = "no directional SPY forecast"
+    elif view is None:
+        reason = "missing completed Jones bars"
+    elif not agree:
+        reason = "Jones trend disagrees with forecast"
+    elif not can_enter:
+        reason = "missing entry liquidity"
+    else:
+        reason = "direction agreement and entry liquidity"
     inputs = [prediction["prediction_id"]]
     market_ids = []
     if view:
@@ -166,8 +175,23 @@ def session(row, rules, costs):
              "joe_decision_id": decision["id"], "prediction_id": inputs[0],
              "jones_observation_ids": market_ids}
     result.update(trade=trade, status="unresolved_exit")
+    # Offline position checks follow only the simulated opening fill. Each check
+    # uses quotes received by its own timestamp, independent of the exit result.
+    checks = []
+    for minutes in (5, 10):
+        at = entry_at + minutes * MINUTE
+        quote = quote_at(quotes, contract, at)
+        hold = joe.record_decision(f"{day}/hold/{minutes}", at.isoformat(), "hold",
+                                   "fixed exit pending", VERSION, inputs, market_ids, "SPY")
+        hold["input_ids"].append(opening["execution"]["id"])
+        result["decisions"].append(hold)
+        checks.append({"timestamp": at.isoformat(), "contract_id": contract, "quantity": 1,
+                       "decision_id": hold["id"], "opening_fill_id": opening["execution"]["id"],
+                       "fresh_bid": quote["bid"] if quote and amount(quote["bid_size"]) >= 1 else None})
+    result["position_checks"] = checks
     exit_decision = joe.record_decision(f"{day}/exit", exit_at.isoformat(), "exit",
                                         "fixed fifteen-minute exit", VERSION, inputs, market_ids, "SPY")
+    exit_decision["input_ids"].append(opening["execution"]["id"])
     result["decisions"].append(exit_decision)
     exit_quote = quote_at(quotes, contract, exit_at)
     if exit_quote is None or amount(exit_quote["bid_size"]) < 1:

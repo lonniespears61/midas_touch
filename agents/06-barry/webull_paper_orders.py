@@ -70,6 +70,8 @@ class WebullPaperOrders:
 
     def submit(self, execution_id, timestamp, order, validation, risk_decision):
         """Preview and place once. Recover an uncertain placement with status(order_id)."""
+        if order.get("execution_origin") in {"offline_replay", "synthetic"}:
+            raise ValueError("Replay and synthetic intents cannot reach the broker")
         if order.get("paper_only") is not True or order.get("paper_account_id") != self._account_id:
             raise ValueError("The paper intent must name this exact account")
         if (risk_decision.get("approved") is not True or validation.get("valid") is not True

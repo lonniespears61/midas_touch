@@ -70,3 +70,14 @@ class PaperSessionTests(unittest.TestCase):
         self.data["sessions"].pop()
         with self.assertRaises(ValueError):
             replay(self.data)
+
+    def test_joe_checks_position_without_using_future_exit_quotes(self):
+        quote = {**self.first["quotes"][0], "timestamp": "2026-06-01T10:05:00-04:00",
+                 "available_at": "2026-06-01T10:05:01-04:00"}
+        self.first["quotes"].append(quote)
+        row = replay(self.data)["sessions"][0]
+        checks = row["position_checks"]
+        self.assertEqual([c["fresh_bid"] for c in checks], [1, None])
+        self.assertEqual([d["action"] for d in row["decisions"]], ["enter", "hold", "hold", "exit"])
+        self.assertTrue(all(c["opening_fill_id"] == row["orders"][0]["execution"]["id"] for c in checks))
+        self.assertEqual(row["financials"]["true_net_profit"], 11.70)

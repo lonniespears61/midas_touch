@@ -81,6 +81,15 @@ class WebullOrderTests(unittest.TestCase):
         self.assertEqual((payload["side"], payload["position_intent"]), ("SELL", "SELL_TO_CLOSE"))
         self.assertEqual(payload["legs"][0]["option_type"], "PUT")
 
+    def test_offline_intent_cannot_be_placed_even_with_matching_approvals(self):
+        for origin in ("synthetic", "offline_replay"):
+            self.intent["execution_origin"] = origin
+            self.approve()
+            with self.assertRaisesRegex(ValueError, "cannot reach"):
+                self.submit()
+        self.sdk.preview_order.assert_not_called()
+        self.sdk.place_order.assert_not_called()
+
     def test_reject_crossed_or_modified_approvals_before_preview(self):
         for target, changes in [(self.order, {"paper_account_id": "other"}),
                                 (self.order, {"quantity": 2}), (self.order, {"paper_only": False}),
