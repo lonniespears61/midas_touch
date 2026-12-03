@@ -88,6 +88,19 @@ def create_trade_client(app_key, app_secret):
     raise RuntimeError(f"Webull PaperTrade initialization failed ({detail})")
 
 
+def read_position_rows(trade_client, account_id):
+    """Retrieve raw account-scoped sandbox position rows without placing orders."""
+    if not isinstance(account_id, str) or not account_id:
+        raise ValueError("An explicit paper account is required")
+    positions = paper_request("positions", trade_client.account_v2.get_account_position, account_id)
+    rows = positions.get("data") if isinstance(positions, dict) else positions
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise RuntimeError("Unexpected paper positions response")
+    if isinstance(positions, dict) and positions.get("pagination_key"):
+        raise RuntimeError("Incomplete paper position snapshot")
+    return rows
+
+
 def run_connection_check(trade_client, requested_account_id=None, *, account_class=None):
     accounts = paper_request("account list", trade_client.account_v2.get_account_list)
     if not isinstance(accounts, list) or not accounts:
