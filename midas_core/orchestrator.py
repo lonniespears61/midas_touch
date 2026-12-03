@@ -49,3 +49,37 @@ class PaperOrchestrator:
                             (status,error,datetime.now(timezone.utc).isoformat(),event_id))
         if cur.rowcount != 1: raise KeyError(event_id)
         self.db.commit()
+
+    def claim_next(self, stages):
+        """Atomically claim one pending event from explicitly supported stages."""
+        stages = tuple(stages)
+        if not stages:
+            return None
+        placeholders = ",".join("?" for _ in stages)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT id,stage,payload,attempts FROM events "
+                "WHERE status IN ('pending','retry') AND stage IN (" + placeholders +
+                ") ORDER BY updated_at,id LIMIT 1", stages).fetchone()
+            if row is None:
+                return None
+            self.db.execute("UPDATE events SET status='running',updated_at=? WHERE id=?",
+                            (datetime.now(timezone.utc).isoformat(), row[0]))
+            return {"id": row[0], "stage": row[1], "payload": json.loads(row[2]), "attempts": row[3]}
+
+    def interrupted(self):
+        """Inspect claimed events; never automatically replay them on startup."""
+        rows = self.db.execute(
+            "SELECT id,stage,payload,attempts FROM events WHERE status='running' ORDER BY id")
+        return [{"id": r[0], "stage": r[1], "payload": json.loads(r[2]), "attempts": r[3]} for r in rows]
+
+    def recover_claim(self, event_id, *, reconciled_complete=False):
+        """After exclusive shutdown/reconciliation, complete or quarantine a claim."""
+        status = "complete" if reconciled_complete is True else "reconcile"
+        with self.db:
+            cur = self.db.execute(
+                "UPDATE events SET status=?,updated_at=? WHERE id=? AND status='running'",
+                (status, datetime.now(timezone.utc).isoformat(), event_id))
+            if cur.rowcount != 1:
+                raise ValueError("Event is not an interrupted claim")
