@@ -10,11 +10,11 @@ class RuntimeTests(unittest.TestCase):
     def test_reconciliation_blocks_processing(self):
         broker = Mock()
         broker.reconcile_submissions.return_value = [{"resolved": False}]
-        reader = Mock()
+        reader = Mock(return_value=[])
         with PaperOrchestrator(":memory:") as queue:
             result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
             self.assertEqual(result["status"], "blocked_reconciliation")
-            reader.assert_not_called()
+            reader.assert_called_once()
 
     def test_review_is_processed(self):
         broker = Mock()
@@ -32,32 +32,49 @@ class RuntimeTests(unittest.TestCase):
     def test_interrupted_claim_blocks_cycle(self):
         broker = Mock()
         broker.reconcile_submissions.return_value = []
-        reader = Mock()
+        reader = Mock(return_value=[])
         with PaperOrchestrator(":memory:") as queue:
             queue.enqueue("b", "broker", {})
             queue.claim_next(["broker"])
             result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
             self.assertEqual(result["status"], "blocked_interrupted")
-            reader.assert_not_called()
+            reader.assert_called_once()
 
     def test_quarantined_claim_blocks_subsequent_cycle(self):
         broker = Mock()
         broker.reconcile_submissions.return_value = []
-        reader = Mock()
+        reader = Mock(return_value=[])
         with PaperOrchestrator(":memory:") as queue:
             queue.enqueue("b", "broker", {})
             queue.claim_next(["broker"])
             queue.recover_claim("b")
             result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
             self.assertEqual(result["status"], "blocked_interrupted")
-            reader.assert_not_called()
+            reader.assert_called_once()
 
     def test_pending_order_blocks_new_processing(self):
         broker = Mock()
         broker.reconcile_submissions.return_value = [
             {"resolved": True, "detail": {"status": "PARTIAL_FILLED"}}]
-        reader = Mock()
+        reader = Mock(return_value=[])
         with PaperOrchestrator(":memory:") as queue:
             result = run_cycle(queue, broker, reader, {}, datetime.now(timezone.utc))
             self.assertEqual(result["status"], "blocked_open_orders")
-            reader.assert_not_called()
+            reader.assert_called_once()
+
+
+    def test_observation_continues_during_open_order(self):
+        broker = Mock()
+        broker.reconcile_submissions.return_value = [
+            {"resolved": True, "detail": {"status": "PARTIAL_FILLED"}}]
+        positions = [{"paper_only": True, "paper_account_id": "paper-test",
+                      "contract_id": "SPY", "quantity": 1}]
+        observer, handler = Mock(), Mock()
+        now = datetime.now(timezone.utc)
+        with PaperOrchestrator(":memory:") as queue:
+            result = run_cycle(queue, broker, lambda: positions,
+                               {"position_review": Handler(handler)}, now,
+                               observe_positions=observer)
+            self.assertEqual(result["status"], "blocked_open_orders")
+            observer.assert_called_once_with(positions, now)
+            handler.assert_not_called()
