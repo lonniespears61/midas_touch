@@ -83,3 +83,9 @@ class PaperOrchestrator:
                 (status, datetime.now(timezone.utc).isoformat(), event_id))
             if cur.rowcount != 1:
                 raise ValueError("Event is not an interrupted claim")
+
+    def unresolved_claims(self):
+        """Return all claims requiring recovery or reconciliation."""
+        rows = self.db.execute(
+            "SELECT id,stage,status FROM events WHERE status IN ('running','reconcile') ORDER BY id")
+        return [{"id": r[0], "stage": r[1], "status": r[2]} for r in rows]
