@@ -266,9 +266,10 @@ def replay(packet, *, candidate="combined"):
             outcome = row["market_outcome"]
             grade = "unscorable"
             if direction in {"up", "down"} and outcome["horizon_complete"]:
-                delta = outcome["end_price"] - outcome["start_price"]
-                actual = "up" if delta > 0 else "down" if delta < 0 else "flat"
-                grade = "successful" if direction == actual else "unsuccessful"
+                from midas_core.evaluation import direction_success
+                success = direction_success({"direction": direction, "decision": "prediction"},
+                                            outcome["start_price"], outcome["end_price"])
+                grade = "unscorable" if success is None else ("successful" if success else "unsuccessful")
             row["candidate_direction_grade"] = grade
         row["financials"] = audited["financial_summary"]
         if row["status"] == "unresolved_exit":
