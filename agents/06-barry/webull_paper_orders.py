@@ -4,7 +4,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from midas_core.webull_paper import create_trade_client, paper_request
@@ -67,6 +67,10 @@ class WebullPaperOrders:
             db.execute("""CREATE TABLE IF NOT EXISTS webull_paper_submissions (
                 account_key TEXT NOT NULL, order_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
                 client_id TEXT NOT NULL UNIQUE, PRIMARY KEY (account_key, order_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_claim_resolution (
+                account_key TEXT NOT NULL, order_id TEXT NOT NULL, actor TEXT NOT NULL,
+                evidence TEXT NOT NULL, resolved_at TEXT NOT NULL,
+                PRIMARY KEY(account_key, order_id))""")
 
     def submit(self, execution_id, timestamp, order, validation, risk_decision):
         """Preview and place once. Recover an uncertain placement with status(order_id)."""
@@ -152,11 +156,28 @@ class WebullPaperOrders:
             return self.status(order_id)
         return current
 
+    def resolve_claim_not_placed(self, order_id, *, actor, evidence):
+        """Operator attestation after exclusive shutdown and authoritative broker confirmation.
+
+        Preserve the original claim forever; never allow reuse of its order ID.
+        """
+        if not all(isinstance(v, str) and v.strip() for v in (actor, evidence)):
+            raise ValueError("Actor and authoritative broker evidence required")
+        with closing(sqlite3.connect(self._database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
+                (self._account_key, order_id)).fetchone():
+                raise ValueError("Unknown paper claim")
+            db.execute("INSERT INTO paper_claim_resolution VALUES (?,?,?,?,?)",
+                       (self._account_key, order_id, actor, evidence,
+                        datetime.now(timezone.utc).isoformat()))
+
     def reconcile_submissions(self):
         """Read broker status for every durable claim; never place or cancel orders."""
         with closing(sqlite3.connect(self._database)) as db:
             rows = db.execute(
-                "SELECT order_id FROM webull_paper_submissions WHERE account_key=? ORDER BY order_id",
+                "SELECT s.order_id FROM webull_paper_submissions s WHERE s.account_key=? AND NOT EXISTS (SELECT 1 FROM paper_claim_resolution r WHERE r.account_key=s.account_key AND r.order_id=s.order_id) ORDER BY s.order_id",
                 (self._account_key,)).fetchall()
         results = []
         for (order_id,) in rows:
