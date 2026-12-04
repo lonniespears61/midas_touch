@@ -44,5 +44,5 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     result = compare(json.loads(args.input.read_text(encoding="utf-8-sig")))
-    with args.output.open("x", encoding="utf-8") as stream:
-        json.dump(result, stream, indent=2, allow_nan=False)
+    from midas_core.atomic_output import write_json_new
+    write_json_new(args.output, result)
