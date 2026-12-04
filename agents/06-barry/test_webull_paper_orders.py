@@ -33,7 +33,8 @@ class WebullOrderTests(unittest.TestCase):
             "bid": "1.20", "ask": "1.25"}
         self.intent = {"order_id": "o1", "contract_id": "SPY270115C00500000",
                        "side": "buy_to_open", "quantity": 1, "order_type": "limit",
-                       "limit_price": "1.25", "time_in_force": "day", "paper_account_id": "paper-test"}
+                       "limit_price": "1.25", "time_in_force": "day", "paper_account_id": "paper-test",
+                       "execution_origin": "webull_paper"}
         self.approve()
         self.sdk.preview_order.return_value = response({"estimated_cost": "125.25",
                                                        "estimated_transaction_fee": "0.25"})
@@ -82,8 +83,11 @@ class WebullOrderTests(unittest.TestCase):
         self.assertEqual(payload["legs"][0]["option_type"], "PUT")
 
     def test_offline_intent_cannot_be_placed_even_with_matching_approvals(self):
-        for origin in ("synthetic", "offline_replay"):
-            self.intent["execution_origin"] = origin
+        for origin in ("synthetic", "offline_replay", "unknown", "", None):
+            if origin is None:
+                self.intent.pop("execution_origin", None)
+            else:
+                self.intent["execution_origin"] = origin
             self.approve()
             with self.assertRaisesRegex(ValueError, "cannot reach"):
                 self.submit()
@@ -145,4 +149,17 @@ class WebullOrderTests(unittest.TestCase):
         self.sdk.get_order_detail.return_value = response({"orders": [{"client_order_id": "other", "status": "PENDING"}]})
         with self.assertRaises(RuntimeError):
             self.broker.cancel("o1")
+        self.sdk.cancel_order.assert_not_called()
+
+    def test_reconcile_submissions_is_read_only_and_reports_unknown(self):
+        self.submit()
+        self.broker = WebullPaperOrders("paper-test", self.path)
+        self.sdk.get_order_detail.return_value = self.detail("SUBMITTED")
+        result = self.broker.reconcile_submissions()
+        self.assertEqual(result[0]["order_id"], "o1")
+        self.assertTrue(result[0]["resolved"])
+        self.assertEqual(result[0]["detail"]["status"], "SUBMITTED")
+        self.sdk.get_order_detail.side_effect = TimeoutError()
+        self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
+        self.sdk.place_order.assert_called_once()
         self.sdk.cancel_order.assert_not_called()

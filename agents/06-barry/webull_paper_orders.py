@@ -70,8 +70,8 @@ class WebullPaperOrders:
 
     def submit(self, execution_id, timestamp, order, validation, risk_decision):
         """Preview and place once. Recover an uncertain placement with status(order_id)."""
-        if order.get("execution_origin") in {"offline_replay", "synthetic"}:
-            raise ValueError("Replay and synthetic intents cannot reach the broker")
+        if order.get("execution_origin") != "webull_paper":
+            raise ValueError("Unauthorized execution origin cannot reach the broker")
         if order.get("paper_only") is not True or order.get("paper_account_id") != self._account_id:
             raise ValueError("The paper intent must name this exact account")
         if (risk_decision.get("approved") is not True or validation.get("valid") is not True
@@ -151,3 +151,19 @@ class WebullPaperOrders:
             self._check_ack(ack, client_id)
             return self.status(order_id)
         return current
+
+    def reconcile_submissions(self):
+        """Read broker status for every durable claim; never place or cancel orders."""
+        with closing(sqlite3.connect(self._database)) as db:
+            rows = db.execute(
+                "SELECT order_id FROM webull_paper_submissions WHERE account_key=? ORDER BY order_id",
+                (self._account_key,)).fetchall()
+        results = []
+        for (order_id,) in rows:
+            try:
+                detail = self.status(order_id)
+                results.append({"order_id": order_id, "detail": detail, "resolved": True})
+            except Exception as exc:
+                results.append({"order_id": order_id, "resolved": False,
+                                "error_type": type(exc).__name__})
+        return results
