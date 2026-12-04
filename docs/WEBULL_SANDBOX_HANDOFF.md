@@ -1,6 +1,6 @@
 # Webull sandbox handoff for Mr. Jones
 
-This is the only remaining external-access gate for PR #4. Jones's adapter and deterministic tests are already present. No live trading is authorized.
+Historical setup notes for the Jones adapter. PR #4 merged. See the [current review brief](claude-review-handoff.md) for operational gates. Offline tests use fixtures and mocked transport.
 
 ## What Lonnie will eventually do
 
@@ -40,7 +40,7 @@ python agents/02-mr-jones/jones.py \
   --output agents/02-mr-jones/runtime/webull
 ```
 
-Successful authentication alone is not enough. Before merge, review must confirm:
+For a separate authorized sandbox validation of this adapter, check the following.
 
 - source says Webull OpenAPI sandbox;
 - sandbox warning is visible;

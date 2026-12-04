@@ -35,4 +35,4 @@ All files are in `C:\PremarketResearch\data\processed\WP2A_SPY_20261124\`, outsi
 
 The bar CSVs contain `bar_start_utc, bar_end_utc, bar_start_et, symbol, instrument_id, session, open, high, low, close, volume`. The pilot is a subset of the full export and should not be appended to it.
 
-**Cost and scope.** Additional data acquisition and software spend was $0. The recovery used local disk, existing software and CPU time. Electricity and attributable Codex usage were not separately metered. Work was based on the [master plan](MASTER_PROJECT_PLAN.md) and [inventory](RESOURCE_INVENTORY.md) at GitHub main revision `0d8cfc4`. WP2A ended with validated data recovery.
+**Cost and scope.** Additional data acquisition and software spend was $0. The recovery used local disk, existing software and CPU time. Electricity and attributable Codex usage were not separately metered. Work was based on the [master plan](MASTER_PROJECT_PLAN.md) and inventory (internal project record) at GitHub main revision `0d8cfc4`. WP2A ended with validated data recovery.

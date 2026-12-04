@@ -1,6 +1,6 @@
-# Midas Touch — agent checkpoint
+# Midas Touch
 
-Private project. Paper-only design and limited prototype; no live trading authorized.
+Midas implements a paper-trading research system. Start with the [complete-system review brief](docs/claude-review-handoff.md) for the source map, test instructions and outstanding operational checks.
 
 ## Rules
 
@@ -24,11 +24,8 @@ Private project. Paper-only design and limited prototype; no live trading author
 
 Historical numbering is preserved: 09 deferred; 10 and 11 removed, not active agents. Felix uses new number 15. Warren's existing folder path is retained to preserve prototype references.
 
-## Saved state
+## Implementation and design
 
-- [Current architecture](docs/ARCHITECTURE.md)
-- [Decision checkpoint](docs/Midas_Checkpoint_2026-11-15.md)
-- [Open decisions](docs/PENDING_NOTES.md)
-- Earlier architecture preserved in docs/history. Existing Cronkite policy files and Warren risk.py are preserved, but have not been reconciled or tested against the newer requirements. Current role READMEs take precedence for design; do not deploy the prototype.
+The offline replay joins forecasts, market observations, paper decisions, risk and order validation, simulated fills, and cost evaluation. The broker adapter and read-only position monitor are separate entry points. Several agent folders contain role specifications only. The current release has no demonstrated unattended order-to-close lifecycle or validated profitability.
 
-This stopping point consolidates the previous prototype and documentation branches and adds all 12 active agent folders. Documentation verification only; no claim of working integration or passing code tests.
+Read the [design architecture](docs/ARCHITECTURE.md), [historical comparison protocol](docs/historical-comparison-protocol.md), and [review brief](docs/claude-review-handoff.md) together. Dated checkpoints describe the revision inspected on their stated date.

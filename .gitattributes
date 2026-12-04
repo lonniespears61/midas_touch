@@ -1,0 +1,13 @@
+# The GitHub source archive is also the external full-system review package.
+# Preserve internal acquisition, broker and host records in Git and private backups.
+docs/checkpoints export-ignore
+docs/history export-ignore
+docs/CODEX_HANDOFF_2026-11-18.md export-ignore
+docs/RESOURCE_INVENTORY.md export-ignore
+docs/WP2G_DATA_ACQUISITION.md export-ignore
+docs/WP2H_ACQUISITION_AUTHORIZATION.md export-ignore
+docs/WP2H_ACQUISITION_CHECKPOINT.md export-ignore
+docs/WP2H_DATA_ACQUISITION.md export-ignore
+docs/active-agent-development.md export-ignore
+docs/local-execution-policy.md export-ignore
+agents/01-cronkite/examples export-ignore

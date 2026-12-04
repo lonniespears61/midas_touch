@@ -4,7 +4,7 @@
 
 ## Evidence and design
 
-The input was the verified 42,774-row WP2A export. This study reuses its instrument mapping, calendar, gap audit and exact-price recovery, and checks the full CSV hash before analysis. All 35,100 regular-session minutes are present. Each group must have 390 consecutive one-minute bar ends. The file also covers 5,755 premarket minutes and 1,919 after-hours minutes. After-hours bars are outside these outcomes. [Recovery report](WP2A_DATA_RECOVERY.md) · [Resource inventory](RESOURCE_INVENTORY.md) · [Master plan](MASTER_PROJECT_PLAN.md)
+The input was the verified 42,774-row WP2A export. This study reuses its instrument mapping, calendar, gap audit and exact-price recovery, and checks the full CSV hash before analysis. All 35,100 regular-session minutes are present. Each group must have 390 consecutive one-minute bar ends. The file also covers 5,755 premarket minutes and 1,919 after-hours minutes. After-hours bars are outside these outcomes. [Recovery report](WP2A_DATA_RECOVERY.md) · Resource inventory (internal project record) · [Master plan](MASTER_PROJECT_PLAN.md)
 
 The first 63 dates form development and the last 27 evaluation, matching the prior 70/30 chronological design. PremarketResearch previously examined stock-day outcomes across these dates, including the earlier holdout. WP2A also verified prices across the full span. We retained their date boundary and excluded prior outcome/feature tables from the inputs. All results below are exploratory. Independent validation requires freezing the definitions and recording outcomes on dates outside this archive.
 

@@ -4,7 +4,7 @@ Status: deterministic paper-only decision-record skeleton; no broker access.
 
 ## Current implementation
 
-`joe.py` records versioned enter, hold, exit, reverse or do-nothing decisions. Every actionable decision must link its Carnac predictions and/or Jones observations. It does not yet select an action autonomously; strategy rules remain to be built and evaluated by Ben.
+`joe.py` records versioned enter, hold, exit, reverse or do-nothing decisions. The standard actionable decision requires both Carnac and Jones input IDs. An independent exit can instead use a matching paper-position review with available quantity. It does not yet select an action autonomously; strategy rules remain to be built and evaluated by Ben.
 
 ## Responsibilities
 
