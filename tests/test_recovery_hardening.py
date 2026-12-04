@@ -1,0 +1,29 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from midas_core.orchestrator import PaperOrchestrator
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_quarantine_resolution_and_exclusive_claim(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "events.sqlite"
+            with PaperOrchestrator(path) as first, PaperOrchestrator(path) as second:
+                first.enqueue("a", "submit", {})
+                first.enqueue("b", "submit", {})
+                event = first.claim_next(["submit"], exclusive=True)
+                self.assertIsNotNone(event)
+                self.assertIsNone(second.claim_next(["submit"], exclusive=True))
+                first.recover_claim(event["id"])
+                self.assertIsNone(second.claim_next(["submit"], exclusive=True))
+                with self.assertRaises(ValueError):
+                    first.resolve_reconciled(event["id"], outcome="unknown", actor="operator", evidence="none")
+                first.resolve_reconciled(event["id"], outcome="confirmed_no_effect",
+                                         actor="operator", evidence="synthetic broker confirmation")
+                with self.assertRaises(ValueError):
+                    first.resolve_reconciled(event["id"], outcome="confirmed_no_effect",
+                                             actor="operator", evidence="duplicate")
+                self.assertEqual(first.db.execute("SELECT count(*) FROM event_resolution_audit").fetchone()[0], 1)
+                next_event = second.claim_next(["submit"], exclusive=True)
+                self.assertNotEqual(next_event["id"], event["id"])
