@@ -163,3 +163,26 @@ class WebullOrderTests(unittest.TestCase):
         self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
         self.sdk.place_order.assert_called_once()
         self.sdk.cancel_order.assert_not_called()
+
+    def test_zero_fill_cancellation_cached_across_restart(self):
+        self.submit()
+        self.sdk.get_order_detail.return_value = self.detail("CANCELLED")
+        self.assertTrue(self.broker.reconcile_submissions()[0]["resolved"])
+        self.broker = WebullPaperOrders("paper-test", self.path)
+        self.assertEqual(self.broker.reconcile_submissions(), [])
+        self.sdk.get_order_detail.assert_called_once()
+        with self.assertRaises(ValueError):
+            self.broker.resolve_claim_not_placed("o1", actor="operator", evidence="contradiction")
+
+    def test_confirmed_not_placed_preserves_duplicate_protection(self):
+        self.sdk.place_order.side_effect = TimeoutError()
+        with self.assertRaises(RuntimeError):
+            self.submit()
+        self.sdk.get_order_detail.return_value = response({"orders": []})
+        self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
+        self.broker.resolve_claim_not_placed("o1", actor="operator", evidence="synthetic authoritative confirmation")
+        self.broker = WebullPaperOrders("paper-test", self.path)
+        self.assertEqual(self.broker.reconcile_submissions(), [])
+        with self.assertRaisesRegex(ValueError, "claimed"):
+            self.submit()
+        self.sdk.place_order.assert_called_once()
