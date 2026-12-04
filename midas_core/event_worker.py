@@ -9,9 +9,9 @@ class Handler:
     retry_safe: bool = False
 
 
-def process_one(queue, handlers):
+def process_one(queue, handlers, *, exclusive=False):
     """Claim one supported event; default to quarantine on handler failure."""
-    event = queue.claim_next(handlers.keys())
+    event = queue.claim_next(handlers.keys(), exclusive=exclusive)
     if event is None:
         return None
     handler = handlers[event["stage"]]
