@@ -1,5 +1,6 @@
 """Barry's approved single-leg option orders on Webull PaperTrade."""
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -8,6 +9,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 from midas_core.webull_paper import create_trade_client, paper_request
+from midas_core.order_status import classify_order_status
 from midas_core.option_quotes import quote_status, read_option_quote
 
 if __package__:
@@ -71,6 +73,9 @@ class WebullPaperOrders:
                 account_key TEXT NOT NULL, order_id TEXT NOT NULL, actor TEXT NOT NULL,
                 evidence TEXT NOT NULL, resolved_at TEXT NOT NULL,
                 PRIMARY KEY(account_key, order_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_terminal_evidence (
+                account_key TEXT NOT NULL, order_id TEXT NOT NULL, detail TEXT NOT NULL,
+                observed_at TEXT NOT NULL, PRIMARY KEY(account_key, order_id))""")
 
     def submit(self, execution_id, timestamp, order, validation, risk_decision):
         """Preview and place once. Recover an uncertain placement with status(order_id)."""
@@ -149,7 +154,7 @@ class WebullPaperOrders:
 
     def cancel(self, order_id):
         current = self.status(order_id)
-        if current["status"] in {"PENDING", "SUBMITTED", "PARTIAL_FILLED"}:
+        if classify_order_status(current["status"]) == "open":
             client_id = current["client_order_id"]
             ack = paper_request("cancel", self._orders.cancel_order, self._account_id, client_id)
             self._check_ack(ack, client_id)
@@ -169,6 +174,9 @@ class WebullPaperOrders:
                 "SELECT 1 FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
                 (self._account_key, order_id)).fetchone():
                 raise ValueError("Unknown paper claim")
+            if db.execute("SELECT 1 FROM paper_terminal_evidence WHERE account_key=? AND order_id=?",
+                          (self._account_key, order_id)).fetchone():
+                raise ValueError("Claim already has terminal broker evidence")
             db.execute("INSERT INTO paper_claim_resolution VALUES (?,?,?,?,?)",
                        (self._account_key, order_id, actor, evidence,
                         datetime.now(timezone.utc).isoformat()))
@@ -177,12 +185,19 @@ class WebullPaperOrders:
         """Read broker status for every durable claim; never place or cancel orders."""
         with closing(sqlite3.connect(self._database)) as db:
             rows = db.execute(
-                "SELECT s.order_id FROM webull_paper_submissions s WHERE s.account_key=? AND NOT EXISTS (SELECT 1 FROM paper_claim_resolution r WHERE r.account_key=s.account_key AND r.order_id=s.order_id) ORDER BY s.order_id",
+                "SELECT s.order_id FROM webull_paper_submissions s WHERE s.account_key=? AND NOT EXISTS (SELECT 1 FROM paper_claim_resolution r WHERE r.account_key=s.account_key AND r.order_id=s.order_id) AND NOT EXISTS (SELECT 1 FROM paper_terminal_evidence t WHERE t.account_key=s.account_key AND t.order_id=s.order_id) ORDER BY s.order_id",
                 (self._account_key,)).fetchall()
         results = []
         for (order_id,) in rows:
             try:
                 detail = self.status(order_id)
+                # Cache only a confirmed cancellation with explicitly zero fills.
+                # Other terminal outcomes need quantity/accounting reconciliation first.
+                if detail["status"] == "CANCELLED" and str(detail.get("filled_quantity")) == "0":
+                    with closing(sqlite3.connect(self._database)) as db, db:
+                        db.execute("INSERT OR IGNORE INTO paper_terminal_evidence VALUES (?,?,?,?)",
+                                   (self._account_key, order_id, json.dumps(detail, sort_keys=True),
+                                    datetime.now(timezone.utc).isoformat()))
                 results.append({"order_id": order_id, "detail": detail, "resolved": True})
             except Exception as exc:
                 results.append({"order_id": order_id, "resolved": False,
