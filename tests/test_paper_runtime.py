@@ -101,3 +101,12 @@ class RuntimeTests(unittest.TestCase):
         with PaperOrchestrator(":memory:") as queue:
             result = run_cycle(queue, broker, lambda: [], {}, datetime.now(timezone.utc))
             self.assertEqual(result["status"], "blocked_open_orders")
+
+    def test_unknown_status_is_distinct_and_blocks(self):
+        broker = Mock()
+        for raw in ("CANCELED", "PARTIAL_CANCELLED", "UNRECOGNIZED"):
+            broker.reconcile_submissions.return_value = [{"resolved": True, "detail": {"status": raw}}]
+            with PaperOrchestrator(":memory:") as queue:
+                result = run_cycle(queue, broker, lambda: [], {}, datetime.now(timezone.utc))
+                self.assertEqual(result["status"], "blocked_unknown_status")
+                self.assertEqual(result["raw_status"], raw)
