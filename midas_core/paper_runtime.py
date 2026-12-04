@@ -30,4 +30,4 @@ def run_cycle(queue, broker, read_positions, handlers, now, *, observe_positions
         return {"status": "blocked_open_orders", "processed": None}
     if queue.unresolved_claims():
         return {"status": "blocked_interrupted", "processed": None}
-    return {"status": "ready", "processed": process_one(queue, handlers)}
+    return {"status": "ready", "processed": process_one(queue, handlers, exclusive=True)}
