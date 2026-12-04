@@ -1,5 +1,6 @@
 """Dependency-injected paper runtime cycle; no live broker configuration."""
 from midas_core.event_worker import process_one
+from midas_core.order_status import classify_order_status
 from midas_core.position_schedule import schedule_position_reviews
 
 
@@ -26,8 +27,16 @@ def run_cycle(queue, broker, read_positions, handlers, now, *, observe_positions
         for report in reports
     ):
         return {"status": "blocked_reconciliation", "processed": None}
-    if any((not isinstance(report.get("detail"), dict) or report["detail"].get("status") not in {"FILLED", "CANCELLED", "REJECTED", "FAILED", "EXPIRED"}) for report in reports):
-        return {"status": "blocked_open_orders", "processed": None}
+    for report in reports:
+        detail = report.get("detail")
+        if not isinstance(detail, dict):
+            return {"status": "blocked_open_orders", "processed": None}
+        raw = detail.get("status")
+        classification = classify_order_status(raw)
+        if classification == "unknown":
+            return {"status": "blocked_unknown_status", "raw_status": raw, "processed": None}
+        if classification == "open":
+            return {"status": "blocked_open_orders", "processed": None}
     if queue.unresolved_claims():
         return {"status": "blocked_interrupted", "processed": None}
     return {"status": "ready", "processed": process_one(queue, handlers, exclusive=True)}
