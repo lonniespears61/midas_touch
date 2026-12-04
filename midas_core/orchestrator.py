@@ -50,7 +50,7 @@ class PaperOrchestrator:
         if cur.rowcount != 1: raise KeyError(event_id)
         self.db.commit()
 
-    def claim_next(self, stages):
+    def claim_next(self, stages, *, exclusive=False):
         """Atomically claim one pending event from explicitly supported stages."""
         stages = tuple(stages)
         if not stages:
@@ -58,6 +58,8 @@ class PaperOrchestrator:
         placeholders = ",".join("?" for _ in stages)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            if exclusive and self.db.execute("SELECT 1 FROM events WHERE status IN ('running','reconcile') LIMIT 1").fetchone():
+                return None
             row = self.db.execute(
                 "SELECT id,stage,payload,attempts FROM events "
                 "WHERE status IN ('pending','retry') AND stage IN (" + placeholders +
@@ -89,3 +91,26 @@ class PaperOrchestrator:
         rows = self.db.execute(
             "SELECT id,stage,status FROM events WHERE status IN ('running','reconcile') ORDER BY id")
         return [{"id": r[0], "stage": r[1], "status": r[2]} for r in rows]
+
+    def resolve_reconciled(self, event_id, *, outcome, actor, evidence):
+        """Explicit recovery after exclusive shutdown and authoritative reconciliation.
+
+        Never requeue an uncertain side effect. A new decision requires a new event.
+        """
+        if outcome not in ("confirmed_complete", "confirmed_no_effect"):
+            raise ValueError("Explicit confirmed outcome required")
+        if not all(isinstance(v, str) and v.strip() for v in (actor, evidence)):
+            raise ValueError("Actor and reconciliation evidence required")
+        now = datetime.now(timezone.utc).isoformat()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS event_resolution_audit (
+                event_id TEXT PRIMARY KEY, outcome TEXT NOT NULL,
+                actor TEXT NOT NULL, evidence TEXT NOT NULL, resolved_at TEXT NOT NULL)""")
+            cur = self.db.execute(
+                "UPDATE events SET status='complete',updated_at=? WHERE id=? AND status='reconcile'",
+                (now, event_id))
+            if cur.rowcount != 1:
+                raise ValueError("Event is not quarantined")
+            self.db.execute("INSERT INTO event_resolution_audit VALUES (?,?,?,?,?)",
+                            (event_id, outcome, actor, evidence, now))
