@@ -27,3 +27,17 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(first.db.execute("SELECT count(*) FROM event_resolution_audit").fetchone()[0], 1)
                 next_event = second.claim_next(["submit"], exclusive=True)
                 self.assertNotEqual(next_event["id"], event["id"])
+
+    def test_atomic_json_output(self):
+        from midas_core.atomic_output import write_json_new
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "report.json"
+            with self.assertRaises(ValueError):
+                write_json_new(path, {"bad": float("nan")})
+            self.assertFalse(path.exists())
+            write_json_new(path, {"valid": 1})
+            original = path.read_bytes()
+            with self.assertRaises(FileExistsError):
+                write_json_new(path, {"valid": 2})
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(Path(folder).iterdir()), [path])
