@@ -12,7 +12,7 @@ def capture_quotes(archive, timestamp, contracts, verified, read_quotes, *, now=
     result = read_quotes(contracts)
     quotes = filter_quotes(result["quotes"], ts)
     complete = archive.record(ts,None,quotes,contracts,
-                              universe_verified=verified is True,now=now)
+                              universe_verified=verified is True,now=now,pending_capture=True)
     return {"minute":ts,"expected_contracts":contracts,"universe_verified":verified is True,
             "missing":sorted(set(contracts)-quotes.keys()),"complete":complete}
 
