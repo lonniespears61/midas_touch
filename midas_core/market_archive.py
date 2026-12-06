@@ -29,13 +29,14 @@ class MarketArchive:
         CREATE TABLE IF NOT EXISTS quotes (
             minute TEXT NOT NULL, contract TEXT NOT NULL,
             payload TEXT NOT NULL, PRIMARY KEY(minute, contract));
+        CREATE TABLE IF NOT EXISTS pending_capture (minute TEXT PRIMARY KEY, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS coverage (
             minute TEXT PRIMARY KEY, complete INTEGER NOT NULL,
             reason TEXT NOT NULL);
         """)
 
     def record(self, timestamp, candle, quotes, expected_contracts,
-               *, universe_verified=False, now=None):
+               *, universe_verified=False, now=None, pending_capture=False):
         ts = minute(timestamp)
         now = now or datetime.now(timezone.utc)
         if ts < cutoff(now) or ts > now.astimezone(timezone.utc).isoformat():
@@ -61,6 +62,9 @@ class MarketArchive:
             reason = "" if complete else "Incomplete or unverified coverage"
             self.db.execute("INSERT OR REPLACE INTO coverage VALUES (?,?,?)",
                             (ts, int(complete), reason))
+            if pending_capture:
+                payload = dict(minute=ts, expected_contracts=sorted(expected), universe_verified=universe_verified, missing=sorted(expected-valid), complete=complete)
+                self.db.execute('INSERT OR REPLACE INTO pending_capture VALUES (?,?)', (ts,json.dumps(payload)))
         return complete
 
     def gaps(self, expected_minutes):
@@ -70,7 +74,7 @@ class MarketArchive:
     def prune(self, now=None):
         boundary = cutoff(now or datetime.now(timezone.utc))
         with self.db:
-            for table in ("candles", "quotes", "coverage"):
+            for table in ("candles", "quotes", "coverage", "pending_capture"):
                 self.db.execute(f"DELETE FROM {table} WHERE minute < ?", (boundary,))
 
     def close(self):
