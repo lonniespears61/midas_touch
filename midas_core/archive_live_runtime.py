@@ -1,4 +1,5 @@
 """Independent live archive scheduler; no trading calls."""
+import json
 from datetime import datetime, timezone, timedelta
 from midas_core.archive_live_cycle import capture_quotes, finalize_candle
 
@@ -10,7 +11,10 @@ class LiveArchiveRuntime:
         self.read_bars=read_bars
         self.is_session_minute=is_session_minute
         self.last_attempt=None
-        self.pending={}
+        self.archive.db.execute('CREATE TABLE IF NOT EXISTS pending_capture (minute TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+        self.pending={k:json.loads(v) for k,v in self.archive.db.execute('SELECT minute,payload FROM pending_capture')}
+        if self.pending:
+            self.last_attempt=datetime.fromisoformat(max(self.pending))
         self.prune_day=None
 
     def tick(self, now=None):
@@ -29,6 +33,8 @@ class LiveArchiveRuntime:
             try:
                 contracts, verified=self.discover(ts)
                 capture=capture_quotes(self.archive,ts,contracts,verified,self.read_quotes,now=now)
+                with self.archive.db:
+                    self.archive.db.execute('INSERT OR REPLACE INTO pending_capture VALUES (?,?)',(ts,json.dumps(capture)))
                 self.pending[ts]=capture
                 report["captured"]=capture
             except Exception as exc:
@@ -46,6 +52,8 @@ class LiveArchiveRuntime:
                         bars[key]=row
                 for key,row in sorted(bars.items()):
                     complete=finalize_candle(self.archive,self.pending[key],row,now=now)
+                    with self.archive.db:
+                        self.archive.db.execute('DELETE FROM pending_capture WHERE minute=?',(key,))
                     del self.pending[key]
                     report["finalized"].append((key,complete))
             except Exception as exc:
@@ -53,5 +61,7 @@ class LiveArchiveRuntime:
         expired=(target-timedelta(days=1)).isoformat()
         for key in list(self.pending):
             if key<expired:
+                with self.archive.db:
+                    self.archive.db.execute('DELETE FROM pending_capture WHERE minute=?',(key,))
                 del self.pending[key]
         return report
