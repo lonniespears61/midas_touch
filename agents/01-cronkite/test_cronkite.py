@@ -35,6 +35,33 @@ class Tests(unittest.TestCase):
     def test_duplicate_and_tracking_url(self):
         self.assertTrue(self.c.ingest(SOURCE, self.item()))
         self.assertFalse(self.c.ingest(SOURCE, self.item(url='https://example.com/a?utm_source=x')))
+    def test_elapsed_time_does_not_create_observation(self):
+        from unittest.mock import patch
+        now = datetime.now(timezone.utc)
+        for minutes in (0, 3, 6, 9):
+            with patch('cronkite.assess_freshness', side_effect=lambda *a, **kw:
+                       assess_freshness(*a, now=now + timedelta(minutes=minutes), **kw)):
+                self.assertEqual(self.c.ingest(SOURCE, self.item()), minutes == 0)
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+        first = self.c.db.execute('SELECT observed_at FROM observations').fetchone()
+        self.c.db.close()
+        self.c = Collector(self.path, self.config)
+        self.assertFalse(self.c.ingest(SOURCE, self.item()))
+        self.assertEqual(self.c.db.execute('SELECT observed_at FROM observations').fetchone(), first)
+
+    def test_export_expires_without_new_poll(self):
+        from unittest.mock import patch
+        self.c.ingest(SOURCE, self.item())
+        self.c.export(self.tmp.name)
+        outbox = Path(self.tmp.name) / 'carnac_outbox.jsonl'
+        self.assertTrue(outbox.read_text())
+        future = datetime.now(timezone.utc) + timedelta(days=2)
+        with patch('cronkite.assess_freshness', side_effect=lambda *a, **kw:
+                   assess_freshness(*a, now=future, **kw)):
+            self.c.export(self.tmp.name)
+        self.assertEqual(outbox.read_text(), '')
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+
     def test_correction_preserved_in_same_story(self):
         self.c.ingest(SOURCE, self.item(status='unverified'))
         self.c.ingest(SOURCE, self.item(status='debunked', title='Correction to claim'))
