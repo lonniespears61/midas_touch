@@ -24,3 +24,23 @@ class FillInventoryTests(unittest.TestCase):
             self.assertEqual(report["unresolved"],[])
             self.assertIsNone(report["true_net_profit"])
             self.assertEqual(fill_inventory(p,"other")["claim_count"],0)
+
+class SettlementTests(unittest.TestCase):
+    def test_actual_prices_and_costs_with_no_fill_or_profit_inference(self):
+        from midas_core.paper_fill_report import closed_session
+        d="2026-12-07"
+        fills=[dict(client_id=k,quantity=1,price=p,contract="A",side=s,state="terminal",
+                    filled_time=d+"T16:00:00+00:00",approval={"snapshot_id":"test"})
+               for k,p,s in (("a","1.25","buy_to_open"),("b","1.50","sell_to_close"))]
+        inventory=dict(fills=fills,unresolved=[])
+        evidence=dict(session=d,coverage_verified=True,currency="USD",open_positions={},closing_positions={},
+                      all_in_order_fees={"a":".25","b":".25"})
+        costs=dict(complete=True,actual_trading_days_in_month=22,cost_records=[],
+                   monthly_bills=[dict(id=k,category=k,actual_amount=v) for k,v in (("subscription",22),("codex_usage",0))])
+        def calculate():
+            return closed_session(inventory,session=d,provenance="synthetic",settlement=evidence,operating=costs)
+        self.assertEqual(calculate()["true_net_profit"],"23.50")
+        costs["monthly_bills"][1]["actual_amount"]=None
+        self.assertIsNone(calculate()["true_net_profit"])
+        inventory["unresolved"]=["unknown"]
+        self.assertEqual(calculate()["status"],"provisional")

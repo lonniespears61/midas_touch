@@ -40,3 +40,59 @@ def fill_inventory(journal, account_key):
                           reported_commission=d.get("commission"),reported_fees=d.get("fees"),
                           approval=json.loads(metadata) if metadata else None,state=state))
     return dict(fills=fills,unresolved=unresolved,claim_count=len(rows),true_net_profit=None)
+
+def closed_session(inventory, *, session, provenance, settlement, operating):
+    """Calculate a single, independently reconciled day; missing evidence suppresses net.
+
+    settlement is a trusted account reconciliation for this session, including
+    complete per-client USD charges and independently confirmed opening/closing
+    positions. The caller selects and reconciles the journal population first.
+    """
+    from datetime import datetime
+    from importlib import import_module
+    from midas_core.session_calendar import ET, validate_sessions
+    ben=import_module("agents.12-ben.ben")
+    if provenance not in {"synthetic","Webull PaperTrade"}:
+        raise ValueError("Explicit paper provenance required")
+    result=dict(session=session,provenance=provenance,true_net_profit=None,status="provisional")
+    if (settlement.get("session")!=session or settlement.get("coverage_verified") is not True
+            or settlement.get("currency")!="USD" or settlement.get("open_positions")!={}
+            or settlement.get("closing_positions")!={} or inventory["unresolved"]):
+        return result
+    validate_sessions([session],operating["actual_trading_days_in_month"])
+    if operating.get("complete") is not True:
+        return result
+    fills=inventory["fills"]
+    fees=settlement.get("all_in_order_fees",{})
+    if set(fees)!={f["client_id"] for f in fills} or len(fees)!=len(fills):
+        return result
+    positions={}
+    premium=Decimal(0)
+    costs=Decimal(0)
+    for f in fills:
+        ts=f.get("filled_time")
+        if not ts or not f.get("approval") or f["state"]!="terminal":
+            return result
+        dt=datetime.fromisoformat(ts)
+        if dt.utcoffset() is None or dt.astimezone(ET).date().isoformat()!=session:
+            return result
+        q=Decimal(str(f["quantity"]))
+        price=Decimal(str(f["price"]))
+        fee=Decimal(str(fees[f["client_id"]]))
+        if not all(x.is_finite() for x in (q,price,fee)) or fee<0 or q<=0 or price<=0:
+            raise ValueError("Invalid settlement amount")
+        signed=q if f["side"]=="buy_to_open" else -q
+        positions[f["contract"]]=positions.get(f["contract"],0)+signed
+        premium-=signed*price*100
+        costs+=fee
+    if any(positions.values()):
+        return result
+    billed=ben.audit(dict(mode="paper",actual_trading_days_in_month=operating["actual_trading_days_in_month"],
+                          trading_days_covered=1,monthly_bills=operating["monthly_bills"],
+                          cost_records=operating["cost_records"]))["financial_summary"]
+    result.update(gross_realized_pnl=str(premium),actual_order_costs=str(costs),operating_costs=billed)
+    if billed["target_status"]=="final":
+        from decimal import ROUND_HALF_UP
+        net=premium-costs-Decimal(str(billed["monthly_operating_cost"]))/operating["actual_trading_days_in_month"]-Decimal(str(billed["incremental_actual_cost"]))
+        result.update(true_net_profit=str(net.quantize(Decimal(".01"),rounding=ROUND_HALF_UP)),status="final")
+    return result
