@@ -41,7 +41,7 @@ python agents/02-mr-jones/jones.py --input agents/02-mr-jones/runtime/webull_inp
 The deterministic conversion layer is tested, but an authenticated Webull request has not yet been executed in CI. Webull's public documentation links to test-key issuance rather than publishing reusable secrets. A successful sandbox pull and a visibly delayed/synthetic Jones report remain required before this stage is merged.
 
 ## Name origin
-Dow Jones; association recorded in earlier design discussion.
+Dow Jones. Confirmed by Lonnie on December 7, 2026.
 
 ## BOAZ-derived evaluation candidates
 
