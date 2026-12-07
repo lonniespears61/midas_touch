@@ -105,7 +105,7 @@ def parse_feed(raw):
 
 def observation_fingerprint(item):
     """Compare source facts, not elapsed time or derived routing decisions."""
-    fields = ('url', 'title', 'excerpt', 'published_at', 'source_updated_at',
+    fields = ('url', 'title', 'excerpt', 'published_at',
               'status', 'corroboration_links', 'platform', 'attention')
     return digest(json.dumps({k: item.get(k) for k in fields}, sort_keys=True,
                              ensure_ascii=False))
@@ -225,7 +225,11 @@ class Collector:
         (directory / 'observation_history.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records), encoding='utf-8')
         latest = {}
         for r in records:
-            latest[(r['source_id'], r['url'])] = r
+            key = (r['source_id'], r['url'])
+            previous = latest.get(key)
+            if previous and observation_fingerprint(previous) == observation_fingerprint(r):
+                continue
+            latest[key] = r
         records = [dict(r) for r in latest.values()]
         sources = {source['id']: source for source in self.config['sources']}
         for r in records:
