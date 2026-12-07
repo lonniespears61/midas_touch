@@ -18,7 +18,7 @@ The forecast record includes the affected symbol, timestamps, horizon, estimated
 Send hypotheses toward Trader Joe only after this development gate is approved. No direct Mr. Jones link or reverse flow to Cronkite. Does not choose or execute trades. No broker connectivity.
 
 ## Name origin
-Carnac the Magnificent, Johnny Carson's psychic character; confirmed in earlier discussion.
+Carnac the Magnificent, Johnny Carson's character. Confirmed by Lonnie on December 7, 2026.
 
 ## BOAZ review boundary
 

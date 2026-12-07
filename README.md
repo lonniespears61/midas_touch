@@ -29,3 +29,25 @@ Historical numbering is preserved: 09 deferred; 10 and 11 removed, not active ag
 The offline replay joins forecasts, market observations, paper decisions, risk and order validation, simulated fills, and cost evaluation. The broker adapter and read-only position monitor are separate entry points. Several agent folders contain role specifications only. The current release has no demonstrated unattended order-to-close lifecycle or validated profitability.
 
 Read the [design architecture](docs/ARCHITECTURE.md), [historical comparison protocol](docs/historical-comparison-protocol.md), and [review brief](docs/claude-review-handoff.md) together. Dated checkpoints describe the revision inspected on their stated date.
+
+## Agent naming history
+
+Owner confirmed December 7, 2026.
+
+| Agent | Inspiration |
+|---|---|
+| Cronkite | Walter Cronkite |
+| Mr. Jones | Dow Jones |
+| Warren | Warren Buffett |
+| Carnac | Carnac the Magnificent, Johnny Carson |
+| Trader Joe | Trader Joe's wordplay |
+| Barry | Barry Allen (The Flash), speed of execution |
+| News Boy | Traditional newspaper delivery boy |
+| Sherlock | Sherlock Holmes |
+| Ben | Ben Matlock, evidence and fact-finding |
+| Ops | Operations |
+| Mike / Michael | Michael the Archangel, leadership and oversight |
+| Felix | Felix Unger, meticulous attention to detail |
+| Pythagoras (Pi) | Pythagoras, mathematics and quantitative analysis |
+
+Pi is a named mathematical role; this entry does not establish a deployed standalone agent.

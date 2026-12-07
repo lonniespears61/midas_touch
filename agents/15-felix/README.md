@@ -9,3 +9,6 @@ Status: deterministic paper-only administrative-validation skeleton.
 ## Boundaries
 
 No trading discretion, no alteration of Joe's intent and no replacement of Warren's risk role.
+
+## Name origin
+Felix Unger. Confirmed by Lonnie on December 7, 2026.

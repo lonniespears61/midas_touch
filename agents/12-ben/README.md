@@ -24,3 +24,6 @@ See [the shared evaluation record](../../docs/EVALUATION_RECORD.md) and [financi
 - No causal claim is required: usefulness is measured by future predictive and true-net results.
 - Only information available before the decision or movement may be evaluated as an input.
 - Larger combinations require recurrence; absent combinations are not brute-forced.
+
+## Name origin
+Ben Matlock. Confirmed by Lonnie on December 7, 2026.
