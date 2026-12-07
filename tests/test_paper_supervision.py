@@ -1,0 +1,26 @@
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from datetime import datetime,timedelta,timezone
+from pathlib import Path
+from midas_core.paper_supervision import PaperSupervision
+
+class SupervisionTests(unittest.TestCase):
+    def test_stop_is_latched_across_restart_and_alert_is_deduplicated(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"supervision.sqlite"
+            now=datetime(2026,12,7,15,tzinfo=timezone.utc)
+            monitor=PaperSupervision(path)
+            self.assertTrue(monitor.heartbeat(now))
+            # Synthetic already-authorized session. No production arming API.
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE supervision SET stopped=0")
+            self.assertFalse(monitor.stopped(now))
+            self.assertTrue(monitor.stopped(now+timedelta(minutes=6)))
+            self.assertTrue(monitor.heartbeat(now+timedelta(minutes=6)))
+            for _ in range(2):
+                monitor.stop("a","uncertain execution",now)
+            self.assertTrue(PaperSupervision(path).stopped(now))
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM operator_alerts").fetchone(),(1,))
