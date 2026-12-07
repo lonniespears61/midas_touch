@@ -18,3 +18,6 @@ Paper placement remains blocked pending the operational checks in the [review br
 2. Construct `WebullPaperOrders(account_id, database_path)` with a shared on-disk SQLite journal. Call `submit(execution_id, timestamp, order, validation, risk_decision)`. Barry previews a single-leg day limit order, claims Joe's order ID, and sends the same payload to the PaperTrade placement endpoint. A successful return records submission. Use order detail to establish fills.
 3. Call `status(order_id)` to read Webull's current status, fill details and reported commission. Call `cancel(order_id)` to cancel an open order and read its status again. A pending cancellation requires a subsequent status check.
 4. After a restart or an uncertain placement response, reopen the same journal and query the original order. Keep its claim while reconciling order detail, history, positions and open orders. The journal prevents a second placement for the same account and Joe order ID.
+
+## Name origin
+Barry Allen (The Flash). Confirmed by Lonnie on December 7, 2026.

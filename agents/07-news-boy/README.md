@@ -9,4 +9,5 @@ Deliver urgent failures and manual-execution instructions when Barry cannot exec
 Does not decide trades or report an unconfirmed fill as complete. Manual outcomes return to Joe. These schedules are design requirements, not deployed automations.
 
 ## Name origin
-Descriptive news-delivery name; no specific person or character origin was recovered.
+Traditional newspaper delivery boy. Confirmed by Lonnie on December 7, 2026.
+
