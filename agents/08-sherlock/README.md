@@ -9,4 +9,5 @@ Investigate disputed claims when useful, as documented in the earlier architectu
 Must not delay Cronkite's initial alert while waiting for corroboration. Detailed investigation request/output routing remains unspecified; no new trading authority.
 
 ## Name origin
-Sherlock Holmes is the apparent reference; not independently confirmed in recovered naming discussion.
+Sherlock Holmes. Confirmed by Lonnie on December 7, 2026.
+
