@@ -24,3 +24,14 @@ class SupervisionTests(unittest.TestCase):
             self.assertTrue(PaperSupervision(path).stopped(now))
             with closing(sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM operator_alerts").fetchone(),(1,))
+
+    def test_exhausted_event_causes_persistent_operator_alert(self):
+        from midas_core.orchestrator import PaperOrchestrator
+        with tempfile.TemporaryDirectory() as d, PaperOrchestrator(":memory:") as queue:
+            monitor=PaperSupervision(Path(d)/"state.db")
+            queue.enqueue("x","analysis",{})
+            queue.claim_next(["analysis"])
+            queue.fail("x","timeout",max_attempts=1)
+            now=datetime(2026,12,7,15,tzinfo=timezone.utc)
+            self.assertEqual(monitor.inspect_queue(queue,now),{"stopped":True,"events_requiring_review":1})
+            self.assertEqual(queue.pending(),[])

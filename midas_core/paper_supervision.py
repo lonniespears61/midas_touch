@@ -41,3 +41,10 @@ class PaperSupervision:
         with closing(sqlite3.connect(self.path)) as db:
             flag,last=db.execute("SELECT stopped,heartbeat FROM supervision WHERE id=1").fetchone()
         return bool(flag or not last or not 0<=(now-datetime.fromisoformat(last)).total_seconds()<=300)
+
+    def inspect_queue(self, queue, now):
+        """Observe the durable event queue without claiming work or replaying effects."""
+        rows=queue.db.execute("SELECT id,status FROM events WHERE status IN ('failed','reconcile') ORDER BY id").fetchall()
+        for key,state in rows:
+            self.stop("event:"+key,state,now)
+        return {"stopped":self.heartbeat(now),"events_requiring_review":len(rows)}
