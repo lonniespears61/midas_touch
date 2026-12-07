@@ -49,6 +49,22 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.c.ingest(SOURCE, self.item()))
         self.assertEqual(self.c.db.execute('SELECT observed_at FROM observations').fetchone(), first)
 
+    def test_concurrent_duplicate_ingestion(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        barrier = Barrier(2)
+        def ingest():
+            collector = Collector(self.path, self.config)
+            try:
+                barrier.wait(timeout=10)
+                return collector.ingest(SOURCE, self.item())
+            finally:
+                collector.db.close()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: ingest(), range(2)))
+        self.assertEqual(sorted(results), [False, True])
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+
     def test_export_expires_without_new_poll(self):
         from unittest.mock import patch
         self.c.ingest(SOURCE, self.item())
