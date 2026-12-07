@@ -55,6 +55,30 @@ class Tests(unittest.TestCase):
             source_updated_at=(datetime.now(timezone.utc)+timedelta(minutes=3)).isoformat())))
         self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
 
+    def test_future_source_clock_cannot_enter_outbox(self):
+        self.c.ingest(SOURCE, self.item(source_updated_at=(
+            datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()))
+        self.c.export(self.tmp.name)
+        self.assertEqual((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text(), '')
+
+    def test_attention_does_not_renew_old_story_but_correction_can(self):
+        import json
+        old = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        self.c.ingest(SOURCE, self.item(published_at=old, attention={'likes': 1}))
+        self.c.ingest(SOURCE, self.item(published_at=old, attention={'likes': 2},
+                                        source_updated_at=self.published))
+        self.c.export(self.tmp.name)
+        path = Path(self.tmp.name)/'carnac_outbox.jsonl'
+        self.assertEqual(path.read_text(), '')
+        self.c.ingest(SOURCE, self.item(published_at=old, source_updated_at=self.published,
+                                        title='Correction to US inflation report'))
+        self.c.export(self.tmp.name)
+        row = json.loads(path.read_text())
+        self.assertEqual(row['observation_id'], 3)
+        self.assertEqual(row['published_at'], old)
+        self.assertEqual(row['effective_updated_at'], self.published)
+        self.assertEqual(self.c.db.execute('SELECT count(DISTINCT story) FROM observations').fetchone(), (1,))
+
     def test_legacy_duplicate_outbox_preserves_first_observation(self):
         import json
         self.c.ingest(SOURCE, self.item())

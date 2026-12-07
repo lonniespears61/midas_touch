@@ -53,18 +53,22 @@ def assess_freshness(item, source, policy, now=None, allow_source_update=True):
     window = float(windows[kind])
     timestamps = [item.get('published_at')]
     if allow_source_update:
-        timestamps.append(item.get('source_updated_at'))
+        timestamps.append(item.get('effective_updated_at', item.get('source_updated_at')))
     parsed = []
     for value in timestamps:
         if value:
             try:
-                parsed.append(datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(timezone.utc))
-            except ValueError:
+                dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+                if dt.tzinfo is not None:
+                    parsed.append(dt.astimezone(timezone.utc))
+            except (ValueError, OverflowError):
                 pass
-    if not parsed:
-        return None, None, window, 'No trustworthy publication or update time'
     current = now or datetime.now(timezone.utc)
-    age = max(0.0, (current - max(parsed)).total_seconds() / 3600)
+    observed = stamp(item.get('observed_at'))
+    cutoff = min(current, datetime.fromisoformat(observed)) if observed else current
+    if not parsed or max(parsed) > cutoff:
+        return None, None, window, 'Missing trustworthy source time at observation'
+    age = (current - max(parsed)).total_seconds() / 3600
     fresh = age <= window
     reason = f'{kind} mention is {age:.1f} hours old; limit is {window:g} hours'
     return fresh, age, window, reason
@@ -107,7 +111,10 @@ def observation_fingerprint(item):
     """Compare source facts, not elapsed time or derived routing decisions."""
     fields = ('url', 'title', 'excerpt', 'published_at',
               'status', 'corroboration_links', 'platform', 'attention')
-    return digest(json.dumps({k: item.get(k) for k in fields}, sort_keys=True,
+    facts = {k: item.get(k) for k in fields}
+    facts['corroboration_links'] = sorted(set(item.get('corroboration_links') or []))
+    facts['linked_article'] = item.get('linked_article')
+    return digest(json.dumps(facts, sort_keys=True,
                              ensure_ascii=False))
 
 
@@ -153,39 +160,43 @@ class Collector:
         item['relevance_status'], item['relevance'], symbols = assess(item['title'] + ' ' + item['excerpt'], source, self.config)
         item['affected_symbols'] = sorted(set(item['affected_symbols']) | set(symbols))
         item['rules_version'] = self.config['relevance_policy']['version']
-        prior = self.db.execute(
-            'SELECT payload FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1',
-            (source['id'], item['url'])).fetchone()
-        prior_hash = json.loads(prior[0]).get('raw_content_hash') if prior else None
-        allow_update = not prior_hash or item.get('raw_content_hash') != prior_hash
-        fresh, age, window, freshness_reason = assess_freshness(
-            item, source, self.config['relevance_policy'], allow_source_update=allow_update)
-        item['freshness_status'] = 'fresh' if fresh else ('expired' if fresh is False else 'unknown')
-        item['freshness_age_hours'] = round(age, 2) if age is not None else None
-        item['freshness_window_hours'] = window
-        if item['relevance_status'] == 'candidate' and fresh is False:
-            item['relevance_status'] = 'filtered'
-            item['relevance'] = freshness_reason + '; archived, not forwarded. ' + item['relevance']
-        elif item['relevance_status'] == 'candidate' and fresh is None:
-            item['relevance_status'] = 'needs relevance review'
-            item['relevance'] = freshness_reason + '; freshness must be verified. ' + item['relevance']
-        eligible = item['relevance_status'] == 'candidate'
-        item['source_name'] = source['name']
-        item['source_url'] = source.get('url')
-        item['destination'] = 'Carnac' if eligible else ('filtered archive' if item['relevance_status'] == 'filtered' else 'review queue')
-        # Stable URL keeps corrections together. Exact same title/date can group syndication.
-        old = self.db.execute('SELECT story FROM observations WHERE identity=? LIMIT 1', (item['url'],)).fetchone()
-        key = (item['title'].casefold() + '|' + item['published_at'][:10]) if item['published_at'] else item['url']
-        story = old[0] if old else digest(key)[:20]
-        payload = json.dumps(item, sort_keys=True, ensure_ascii=False)
         fingerprint = observation_fingerprint(item)
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            previous = self.db.execute('SELECT payload FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1', (source['id'], item['url'])).fetchone()
-            if previous and observation_fingerprint(json.loads(previous[0])) == fingerprint:
+            previous = self.db.execute(
+                'SELECT payload FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1',
+                (source['id'], item['url'])).fetchone()
+            prior = json.loads(previous[0]) if previous else None
+            if prior and observation_fingerprint(prior) == fingerprint:
                 return False
+            # Attention can change without the publisher revising the story.
+            same_text = prior and all(prior.get(k) == item.get(k) for k in
+                                      ('title', 'excerpt', 'linked_article', 'status'))
+            item['effective_updated_at'] = (prior.get('effective_updated_at', prior.get('source_updated_at'))
+                                            if same_text else item['source_updated_at'])
+            observed = utc()
+            fresh, age, window, freshness_reason = assess_freshness(
+                dict(item, observed_at=observed), source, self.config['relevance_policy'])
+            item['freshness_status'] = 'fresh' if fresh else ('expired' if fresh is False else 'unknown')
+            item['freshness_age_hours'] = round(age, 2) if age is not None else None
+            item['freshness_window_hours'] = window
+            if item['relevance_status'] == 'candidate' and fresh is False:
+                item['relevance_status'] = 'filtered'
+                item['relevance'] = freshness_reason + '; archived, not forwarded. ' + item['relevance']
+            elif item['relevance_status'] == 'candidate' and fresh is None:
+                item['relevance_status'] = 'needs relevance review'
+                item['relevance'] = freshness_reason + '; freshness must be verified. ' + item['relevance']
+            eligible = item['relevance_status'] == 'candidate'
+            item['source_name'] = source['name']
+            item['source_url'] = source.get('url')
+            item['destination'] = 'Carnac' if eligible else ('filtered archive' if item['relevance_status'] == 'filtered' else 'review queue')
+            # Stable URL keeps corrections together. Exact same title/date can group syndication.
+            old = self.db.execute('SELECT story FROM observations WHERE identity=? LIMIT 1', (item['url'],)).fetchone()
+            key = (item['title'].casefold() + '|' + item['published_at'][:10]) if item['published_at'] else item['url']
+            story = old[0] if old else digest(key)[:20]
+            payload = json.dumps(item, sort_keys=True, ensure_ascii=False)
             cur = self.db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
-                (story, source['id'], item['url'], fingerprint, utc(), payload))
+                (story, source['id'], item['url'], fingerprint, observed, payload))
         return bool(cur.rowcount)
 
     def poll(self, source, fetch=None):
