@@ -49,6 +49,24 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.c.ingest(SOURCE, self.item()))
         self.assertEqual(self.c.db.execute('SELECT observed_at FROM observations').fetchone(), first)
 
+    def test_timestamp_only_update_does_not_refresh(self):
+        self.assertTrue(self.c.ingest(SOURCE, self.item()))
+        self.assertFalse(self.c.ingest(SOURCE, self.item(
+            source_updated_at=(datetime.now(timezone.utc)+timedelta(minutes=3)).isoformat())))
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+
+    def test_legacy_duplicate_outbox_preserves_first_observation(self):
+        import json
+        self.c.ingest(SOURCE, self.item())
+        row = self.c.db.execute('SELECT story,source,identity,fingerprint,observed_at,payload FROM observations').fetchone()
+        with self.c.db:
+            self.c.db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
+                              (*row[:3], 'legacy-duplicate', datetime.now(timezone.utc).isoformat(), row[5]))
+        self.c.export(self.tmp.name)
+        outbox = json.loads((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text())
+        self.assertEqual(outbox['observed_at'], row[4])
+        self.assertEqual(len((Path(self.tmp.name)/'observation_history.jsonl').read_text().splitlines()), 2)
+
     def test_concurrent_duplicate_ingestion(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
