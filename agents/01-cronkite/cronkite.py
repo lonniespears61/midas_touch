@@ -103,6 +103,14 @@ def parse_feed(raw):
                        'excerpt': clean(values.get('description') or values.get('summary') or values.get('content'))[:1200]})
     return result
 
+def observation_fingerprint(item):
+    """Compare source facts, not elapsed time or derived routing decisions."""
+    fields = ('url', 'title', 'excerpt', 'published_at', 'source_updated_at',
+              'status', 'corroboration_links', 'platform')
+    return digest(json.dumps({k: item.get(k) for k in fields}, sort_keys=True,
+                             ensure_ascii=False))
+
+
 class Collector:
     def __init__(self, path, config):
         self.config = config
@@ -170,10 +178,11 @@ class Collector:
         key = (item['title'].casefold() + '|' + item['published_at'][:10]) if item['published_at'] else item['url']
         story = old[0] if old else digest(key)[:20]
         payload = json.dumps(item, sort_keys=True, ensure_ascii=False)
-        fingerprint = digest(payload)
+        fingerprint = observation_fingerprint(item)
         with self.db:
-            previous = self.db.execute('SELECT fingerprint FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1', (source['id'], item['url'])).fetchone()
-            if previous and previous[0] == fingerprint:
+            self.db.execute('BEGIN IMMEDIATE')
+            previous = self.db.execute('SELECT payload FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1', (source['id'], item['url'])).fetchone()
+            if previous and observation_fingerprint(json.loads(previous[0])) == fingerprint:
                 return False
             cur = self.db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
                 (story, source['id'], item['url'], fingerprint, utc(), payload))
@@ -217,7 +226,19 @@ class Collector:
         latest = {}
         for r in records:
             latest[(r['source_id'], r['url'])] = r
-        records = list(latest.values())
+        records = [dict(r) for r in latest.values()]
+        sources = {source['id']: source for source in self.config['sources']}
+        for r in records:
+            source = sources.get(r['source_id'], {})
+            fresh, age, window, reason = assess_freshness(
+                r, source, self.config['relevance_policy'])
+            r['freshness_status'] = 'fresh' if fresh else ('expired' if fresh is False else 'unknown')
+            r['freshness_age_hours'] = round(age, 2) if age is not None else None
+            r['freshness_window_hours'] = window
+            if r['destination'] == 'Carnac' and fresh is not True:
+                r['destination'] = 'filtered archive' if fresh is False else 'review queue'
+                r['relevance_status'] = 'filtered' if fresh is False else 'needs relevance review'
+                r['relevance'] = reason + '; ' + r['relevance']
         # Local outbox only; no agent or notification service is invoked.
         (directory / 'carnac_outbox.jsonl').write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records if r['destination'] == 'Carnac'), encoding='utf-8')
         groups = {}
