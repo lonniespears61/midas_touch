@@ -34,3 +34,6 @@ Name: Walter Cronkite.
 ## Social coverage limits
 
 The Bluesky adapter reads public author feeds, including reposts, and preserves original author, post URL, source time, likes/reposts/replies/quotes when supplied. Missing counts remain null; zero is retained. Counts are timestamped by the observation record. Claims default to unverified regardless of popularity. Public keyword search returned HTTP 403 in this environment; no bypass is attempted. The watchlist is a starting sample, not a replacement for broad social discovery. Requests take only the latest 50 entries without backfill or pagination; outages or high-volume posting can cause gaps. A credentialed search source/platform selection remains future work. No paid subscriptions were added.
+
+## Name origin
+Walter Cronkite. Confirmed by Lonnie on December 7, 2026.
