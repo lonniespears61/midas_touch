@@ -39,7 +39,7 @@ def fill_inventory(journal, account_key):
                           price=str(price),premium=str(qty*price*100),filled_time=d.get("filled_time"),
                           reported_commission=d.get("commission"),reported_fees=d.get("fees"),
                           approval=json.loads(metadata) if metadata else None,state=state))
-    return dict(fills=fills,unresolved=unresolved,claim_count=len(rows),true_net_profit=None)
+    return dict(account_key=account_key,fills=fills,unresolved=unresolved,claim_count=len(rows),true_net_profit=None)
 
 def closed_session(inventory, *, session, provenance, settlement, operating):
     """Calculate a single, independently reconciled day; missing evidence suppresses net.
@@ -55,7 +55,7 @@ def closed_session(inventory, *, session, provenance, settlement, operating):
     if provenance not in {"synthetic","Webull PaperTrade"}:
         raise ValueError("Explicit paper provenance required")
     result=dict(session=session,provenance=provenance,true_net_profit=None,status="provisional")
-    if (settlement.get("session")!=session or settlement.get("coverage_verified") is not True
+    if (not inventory.get("account_key") or settlement.get("account_key")!=inventory["account_key"] or settlement.get("session")!=session or settlement.get("coverage_verified") is not True
             or settlement.get("currency")!="USD" or settlement.get("open_positions")!={}
             or settlement.get("closing_positions")!={} or inventory["unresolved"]):
         return result
@@ -69,6 +69,7 @@ def closed_session(inventory, *, session, provenance, settlement, operating):
     positions={}
     premium=Decimal(0)
     costs=Decimal(0)
+    events=[]
     for f in fills:
         ts=f.get("filled_time")
         if not ts or not f.get("approval") or f["state"]!="terminal":
@@ -81,10 +82,18 @@ def closed_session(inventory, *, session, provenance, settlement, operating):
         fee=Decimal(str(fees[f["client_id"]]))
         if not all(x.is_finite() for x in (q,price,fee)) or fee<0 or q<=0 or price<=0:
             raise ValueError("Invalid settlement amount")
+        if f["side"] not in {"buy_to_open","sell_to_close"} or q!=q.to_integral_value():
+            raise ValueError("Invalid option side or quantity")
         signed=q if f["side"]=="buy_to_open" else -q
+        events.append((dt,f["contract"],signed))
         positions[f["contract"]]=positions.get(f["contract"],0)+signed
         premium-=signed*price*100
         costs+=fee
+    running={}
+    for dt,contract,signed in sorted(events):
+        running[contract]=running.get(contract,0)+signed
+        if running[contract]<0:
+            return result
     if any(positions.values()):
         return result
     billed=ben.audit(dict(mode="paper",actual_trading_days_in_month=operating["actual_trading_days_in_month"],

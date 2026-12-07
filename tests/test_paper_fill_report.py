@@ -30,10 +30,10 @@ class SettlementTests(unittest.TestCase):
         from midas_core.paper_fill_report import closed_session
         d="2026-12-07"
         fills=[dict(client_id=k,quantity=1,price=p,contract="A",side=s,state="terminal",
-                    filled_time=d+"T16:00:00+00:00",approval={"snapshot_id":"test"})
+                    filled_time=d+("T16:00:00+00:00" if k=="a" else "T16:02:00+00:00"),approval={"snapshot_id":"test"})
                for k,p,s in (("a","1.25","buy_to_open"),("b","1.50","sell_to_close"))]
-        inventory=dict(fills=fills,unresolved=[])
-        evidence=dict(session=d,coverage_verified=True,currency="USD",open_positions={},closing_positions={},
+        inventory=dict(account_key="fixture",fills=fills,unresolved=[])
+        evidence=dict(account_key="fixture",session=d,coverage_verified=True,currency="USD",open_positions={},closing_positions={},
                       all_in_order_fees={"a":".25","b":".25"})
         costs=dict(complete=True,actual_trading_days_in_month=22,cost_records=[],
                    monthly_bills=[dict(id=k,category=k,actual_amount=v) for k,v in (("subscription",22),("codex_usage",0))])
