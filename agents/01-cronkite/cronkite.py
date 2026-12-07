@@ -106,7 +106,7 @@ def parse_feed(raw):
 def observation_fingerprint(item):
     """Compare source facts, not elapsed time or derived routing decisions."""
     fields = ('url', 'title', 'excerpt', 'published_at', 'source_updated_at',
-              'status', 'corroboration_links', 'platform')
+              'status', 'corroboration_links', 'platform', 'attention')
     return digest(json.dumps({k: item.get(k) for k in fields}, sort_keys=True,
                              ensure_ascii=False))
 
