@@ -137,7 +137,7 @@ class WebullOrderTests(unittest.TestCase):
     def test_terminal_fill_requires_quantity_price_and_account(self):
         self.submit()
         row = {"client_order_id": self.cid, "status": "FILLED", "filled_quantity": "1", "filled_price": "1.23"}
-        for override in ({"filled_quantity": "0"}, {"filled_price": "NaN"}, {"account_id": "other"}):
+        for override in ({"filled_quantity": "0"}, {"filled_price": "NaN"}, {"account_id": "other"}, {"side":"SELL"}, {"contract_id":"other"}):
             self.sdk.get_order_detail.return_value = response({"orders": [{**row, **override}]})
             self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
         self.sdk.get_order_detail.return_value = response({"orders": [row]})
