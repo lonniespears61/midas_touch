@@ -35,6 +35,91 @@ class Tests(unittest.TestCase):
     def test_duplicate_and_tracking_url(self):
         self.assertTrue(self.c.ingest(SOURCE, self.item()))
         self.assertFalse(self.c.ingest(SOURCE, self.item(url='https://example.com/a?utm_source=x')))
+    def test_elapsed_time_does_not_create_observation(self):
+        from unittest.mock import patch
+        now = datetime.now(timezone.utc)
+        for minutes in (0, 3, 6, 9):
+            with patch('cronkite.assess_freshness', side_effect=lambda *a, **kw:
+                       assess_freshness(*a, now=now + timedelta(minutes=minutes), **kw)):
+                self.assertEqual(self.c.ingest(SOURCE, self.item()), minutes == 0)
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+        first = self.c.db.execute('SELECT observed_at FROM observations').fetchone()
+        self.c.db.close()
+        self.c = Collector(self.path, self.config)
+        self.assertFalse(self.c.ingest(SOURCE, self.item()))
+        self.assertEqual(self.c.db.execute('SELECT observed_at FROM observations').fetchone(), first)
+
+    def test_timestamp_only_update_does_not_refresh(self):
+        self.assertTrue(self.c.ingest(SOURCE, self.item()))
+        self.assertFalse(self.c.ingest(SOURCE, self.item(
+            source_updated_at=(datetime.now(timezone.utc)+timedelta(minutes=3)).isoformat())))
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+
+    def test_future_source_clock_cannot_enter_outbox(self):
+        self.c.ingest(SOURCE, self.item(source_updated_at=(
+            datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()))
+        self.c.export(self.tmp.name)
+        self.assertEqual((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text(), '')
+
+    def test_attention_does_not_renew_old_story_but_correction_can(self):
+        import json
+        old = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        self.c.ingest(SOURCE, self.item(published_at=old, attention={'likes': 1}))
+        self.c.ingest(SOURCE, self.item(published_at=old, attention={'likes': 2},
+                                        source_updated_at=self.published))
+        self.c.export(self.tmp.name)
+        path = Path(self.tmp.name)/'carnac_outbox.jsonl'
+        self.assertEqual(path.read_text(), '')
+        self.c.ingest(SOURCE, self.item(published_at=old, source_updated_at=self.published,
+                                        title='Correction to US inflation report'))
+        self.c.export(self.tmp.name)
+        row = json.loads(path.read_text())
+        self.assertEqual(row['observation_id'], 3)
+        self.assertEqual(row['published_at'], old)
+        self.assertEqual(row['effective_updated_at'], self.published)
+        self.assertEqual(self.c.db.execute('SELECT count(DISTINCT story) FROM observations').fetchone(), (1,))
+
+    def test_legacy_duplicate_outbox_preserves_first_observation(self):
+        import json
+        self.c.ingest(SOURCE, self.item())
+        row = self.c.db.execute('SELECT story,source,identity,fingerprint,observed_at,payload FROM observations').fetchone()
+        with self.c.db:
+            self.c.db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
+                              (*row[:3], 'legacy-duplicate', datetime.now(timezone.utc).isoformat(), row[5]))
+        self.c.export(self.tmp.name)
+        outbox = json.loads((Path(self.tmp.name)/'carnac_outbox.jsonl').read_text())
+        self.assertEqual(outbox['observed_at'], row[4])
+        self.assertEqual(len((Path(self.tmp.name)/'observation_history.jsonl').read_text().splitlines()), 2)
+
+    def test_concurrent_duplicate_ingestion(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        barrier = Barrier(2)
+        def ingest():
+            collector = Collector(self.path, self.config)
+            try:
+                barrier.wait(timeout=10)
+                return collector.ingest(SOURCE, self.item())
+            finally:
+                collector.db.close()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: ingest(), range(2)))
+        self.assertEqual(sorted(results), [False, True])
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+
+    def test_export_expires_without_new_poll(self):
+        from unittest.mock import patch
+        self.c.ingest(SOURCE, self.item())
+        self.c.export(self.tmp.name)
+        outbox = Path(self.tmp.name) / 'carnac_outbox.jsonl'
+        self.assertTrue(outbox.read_text())
+        future = datetime.now(timezone.utc) + timedelta(days=2)
+        with patch('cronkite.assess_freshness', side_effect=lambda *a, **kw:
+                   assess_freshness(*a, now=future, **kw)):
+            self.c.export(self.tmp.name)
+        self.assertEqual(outbox.read_text(), '')
+        self.assertEqual(self.c.db.execute('SELECT count(*) FROM observations').fetchone()[0], 1)
+
     def test_correction_preserved_in_same_story(self):
         self.c.ingest(SOURCE, self.item(status='unverified'))
         self.c.ingest(SOURCE, self.item(status='debunked', title='Correction to claim'))
