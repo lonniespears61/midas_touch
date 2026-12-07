@@ -55,7 +55,7 @@ class PaperOrchestrator:
             if cur.rowcount != 1:
                 raise ValueError("Only a running event can complete")
 
-    def claim_next(self, stages, *, exclusive=False):
+    def claim_next(self, stages, *, exclusive=False, event_id=None):
         """Atomically claim one pending event from explicitly supported stages."""
         stages = tuple(stages)
         if not stages:
@@ -68,7 +68,7 @@ class PaperOrchestrator:
             row = self.db.execute(
                 "SELECT id,stage,payload,attempts FROM events "
                 "WHERE status IN ('pending','retry') AND stage IN (" + placeholders +
-                ") ORDER BY updated_at,id LIMIT 1", stages).fetchone()
+                ") AND (? IS NULL OR id=?) ORDER BY updated_at,id LIMIT 1", (*stages,event_id,event_id)).fetchone()
             if row is None:
                 return None
             self.db.execute("UPDATE events SET status='running',updated_at=? WHERE id=?",

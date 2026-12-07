@@ -14,7 +14,12 @@ def write_json_new(path, value):
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        # Same-filesystem hard link publishes atomically and refuses overwrite.
-        os.link(temporary, path)
+        # Windows rename refuses an existing destination; POSIX rename replaces it.
+        if os.name == "nt":
+            os.rename(temporary, path)
+            temporary = None
+        else:
+            os.link(temporary, path)
     finally:
-        os.unlink(temporary)
+        if temporary is not None:
+            os.unlink(temporary)

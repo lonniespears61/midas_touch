@@ -67,39 +67,34 @@ def _exclusive(method):
 class WebullPaperOrders:
     """Use a shared on-disk journal for submission claims and recovery by Joe order ID."""
 
-    def __init__(self, account_id, database_path):
+    def __init__(self, account_id, database_path, *, execution_authority=None):
         if not account_id or not database_path or str(database_path) == ":memory:":
             raise ValueError("A paper account and durable database path are required")
+        self.__execution_authority = execution_authority
         self._account_id = account_id
         self._account_key = hashlib.sha256(account_id.encode()).hexdigest()
         self._database = database_path
         self._client = create_trade_client(os.getenv("WEBULL_APP_KEY"), os.getenv("WEBULL_APP_SECRET"))
         self._orders = self._client.order_v3
-        with closing(sqlite3.connect(self._database)) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS webull_paper_submissions (
-                account_key TEXT NOT NULL, order_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-                client_id TEXT NOT NULL UNIQUE, PRIMARY KEY (account_key, order_id))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS paper_claim_resolution (
-                account_key TEXT NOT NULL, order_id TEXT NOT NULL, actor TEXT NOT NULL,
-                evidence TEXT NOT NULL, resolved_at TEXT NOT NULL,
-                PRIMARY KEY(account_key, order_id))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS paper_terminal_evidence (
-                account_key TEXT NOT NULL, order_id TEXT NOT NULL, detail TEXT NOT NULL,
-                observed_at TEXT NOT NULL, PRIMARY KEY(account_key, order_id))""")
+        from midas_core.paper_recovery import migrate
+        migrate(self._database)
 
-            db.execute("""CREATE TABLE IF NOT EXISTS paper_broker_ack (
-                account_key TEXT NOT NULL, order_id TEXT NOT NULL, observed_at TEXT NOT NULL,
-                PRIMARY KEY(account_key, order_id))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS paper_order_terms (
-                account_key TEXT NOT NULL, order_id TEXT NOT NULL, contract TEXT NOT NULL,
-                side TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY(account_key, order_id))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS paper_observed_detail (
-                account_key TEXT NOT NULL, order_id TEXT NOT NULL, detail TEXT NOT NULL,
-                PRIMARY KEY(account_key, order_id))""")
+    def submit(self, *args, **kwargs):
+        raise ValueError("External approval records cannot reach the broker; use the authorized local runtime")
+
+    def owned_quantity(self, contract):
+        with closing(sqlite3.connect(self._database)) as db:
+            rows = db.execute("""SELECT s.side,t.detail FROM paper_terminal_evidence t JOIN paper_order_terms s
+                USING(account_key,order_id) WHERE t.account_key=? AND replace(s.contract,' ','')=?""",
+                (self._account_key,contract)).fetchall()
+        return sum((1 if side == "buy_to_open" else -1)*int(_amount(json.loads(raw)["filled_quantity"],"fill"))
+                   for side,raw in rows)
 
     @_exclusive
-    def submit(self, execution_id, timestamp, order, validation, risk_decision):
+    def _submit_approved(self, execution_id, timestamp, order, validation, risk_decision, *, authority, before_claim, before_place):
         """Preview and place once. Recover an uncertain placement with status(order_id)."""
+        if self.__execution_authority is None or authority is not self.__execution_authority:
+            raise ValueError("A bound local runtime authority is required")
         if order.get("execution_origin") != "webull_paper":
             raise ValueError("Unauthorized execution origin cannot reach the broker")
         if order.get("paper_only") is not True or order.get("paper_account_id") != self._account_id:
@@ -142,10 +137,12 @@ class WebullPaperOrders:
             if premium > approved_cost or cost <= 0 or cost > approved_cost + approved_fee:
                 raise ValueError("Order cost outside Warren approval")
 
+        before_claim()
         quote = read_option_quote(self._client, order["contract_id"])
         # Check after acquiring the writer lock so lock contention cannot age out the quote.
         with closing(sqlite3.connect(self._database)) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            before_place()
             status = quote_status(quote)
             if status != "fresh":
                 raise ValueError(f"Paper option order blocked: {status}")
@@ -154,8 +151,17 @@ class WebullPaperOrders:
                            (self._account_key, order["order_id"], fingerprint, client_id))
                 db.execute("INSERT INTO paper_order_terms VALUES (?,?,?,?,?)",
                            (self._account_key, order["order_id"], order["contract_id"], order["side"], order["quantity"]))
+                db.execute("INSERT INTO paper_approval_evidence VALUES (?,?,?,?)",
+                           (self._account_key,order["order_id"],timestamp,json.dumps(
+                           {"joe_decision_id":order["joe_decision_id"],"fingerprint":fingerprint,
+                            "snapshot_id":order.get("snapshot_id"),"risk_id":risk_decision["id"],
+                            "validation_id":validation["id"],"jones_ids":order.get("jones_ids",[]),
+                            "prediction_ids":order.get("prediction_ids",[])},sort_keys=True)))
             except sqlite3.IntegrityError:
                 raise ValueError("Order already claimed. Reconcile its status before taking action") from None
+        before_place()
+        if quote_status(quote) != "fresh":
+            raise ValueError("Claim retained; quote expired before placement")
         ack = paper_request("placement", self._orders.place_order, self._account_id, [payload])
         self._check_ack(ack, client_id)
         self._record_ack(order["order_id"])
@@ -212,23 +218,8 @@ class WebullPaperOrders:
 
         Preserve the original claim forever; never allow reuse of its order ID.
         """
-        if not all(isinstance(v, str) and v.strip() for v in (actor, evidence)):
-            raise ValueError("Actor and authoritative broker evidence required")
-        with closing(sqlite3.connect(self._database)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            if not db.execute(
-                "SELECT 1 FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
-                (self._account_key, order_id)).fetchone():
-                raise ValueError("Unknown paper claim")
-            if db.execute("SELECT 1 FROM paper_terminal_evidence WHERE account_key=? AND order_id=?",
-                          (self._account_key, order_id)).fetchone():
-                raise ValueError("Claim already has terminal broker evidence")
-            if db.execute("SELECT 1 FROM paper_broker_ack WHERE account_key=? AND order_id=?",
-                          (self._account_key, order_id)).fetchone():
-                raise ValueError("Broker already acknowledged the claim")
-            db.execute("INSERT INTO paper_claim_resolution VALUES (?,?,?,?,?)",
-                       (self._account_key, order_id, actor, evidence,
-                        datetime.now(timezone.utc).isoformat()))
+        from midas_core.paper_recovery import resolve_submission_locked
+        resolve_submission_locked(self._database, self._account_key, order_id, actor, evidence)
 
     @_exclusive
     def reconcile_submissions(self):
@@ -246,6 +237,9 @@ class WebullPaperOrders:
                 detail = self.status(order_id)
                 key = (self._account_key, order_id)
                 status = detail["status"]
+                if classify_order_status(status) == "unknown":
+                    results.append({"order_id":order_id,"resolved":False,"raw_status":status,"error_type":"unknown_status"})
+                    continue
                 with closing(sqlite3.connect(self._database)) as db, db:
                     terms = db.execute("SELECT quantity FROM paper_order_terms WHERE account_key=? AND order_id=?", key).fetchone()
                     prior = db.execute("SELECT detail FROM paper_observed_detail WHERE account_key=? AND order_id=?", key).fetchone()

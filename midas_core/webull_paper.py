@@ -49,12 +49,19 @@ def _open_order_count(order_api, account_id):
         page = paper_request("open orders", order_api.list_order_open, account_id, pagination_key=cursor)
         if not isinstance(page, dict) or not isinstance(page.get("data"), list):
             raise RuntimeError("Unexpected paper open orders response")
+        if page.get("account_id",account_id) != account_id:
+            raise RuntimeError("Open-order snapshot account mismatch")
         for group in page["data"]:
             if not isinstance(group, dict) or not isinstance(group.get("orders"), list):
                 raise RuntimeError("Missing open order details")
+            if (group.get("account_id",account_id) != account_id or any(not isinstance(r,dict) or
+                        r.get("account_id",account_id) != account_id for r in group["orders"])):
+                raise RuntimeError("Open-order snapshot account mismatch")
             count += len(group["orders"])
         cursor = page.get("pagination_key")
         if not cursor:
+            if page.get("has_next") not in (False,None):
+                raise RuntimeError("Incomplete open-order snapshot")
             return count
         if not isinstance(cursor, str) or cursor in seen:
             raise RuntimeError("Invalid open orders pagination key")

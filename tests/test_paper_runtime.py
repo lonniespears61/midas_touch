@@ -67,6 +67,23 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(result["status"], "blocked_interrupted")
             reader.assert_called_once()
 
+    def test_drains_each_due_position_without_replaying_old_reviews_or_order(self):
+        from datetime import timedelta
+        from midas_core.position_schedule import schedule_position_reviews
+        broker=Mock()
+        broker.open_order_count.return_value=0
+        broker.reconcile_submissions.return_value=[]
+        now=datetime(2026,12,7,15,tzinfo=timezone.utc)
+        positions=[dict(paper_only=True,paper_account_id="p",contract_id=s,quantity=1) for s in ("A","B")]
+        with PaperOrchestrator(":memory:") as queue:
+            schedule_position_reviews(queue,positions,now-timedelta(minutes=5))
+            queue.enqueue("future","submit",{})
+            seen=[]
+            result=run_cycle(queue,broker,lambda:positions,{"position_review":Handler(seen.append,retry_safe=True)},now)
+            self.assertEqual(result["reviews"],["complete","complete"])
+            self.assertEqual({e["payload"]["contract_id"] for e in seen},{"A","B"})
+            self.assertEqual([e["id"] for e in queue.pending()],["future"])
+
     def test_pending_order_blocks_new_processing(self):
         broker = Mock()
         broker.open_order_count.return_value = 0

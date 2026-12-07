@@ -16,8 +16,8 @@ def process_one(queue, handlers, *, exclusive=False):
         return _process_locked(queue, handlers, exclusive=exclusive)
 
 
-def _process_locked(queue, handlers, *, exclusive):
-    event = queue.claim_next(handlers.keys(), exclusive=exclusive)
+def _process_locked(queue, handlers, *, exclusive, event_id=None):
+    event = queue.claim_next(handlers.keys(), exclusive=exclusive, event_id=event_id)
     if event is None:
         return None
     handler = handlers[event["stage"]]
