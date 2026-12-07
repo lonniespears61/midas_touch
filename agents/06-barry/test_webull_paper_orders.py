@@ -24,6 +24,7 @@ class WebullOrderTests(unittest.TestCase):
         factory = patch("webull_paper_orders.create_trade_client")
         self.sdk = factory.start().return_value.order_v3
         self.addCleanup(factory.stop)
+        self.sdk.list_order_open.return_value = response({"data": []})
         self.broker = WebullPaperOrders("paper-test", self.path)
         reader = patch("webull_paper_orders.read_option_quote")
         self.quote_reader = reader.start()
@@ -72,6 +73,41 @@ class WebullOrderTests(unittest.TestCase):
         self.sdk.cancel_order.assert_called_once_with(account, self.cid)
         with self.assertRaisesRegex(ValueError, "claimed"):
             self.submit()
+        self.sdk.place_order.assert_called_once()
+
+    def test_unjournaled_open_order_blocks_preview(self):
+        self.sdk.list_order_open.return_value = response({"data": [{"orders": [{"client_order_id": "manual"}]}]})
+        with self.assertRaisesRegex(ValueError, "open orders"):
+            self.submit()
+        self.sdk.preview_order.assert_not_called()
+        self.sdk.place_order.assert_not_called()
+
+    def test_http_417_claim_is_never_replayed_and_resolution_requires_exclusion(self):
+        from midas_core.recovery_lock import exclusive_operation
+        self.sdk.place_order.return_value = response({},417)
+        with self.assertRaises(RuntimeError):
+            self.submit()
+        self.broker = WebullPaperOrders("paper-test", self.path)
+        with self.assertRaisesRegex(ValueError,"claimed"):
+            self.submit()
+        with exclusive_operation(self.path), self.assertRaisesRegex(RuntimeError, "busy"):
+            self.broker.resolve_claim_not_placed("o1",actor="test",evidence="fixture")
+        self.sdk.place_order.assert_called_once()
+
+    def test_acknowledged_order_cannot_be_resolved_as_never_placed(self):
+        self.submit()
+        with self.assertRaisesRegex(ValueError,"acknowledged"):
+            self.broker.resolve_claim_not_placed("o1",actor="test",evidence="fixture")
+
+    def test_terminal_fill_requires_quantity_price_and_account(self):
+        self.submit()
+        row = {"client_order_id": self.cid, "status": "FILLED", "filled_quantity": "1", "filled_price": "1.23"}
+        for override in ({"filled_quantity": "0"}, {"filled_price": "NaN"}, {"account_id": "other"}):
+            self.sdk.get_order_detail.return_value = response({"orders": [{**row, **override}]})
+            self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
+        self.sdk.get_order_detail.return_value = response({"orders": [row]})
+        self.assertTrue(self.broker.reconcile_submissions()[0]["resolved"])
+        self.assertEqual(WebullPaperOrders("paper-test", self.path).reconcile_submissions(), [])
         self.sdk.place_order.assert_called_once()
 
     def test_sell_to_close_cannot_open_short(self):

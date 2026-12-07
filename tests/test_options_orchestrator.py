@@ -20,8 +20,10 @@ class OptionsAndOrchestratorTests(unittest.TestCase):
             with PaperOrchestrator(Path(d)/"state.db") as runner:
                 runner.enqueue("x","Cronkite",{"a":1}); runner.enqueue("x","Cronkite",{"a":2})
                 self.assertEqual(len(runner.pending()),1)
+                runner.claim_next(["Cronkite"])
                 runner.fail("x","temporary",max_attempts=2)
                 self.assertEqual(runner.pending()[0]["attempts"],1)
+                runner.claim_next(["Cronkite"])
                 runner.fail("x","terminal",max_attempts=2)
                 self.assertEqual(runner.pending(),[])
 

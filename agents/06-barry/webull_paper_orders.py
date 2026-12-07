@@ -1,4 +1,5 @@
 """Barry's approved single-leg option orders on Webull PaperTrade."""
+from functools import wraps
 import hashlib
 import json
 import os
@@ -8,7 +9,8 @@ from contextlib import closing
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 
-from midas_core.webull_paper import create_trade_client, paper_request
+from midas_core.webull_paper import create_trade_client, paper_request, _open_order_count
+from midas_core.recovery_lock import exclusive_operation
 from midas_core.order_status import classify_order_status
 from midas_core.option_quotes import quote_status, read_option_quote
 
@@ -54,6 +56,14 @@ def _option_payload(order, client_id):
             "position_intent": order["side"].upper()}
 
 
+def _exclusive(method):
+    @wraps(method)
+    def operation(self, *args, **kwargs):
+        with exclusive_operation(self._database):
+            return method(self, *args, **kwargs)
+    return operation
+
+
 class WebullPaperOrders:
     """Use a shared on-disk journal for submission claims and recovery by Joe order ID."""
 
@@ -77,6 +87,17 @@ class WebullPaperOrders:
                 account_key TEXT NOT NULL, order_id TEXT NOT NULL, detail TEXT NOT NULL,
                 observed_at TEXT NOT NULL, PRIMARY KEY(account_key, order_id))""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_broker_ack (
+                account_key TEXT NOT NULL, order_id TEXT NOT NULL, observed_at TEXT NOT NULL,
+                PRIMARY KEY(account_key, order_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_order_terms (
+                account_key TEXT NOT NULL, order_id TEXT NOT NULL, contract TEXT NOT NULL,
+                side TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY(account_key, order_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS paper_observed_detail (
+                account_key TEXT NOT NULL, order_id TEXT NOT NULL, detail TEXT NOT NULL,
+                PRIMARY KEY(account_key, order_id))""")
+
+    @_exclusive
     def submit(self, execution_id, timestamp, order, validation, risk_decision):
         """Preview and place once. Recover an uncertain placement with status(order_id)."""
         if order.get("execution_origin") != "webull_paper":
@@ -96,6 +117,15 @@ class WebullPaperOrders:
             raise ValueError("Joe's order fingerprint does not match")
         client_id = fingerprint[:32]
         payload = _option_payload(order, client_id)
+        with closing(sqlite3.connect(self._database)) as db:
+            if db.execute("SELECT 1 FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
+                          (self._account_key, order["order_id"])).fetchone():
+                raise ValueError("Order already claimed. Reconcile before taking action")
+        if any(r.get("resolved") is not True or classify_order_status(r["detail"]["status"]) != "terminal"
+               for r in self._reconcile_locked()):
+            raise ValueError("An earlier paper claim requires reconciliation")
+        if _open_order_count(self._orders, self._account_id):
+            raise ValueError("Account has open orders")
         preview = paper_request("preview", self._orders.preview_order, self._account_id, [payload])
         if not isinstance(preview, dict):
             raise RuntimeError("Missing paper order preview")
@@ -122,12 +152,23 @@ class WebullPaperOrders:
             try:
                 db.execute("INSERT INTO webull_paper_submissions VALUES (?, ?, ?, ?)",
                            (self._account_key, order["order_id"], fingerprint, client_id))
+                db.execute("INSERT INTO paper_order_terms VALUES (?,?,?,?,?)",
+                           (self._account_key, order["order_id"], order["contract_id"], order["side"], order["quantity"]))
             except sqlite3.IntegrityError:
                 raise ValueError("Order already claimed. Reconcile its status before taking action") from None
         ack = paper_request("placement", self._orders.place_order, self._account_id, [payload])
         self._check_ack(ack, client_id)
+        self._record_ack(order["order_id"])
         return {**execution, "client_order_id": client_id, "option_quote": quote, "estimated_cost": str(cost),
                 "estimated_transaction_fee": str(fee), "environment": "Webull PaperTrade sandbox"}
+
+    def open_order_count(self):
+        return _open_order_count(self._orders, self._account_id)
+
+    def _record_ack(self, order_id):
+        with closing(sqlite3.connect(self._database)) as db, db:
+            db.execute("INSERT OR IGNORE INTO paper_broker_ack VALUES (?,?,?)",
+                       (self._account_key, order_id, datetime.now(timezone.utc).isoformat()))
 
     @staticmethod
     def _check_ack(response, client_id):
@@ -149,9 +190,13 @@ class WebullPaperOrders:
         self._check_ack(item, client_id)
         if not item.get("status"):
             raise RuntimeError("Missing paper order status")
-        fields = ("status", "client_order_id", "filled_quantity", "filled_price", "commission")
+        if any(row.get("account_id", self._account_id) != self._account_id for row in (detail, item)):
+            raise RuntimeError("Order detail account mismatch")
+        self._record_ack(order_id)
+        fields = ("quantity", "order_id", "filled_time", "fees", "status", "client_order_id", "filled_quantity", "filled_price", "commission")
         return {field: item[field] for field in fields if field in item}
 
+    @_exclusive
     def cancel(self, order_id):
         current = self.status(order_id)
         if classify_order_status(current["status"]) == "open":
@@ -161,6 +206,7 @@ class WebullPaperOrders:
             return self.status(order_id)
         return current
 
+    @_exclusive
     def resolve_claim_not_placed(self, order_id, *, actor, evidence):
         """Operator attestation after exclusive shutdown and authoritative broker confirmation.
 
@@ -177,11 +223,18 @@ class WebullPaperOrders:
             if db.execute("SELECT 1 FROM paper_terminal_evidence WHERE account_key=? AND order_id=?",
                           (self._account_key, order_id)).fetchone():
                 raise ValueError("Claim already has terminal broker evidence")
+            if db.execute("SELECT 1 FROM paper_broker_ack WHERE account_key=? AND order_id=?",
+                          (self._account_key, order_id)).fetchone():
+                raise ValueError("Broker already acknowledged the claim")
             db.execute("INSERT INTO paper_claim_resolution VALUES (?,?,?,?,?)",
                        (self._account_key, order_id, actor, evidence,
                         datetime.now(timezone.utc).isoformat()))
 
+    @_exclusive
     def reconcile_submissions(self):
+        return self._reconcile_locked()
+
+    def _reconcile_locked(self):
         """Read broker status for every durable claim; never place or cancel orders."""
         with closing(sqlite3.connect(self._database)) as db:
             rows = db.execute(
@@ -191,13 +244,33 @@ class WebullPaperOrders:
         for (order_id,) in rows:
             try:
                 detail = self.status(order_id)
-                # Cache only a confirmed cancellation with explicitly zero fills.
-                # Other terminal outcomes need quantity/accounting reconciliation first.
-                if detail["status"] == "CANCELLED" and str(detail.get("filled_quantity")) == "0":
-                    with closing(sqlite3.connect(self._database)) as db, db:
-                        db.execute("INSERT OR IGNORE INTO paper_terminal_evidence VALUES (?,?,?,?)",
-                                   (self._account_key, order_id, json.dumps(detail, sort_keys=True),
-                                    datetime.now(timezone.utc).isoformat()))
+                key = (self._account_key, order_id)
+                status = detail["status"]
+                with closing(sqlite3.connect(self._database)) as db, db:
+                    terms = db.execute("SELECT quantity FROM paper_order_terms WHERE account_key=? AND order_id=?", key).fetchone()
+                    prior = db.execute("SELECT detail FROM paper_observed_detail WHERE account_key=? AND order_id=?", key).fetchone()
+                    qty = _amount(detail.get("filled_quantity"), "filled quantity")
+                    if qty < 0 or qty != qty.to_integral_value() or (terms and qty > terms[0]):
+                        raise ValueError("Impossible fill quantity")
+                    if prior and qty < _amount(json.loads(prior[0])["filled_quantity"], "prior fill"):
+                        raise ValueError("Fill quantity decreased")
+                    if qty and _amount(detail.get("filled_price"), "filled price") <= 0:
+                        raise ValueError("Missing positive fill price")
+                    if detail.get("quantity") is not None and terms and _amount(detail["quantity"], "quantity") != terms[0]:
+                        raise ValueError("Order quantity mismatch")
+                    if status == "FILLED" and (not terms or qty != terms[0]):
+                        raise ValueError("Full fill must match the journal quantity")
+                    if status == "PARTIAL_FILLED" and (not terms or not 0 < qty < terms[0]):
+                        raise ValueError("Invalid partial fill")
+                    if qty and not terms:
+                        raise ValueError("Legacy claim needs contract and quantity reconciliation")
+                    if status == "FAILED" and qty:
+                        raise ValueError("Failed order has fills")
+                    encoded = json.dumps(detail, sort_keys=True)
+                    db.execute("INSERT OR REPLACE INTO paper_observed_detail VALUES (?,?,?)", (*key, encoded))
+                    if classify_order_status(status) == "terminal":
+                        db.execute("INSERT INTO paper_terminal_evidence VALUES (?,?,?,?)",
+                                   (*key, encoded, datetime.now(timezone.utc).isoformat()))
                 results.append({"order_id": order_id, "detail": detail, "resolved": True})
             except Exception as exc:
                 results.append({"order_id": order_id, "resolved": False,

@@ -2,7 +2,7 @@
 
 Alternate spellings remain unknown until verified against the provider.
 """
-TERMINAL = frozenset({"FILLED", "CANCELLED", "REJECTED", "FAILED", "EXPIRED"})
+TERMINAL = frozenset({"FILLED", "CANCELLED", "FAILED"})
 OPEN = frozenset({"PENDING", "SUBMITTED", "PARTIAL_FILLED"})
 
 
