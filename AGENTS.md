@@ -1,0 +1,34 @@
+# Midas development efficiency rules
+
+These instructions supplement existing approved project rules, including docs/MIDAS_BEHAVIOR_RULES.md and docs/INVESTMENT_RULES.md. They do not authorize changes to trading policy, spending, or safety requirements. Resolve conflicts in favor of existing approved safety rules.
+
+1. Read the current development plan, repository status and open pull requests before beginning.
+2. Never repeat completed work unless regression testing requires it.
+3. Execute approved work packages without requesting intermediate approval.
+4. Batch related code changes and tests into a single development session.
+5. Use deterministic Python tools for calculations, validation and data processing.
+6. Delegate suitable advisory tasks to local Ollama when available and validated.
+7. If a dependency is unavailable, continue with independent approved work.
+8. Run targeted tests during development and the full regression suite before declaring a work package complete.
+9. Commit completed work and update project status before ending a session. Merge only after applicable acceptance criteria and current-head checks pass.
+10. Preserve all paper-trading restrictions, data rules and spending limits.
+11. Stop only when assigned work is complete, authorization is required, or no productive approved work remains.
+12. Maintain a concise handoff containing completed work, test results, unresolved issues and the next executable task.
+
+## Resource allocation
+
+- ChatGPT: planning, coordination and acceptance criteria.
+- Scheduled tasks: GitHub development and progress monitoring.
+- Codex: complex implementation and local testing.
+- Ollama: validated repetitive advisory tasks, when accessible.
+- Python: calculations and deterministic analysis.
+- GitHub Actions: automated regression testing.
+- Claude: independent review at major milestones.
+
+Use low reasoning effort for simple edits and documentation, medium for routine implementation, and high for complex integration, order recovery and financial safety. Avoid using Codex for repeated status checks. These are guidance for session configuration, not a claim that the agent can change its own model settings.
+
+## Work queue and continuity
+
+Maintain a concise work queue (docs/WORK_QUEUE.md when available) with approved tasks, dependencies, completion criteria and the next executable assignment. Until that file exists, use existing project status documents and GitHub issues as the authoritative queue; do not invent approval or duplicate tasks. Verify current state before acting, coordinate concurrent changes through branches and current commit identifiers, and never overwrite another worker's changes. Record actual commits and tests, distinguish assumptions from verified facts, and do not claim inaccessible local work was performed.
+
+Never spend premium AI usage on work that ordinary code or a validated local model can reliably accomplish. Evaluate bulk API options before repeated individual requests. No new spending without authorization.
