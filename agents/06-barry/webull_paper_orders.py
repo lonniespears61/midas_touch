@@ -183,7 +183,7 @@ class WebullPaperOrders:
 
     def status(self, order_id):
         with closing(sqlite3.connect(self._database)) as db:
-            row = db.execute("SELECT client_id FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
+            row = db.execute("SELECT s.client_id,t.contract,t.side FROM webull_paper_submissions s LEFT JOIN paper_order_terms t USING(account_key,order_id) WHERE s.account_key=? AND s.order_id=?",
                              (self._account_key, order_id)).fetchone()
         if row is None:
             raise ValueError("Unknown paper order for this account")
@@ -199,6 +199,15 @@ class WebullPaperOrders:
         if any(row.get("account_id", self._account_id) != self._account_id for row in (detail, item)):
             raise RuntimeError("Order detail account mismatch")
         self._record_ack(order_id)
+        if row[1]:
+            expected = row[1].replace(" ","")
+            supplied = item.get("contract_id")
+            if supplied is not None and (not isinstance(supplied,str) or supplied.replace(" ","") != expected):
+                raise RuntimeError("Broker contract contradicts the journal")
+            if item.get("position_intent",row[2].upper()) != row[2].upper():
+                raise RuntimeError("Broker position intent contradicts the journal")
+            if item.get("side", "BUY" if row[2]=="buy_to_open" else "SELL") != ("BUY" if row[2]=="buy_to_open" else "SELL"):
+                raise RuntimeError("Broker side contradicts the journal")
         fields = ("quantity", "order_id", "filled_time", "fees", "status", "client_order_id", "filled_quantity", "filled_price", "commission")
         return {field: item[field] for field in fields if field in item}
 
