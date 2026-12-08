@@ -162,8 +162,14 @@ def session(row, rules, costs, *, candidate='combined'):
         reason = "missing entry liquidity"
     else:
         reason = "direction agreement and entry liquidity"
+    if candidate == "jones":
+        reason = ("missing completed Jones bars" if view is None else
+                  "no directional Jones trend" if direction not in {"up","down"} else
+                  "missing entry liquidity" if not can_enter else "Jones trend and entry liquidity")
+    elif candidate == "carnac" and agree:
+        reason = "Carnac direction and entry liquidity" if can_enter else "missing entry liquidity"
     if candidate != "combined":
-        reason = f"{candidate} candidate: " + ("eligible entry" if can_enter else "abstain")
+        reason = f"{candidate} candidate: {reason}"
     inputs = [prediction["prediction_id"]]
     market_ids = []
     if view:
@@ -239,6 +245,8 @@ def replay(packet, *, candidate="combined"):
     month_days = packet["actual_trading_days_in_month"]
     if type(month_days) is not int or not len(dates) <= month_days <= 31:
         raise ValueError("Invalid monthly trading-day denominator")
+    from midas_core.session_calendar import validate_sessions
+    validate_sessions(dates, month_days)
     day_costs = packet.get("daily_cost_records", {})
     if set(day_costs) - set(dates):
         raise ValueError("Cost record outside registered sessions")
@@ -310,9 +318,8 @@ def main():
     try:
         packet = json.loads(args.input.read_text(encoding="utf-8-sig"))
         print("RUNNING", len(packet["sessions"]), "sessions", flush=True)
-        report = json.dumps(replay(packet), indent=2, allow_nan=False)
-        with args.output.open("x", encoding="utf-8") as output:
-            output.write(report + "\n")
+        from midas_core.atomic_output import write_json_new
+        write_json_new(args.output, replay(packet))
     except Exception as exc:
         print("RESULT FAILED", str(exc), file=sys.stderr)
         raise

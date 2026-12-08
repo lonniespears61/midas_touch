@@ -27,7 +27,8 @@ class EventClaimTests(unittest.TestCase):
             with PaperOrchestrator(Path(folder) / "events.sqlite") as queue:
                 queue.enqueue("order", "broker", {})
                 queue.claim_next(["broker"])
-                queue.recover_claim("order", reconciled_complete=True)
+                queue.recover_claim("order")
+                queue.resolve_reconciled("order", outcome="confirmed_complete", actor="test", evidence="fixture")
                 self.assertEqual(queue.pending(), [])
                 self.assertEqual(queue.interrupted(), [])
                 with self.assertRaises(ValueError):

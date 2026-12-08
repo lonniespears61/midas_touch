@@ -6,7 +6,10 @@ def paired_net(candidate, baseline):
     """Compare final daily net values; never drop an incomplete session."""
     a, b = candidate["sessions"], baseline["sessions"]
     dates = [r["session"] for r in a]
-    if not dates or dates != sorted(set(dates)) or dates != [r["session"] for r in b]:
+    other = [r["session"] for r in b]
+    if set(dates) != set(other):
+        raise ValueError(f"Missing candidate sessions {sorted(set(other)-set(dates))}, missing baseline sessions {sorted(set(dates)-set(other))}")
+    if not dates or dates != sorted(set(dates)) or dates != other:
         raise ValueError("Comparison requires identical chronological sessions")
     differences = []
     for left, right in zip(a, b):
@@ -44,5 +47,5 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     result = compare(json.loads(args.input.read_text(encoding="utf-8-sig")))
-    with args.output.open("x", encoding="utf-8") as stream:
-        json.dump(result, stream, indent=2, allow_nan=False)
+    from midas_core.atomic_output import write_json_new
+    write_json_new(args.output, result)

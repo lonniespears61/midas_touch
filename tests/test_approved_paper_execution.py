@@ -1,0 +1,120 @@
+import copy
+import tempfile
+import unittest
+from datetime import datetime, date, timedelta, timezone
+from pathlib import Path
+from unittest.mock import Mock
+from midas_core.approved_paper_execution import PaperDecisionRuntime, snapshot_id
+from midas_core.paper_recovery import resolve
+from midas_core.orchestrator import PaperOrchestrator
+from midas_core.session_calendar import in_core_session, session_hours, validate_sessions
+
+class SafeRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026,12,7,15,tzinfo=timezone.utc)
+        self.broker = Mock(_account_id="fixture")
+        self.pos = {"account":"fixture","contract_id":"SPY261207C00500000","quantity":1,"available_quantity":1}
+        self.snap = {"observed_at":self.now.isoformat(),"account":"fixture","equity":"1000","committed":"0",
+                     "daily_realized_pnl":"0","fees":"0.25","positions":[],"ownership_verified":True,"open_order_count":0}
+        self.packet = dict(id="d",snapshot_id=snapshot_id(self.snap),paper_account_id="fixture",origin="forward_paper",
+                     paper_only=True,timestamp=self.now.isoformat(),action="enter",reason="fixture",rules_version="fixture",
+                     quantity=1,contract_id=self.pos["contract_id"],limit_price="1.10",prediction_ids=["c"],jones_ids=["j"])
+        self.stop = Mock(return_value=False)
+        self.auth = Mock(return_value=True)
+        self.reader = Mock(side_effect=lambda key:copy.deepcopy(self.snap))
+        self.run = PaperDecisionRuntime(self.broker,authority=object(),read_decision=lambda k:self.packet,read_snapshot=self.reader,
+                        authorized=self.auth,stopped=self.stop,clock=lambda:self.now)
+        def submit(e,t,o,v,r,*,authority,before_claim,before_place):
+            if not v["valid"] or not r["approved"]:
+                raise ValueError("Rejected approval")
+            before_claim()
+            before_place()
+            return o
+        self.broker._submit_approved.side_effect = submit
+
+    def test_runtime_builds_approvals_and_rechecks(self):
+        order=self.run.execute("d")
+        self.assertEqual(order["execution_origin"],"webull_paper")
+        self.assertEqual(order["snapshot_id"],self.packet["snapshot_id"])
+        self.assertEqual([x.args[0] for x in self.reader.call_args_list],[self.packet["snapshot_id"],None])
+        self.assertGreaterEqual(self.auth.call_count,3)
+
+    def test_reject_changed_account_at_claim_time(self):
+        self.reader.side_effect=[self.snap,{**self.snap,"committed":"50"}]
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.run.execute("d")
+
+    def test_stale_future_wrong_account_and_origin_block(self):
+        for changes in (dict(timestamp=(self.now-timedelta(seconds=6)).isoformat()),
+                        dict(timestamp=(self.now+timedelta(seconds=1)).isoformat()),dict(origin="synthetic"),
+                        dict(paper_account_id="other"),dict(snapshot_id="fabricated")):
+            with self.subTest(changes=changes):
+                original=dict(self.packet)
+                self.packet.update(changes)
+                with self.assertRaises(ValueError):
+                    self.run.execute("d")
+                self.packet=original
+        self.broker._submit_approved.assert_not_called()
+
+    def test_manual_position_not_adopted_and_exit_requires_held(self):
+        self.snap["positions"]=[self.pos]
+        self.packet.update(action="exit", snapshot_id=snapshot_id(self.snap))
+        self.broker.owned_quantity.return_value=0
+        with self.assertRaisesRegex(ValueError,"ownership"):
+            self.run.execute("d")
+        self.broker.owned_quantity.return_value=1
+        self.assertEqual(self.run.execute("d")["side"],"sell_to_close")
+        self.packet.update(quantity=2)
+        with self.assertRaisesRegex(ValueError,"quantity"):
+            self.run.execute("d")
+
+    def test_stop_and_revocation_block(self):
+        for stop, approved in ((True,True),(False,False),(None,True)):
+            self.stop.return_value, self.auth.return_value=stop,approved
+            with self.assertRaises(ValueError):
+                self.run.execute("d")
+        self.broker._submit_approved.assert_not_called()
+
+    def test_calendar_holiday_early_close_and_denominator(self):
+        self.assertIsNone(session_hours(date(2026,12,25)))
+        self.assertFalse(in_core_session(datetime(2026,12,24,18,tzinfo=timezone.utc)))
+        self.assertTrue(in_core_session(datetime(2026,12,24,17,59,tzinfo=timezone.utc)))
+        for dates,count in ((["2026-12-25"],22),(["2026-06-01"],22)):
+            with self.assertRaises(ValueError):
+                validate_sessions(dates,count)
+
+    def test_original_claim_migration_preserves_identity_and_needs_exact_account_and_client(self):
+        import sqlite3, hashlib
+        from contextlib import closing
+        from midas_core.paper_recovery import migrate
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"claims.sqlite"
+            account=hashlib.sha256(b"fixture").hexdigest()
+            with closing(sqlite3.connect(path)) as db,db:
+                db.execute("CREATE TABLE webull_paper_submissions(account_key TEXT, order_id TEXT, fingerprint TEXT, client_id TEXT UNIQUE, PRIMARY KEY(account_key,order_id))")
+                db.execute("INSERT INTO webull_paper_submissions VALUES (?,?,?,?)",(account,"o","original","c"))
+            migrate(path)
+            packet=dict(id="o",actor="operator",evidence="synthetic broker letter",outcome="confirmed_not_placed",
+                        paper_account_id="fixture",client_order_id="c")
+            for bad in (dict(paper_account_id="other"),dict(client_order_id="wrong"),dict(evidence="")):
+                with self.assertRaises(ValueError):
+                    resolve(path,{**packet,**bad})
+            resolve(path,packet)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT fingerprint,client_id FROM webull_paper_submissions").fetchone(),("original","c"))
+                self.assertEqual(db.execute("SELECT state FROM paper_submission_state").fetchone(),("confirmed_not_placed",))
+                self.assertEqual(db.execute("SELECT count(*) FROM paper_claim_resolution").fetchone(),(1,))
+
+    def test_operator_event_packet_is_once_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"events.sqlite"
+            with PaperOrchestrator(path) as q:
+                q.enqueue("a","broker",{})
+                q.claim_next(["broker"])
+            packet=dict(id="a",outcome="confirmed_no_effect",actor="operator",evidence="fixture reference")
+            resolve(path,packet)
+            with self.assertRaises(ValueError):
+                resolve(path,packet)
+            with PaperOrchestrator(path) as q:
+                self.assertFalse(q.unresolved_claims())
+                self.assertEqual(q.db.execute("SELECT count(*) FROM event_resolution_audit").fetchone(),(1,))

@@ -13,7 +13,8 @@ class PositionScheduleTests(unittest.TestCase):
             first = schedule_position_reviews(queue, [position], now)
             self.assertEqual(first, schedule_position_reviews(queue, [position], now + timedelta(minutes=4)))
             self.assertNotEqual(first, schedule_position_reviews(queue, [position], now + timedelta(minutes=5)))
-            self.assertEqual(len(queue.pending()), 2)
+            self.assertEqual(len(queue.pending()), 1)
+            self.assertEqual(queue.db.execute("SELECT status FROM events WHERE id=?", (first[0],)).fetchone(), ("superseded",))
 
     def test_reject_nonpaper_and_naive_time(self):
         with PaperOrchestrator(":memory:") as queue:

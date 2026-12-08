@@ -51,8 +51,8 @@ def main():
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8-sig"))
     packet = build_packet(config, read_rows(args.bars), read_rows(args.quotes), read_rows(args.stories))
-    with args.output.open("x", encoding="utf-8") as stream:
-        json.dump(packet, stream, indent=2, allow_nan=False)
+    from midas_core.atomic_output import write_json_new
+    write_json_new(args.output, packet)
 
 if __name__ == "__main__":
     main()
