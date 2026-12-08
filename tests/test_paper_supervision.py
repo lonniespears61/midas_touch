@@ -35,3 +35,16 @@ class SupervisionTests(unittest.TestCase):
             now=datetime(2026,12,7,15,tzinfo=timezone.utc)
             self.assertEqual(monitor.inspect_queue(queue,now),{"stopped":True,"events_requiring_review":1})
             self.assertEqual(queue.pending(),[])
+
+    def test_stopped_cycle_observes_without_dispatch(self):
+        from unittest.mock import Mock
+        from midas_core.orchestrator import PaperOrchestrator
+        with tempfile.TemporaryDirectory() as d, PaperOrchestrator(":memory:") as queue:
+            monitor=PaperSupervision(Path(d)/"s.sqlite")
+            now=datetime(2026,12,7,15,tzinfo=timezone.utc)
+            broker,observer,handler=Mock(),Mock(),Mock()
+            result=monitor.run_cycle(queue,broker,lambda:[],{"broker":handler},observe_positions=observer,clock=lambda:now)
+            self.assertEqual(result["status"],"stopped")
+            observer.assert_called_once_with([],now)
+            self.assertEqual(broker.mock_calls,[])
+            self.assertEqual(handler.mock_calls,[])

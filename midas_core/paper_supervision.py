@@ -48,3 +48,26 @@ class PaperSupervision:
         for key,state in rows:
             self.stop("event:"+key,state,now)
         return {"stopped":self.heartbeat(now),"events_requiring_review":len(rows)}
+
+    def run_cycle(self, queue, broker, read_positions, handlers, *, observe_positions, clock=None):
+        """Continue independent observation while stopping execution on recovery failures."""
+        from midas_core.paper_runtime import run_cycle
+        clock = clock or (lambda: datetime.now(timezone.utc))
+        now = clock()
+        try:
+            state = self.inspect_queue(queue,now)
+            if state["stopped"]:
+                positions = read_positions()
+                if not isinstance(positions,list):
+                    raise ValueError("Invalid paper position snapshot")
+                observe_positions(positions,now)
+                return {"status":"stopped","processed":None}
+            result = run_cycle(queue,broker,read_positions,handlers,now,observe_positions=observe_positions)
+            end = clock()
+            if result["status"].startswith("blocked_") or result.get("processed")=="reconcile":
+                self.stop("cycle:"+now.date().isoformat()+":"+result["status"],result["status"],end)
+            self.inspect_queue(queue,end)
+            return result
+        except Exception as exc:
+            self.stop("cycle-error:"+now.date().isoformat(),type(exc).__name__,clock())
+            raise
