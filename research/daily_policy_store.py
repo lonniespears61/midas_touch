@@ -7,11 +7,12 @@ from datetime import datetime, timezone, date
 from daily_policy_reference import Policy
 
 class PolicyStore:
-    def __init__(self, path, *, calendar=None, clock=None):
+    def __init__(self, path, *, calendar=None, clock=None, authorization_verifier=None):
         if calendar is None:
             from daily_policy_calendar import ExchangeCalendar
             calendar = ExchangeCalendar()
         self.calendar = calendar
+        self.authorization_verifier = authorization_verifier
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.path = path
         with sqlite3.connect(path) as db:
@@ -70,8 +71,22 @@ class PolicyStore:
                     raise ValueError("No suspension to serve")
                 db.execute("INSERT INTO suspended_sessions VALUES (?)", (session,))
                 state = state.complete_suspended_session()
+            elif kind == "authorize":
+                if not state.manual_hold or state.research_hold or state.remaining_sessions:
+                    raise PermissionError("Suspension or research remains active")
+                receipt = payload.get("receipt_id")
+                if not isinstance(receipt, str) or not receipt or self.authorization_verifier is None:
+                    raise PermissionError("Authenticated owner receipt required")
+                if set(payload) != {"receipt_id"}:
+                    raise ValueError("Only receipt identity may be persisted")
+                if db.execute("SELECT 1 FROM policy_events WHERE kind='authorize' AND payload=?", (encoded,)).fetchone():
+                    raise PermissionError("Receipt already consumed")
+                hold = db.execute("SELECT event_id FROM policy_events WHERE kind='anomaly' ORDER BY seq DESC LIMIT 1").fetchone()
+                if not hold or self.authorization_verifier(receipt, hold[0]) is not True:
+                    raise PermissionError("Owner authorization not verified")
+                state = state.authorize_resume(authorized=True)
             else:
-                raise ValueError("Unsupported event; manual release not implemented")
+                raise ValueError("Unsupported event")
             data = asdict(state)
             data["target"] = str(state.target)
             db.execute("INSERT INTO policy_events(event_id,kind,payload,state) VALUES (?,?,?,?)", (event_id,kind,encoded,json.dumps(data,sort_keys=True)))
