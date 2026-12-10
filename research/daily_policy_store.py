@@ -7,11 +7,16 @@ from datetime import datetime, timezone, date
 from daily_policy_reference import Policy
 
 class PolicyStore:
-    def __init__(self, path, *, calendar=None, clock=None, authorization_verifier=None):
+    def __init__(self, path, *, calendar=None, clock=None, authorization_verifier=None, owner_public_key_path=None):
         if calendar is None:
             from daily_policy_calendar import ExchangeCalendar
             calendar = ExchangeCalendar()
         self.calendar = calendar
+        if owner_public_key_path is not None:
+            if authorization_verifier is not None:
+                raise ValueError("Conflicting authorization configuration")
+            from daily_policy_owner import OwnerVerifier
+            authorization_verifier = OwnerVerifier(owner_public_key_path, clock=clock)
         self.authorization_verifier = authorization_verifier
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.path = path
