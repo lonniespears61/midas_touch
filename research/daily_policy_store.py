@@ -3,10 +3,13 @@ import sqlite3
 import json
 from dataclasses import asdict
 from decimal import Decimal
+from datetime import datetime, timezone, date
 from daily_policy_reference import Policy
 
 class PolicyStore:
-    def __init__(self, path):
+    def __init__(self, path, *, calendar=None, clock=None):
+        self.calendar = calendar
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.path = path
         with sqlite3.connect(path) as db:
             db.execute("CREATE TABLE IF NOT EXISTS policy_events (seq INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL)")
@@ -38,13 +41,28 @@ class PolicyStore:
                     raise ValueError("Conflicting event identity")
                 return state
             if kind == "anomaly" and type(payload.get("pattern_identified")) is bool:
-                state = state.anomaly(**payload)
+                session = payload.get('session')
+                if self.calendar is None or not isinstance(session, str) or not self.calendar.is_session(session):
+                    raise ValueError('Anomaly requires verified exchange session')
+                if date.fromisoformat(session).isoformat() != session:
+                    raise ValueError('Noncanonical session')
+                state = state.anomaly(pattern_identified=payload['pattern_identified'])
             elif kind == "research" and type(payload.get("continuing_risk")) is bool:
                 state = state.complete_research(**payload)
             elif kind == "session":
                 session = payload.get("session")
-                if not isinstance(session, str) or not session or payload.get("verified_full_session") is not True:
+                if self.calendar is None or not isinstance(session, str) or not self.calendar.is_session(session):
                     raise ValueError("Verified exchange session required")
+                if date.fromisoformat(session).isoformat() != session:
+                    raise ValueError("Noncanonical session")
+                close = self.calendar.session_close(session)
+                now = self.clock()
+                if close.tzinfo is None or now.tzinfo is None or now < close:
+                    raise ValueError("Session has not closed")
+                row = db.execute("SELECT payload FROM policy_events WHERE kind='anomaly' ORDER BY seq DESC LIMIT 1").fetchone()
+                anchor = json.loads(row[0]).get("session") if row else None
+                if not anchor or session <= anchor:
+                    raise ValueError("Session must follow recorded anomaly")
                 if state.remaining_sessions == 0:
                     raise ValueError("No suspension to serve")
                 db.execute("INSERT INTO suspended_sessions VALUES (?)", (session,))
