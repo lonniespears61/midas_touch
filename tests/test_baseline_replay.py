@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime
+from decimal import Decimal
 from midas_core.zero_dte_replay import NY, Quote, QuoteBook
 from midas_core.option_candidates import structure, Exposure
 from midas_core.baseline_replay import baseline_trade
@@ -12,7 +13,7 @@ class BaselineReplayTests(unittest.TestCase):
         for at in (t(10,30),t(15,0)):
             for leg in legs:
                 bid,ask=("0.10","0.15") if leg.quantity>0 else ("0.40","0.45")
-                quotes.append(Quote(leg.contract,at,bid,ask,1,1))
+                quotes.append(Quote(leg.contract,at,Decimal(bid),Decimal(ask),1,1))
         args=("bull_put",QuoteBook(quotes),500,t(10,30),[499,500,501],t(9,30),t(16,0))
         kw=dict(authorized=1000,buying_power=1000,existing=[],pending=[],fees=2,execution_cost=0)
         self.assertIsNotNone(baseline_trade(*args,**kw))
