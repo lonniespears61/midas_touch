@@ -8,6 +8,9 @@ from daily_policy_reference import Policy
 
 class PolicyStore:
     def __init__(self, path, *, calendar=None, clock=None):
+        if calendar is None:
+            from daily_policy_calendar import ExchangeCalendar
+            calendar = ExchangeCalendar()
         self.calendar = calendar
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.path = path
