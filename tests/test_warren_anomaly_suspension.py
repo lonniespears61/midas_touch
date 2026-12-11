@@ -30,9 +30,11 @@ class WarrenAnomalyTests(unittest.TestCase):
 
     def test_loss_limit_and_profit_not_ceiling(self):
         w = Warren()
-        self.assertTrue(w.assess(1000, 0, 50, -9.99).approved)
+        self.assertFalse(w.assess(1000, 0, 50, -9.99).approved)
+        self.assertTrue(w.assess(1000, 0, 2, -8).approved)
         self.assertFalse(w.assess(1000, 0, 50, -10).approved)
-        self.assertTrue(w.assess(1000, 0, 50, 25).approved)
+        self.assertTrue(w.assess(1000, 0, 35, 25).approved)
+        self.assertFalse(w.assess(1000, 0, 50, 25).approved)
 
     def test_persistence_duplicate_and_weekend(self):
         self.ledger.record("a", at("2026-12-11"))
