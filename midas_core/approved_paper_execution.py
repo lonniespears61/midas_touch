@@ -13,6 +13,7 @@ from decimal import Decimal
 from importlib import import_module
 from midas_core.session_calendar import ET, in_core_session
 from midas_core.orders import order_fingerprint
+from midas_core.execution_mode import ExecutionMode, require_paper_mode
 
 joe = import_module("agents.05-trader-joe.joe")
 felix = import_module("agents.15-felix.felix")
@@ -52,12 +53,19 @@ class PaperDecisionRuntime:
                    authority=authority,**trusted_readers)
 
     def __init__(self, broker, *, authority, read_decision, read_snapshot, authorized, stopped,
-                 clock=lambda: datetime.now(timezone.utc)):
+                 clock=lambda: datetime.now(timezone.utc), requested_mode=ExecutionMode.PAPER,
+                 read_verified_account_mode=None):
         self.__authority = authority
+        self._requested_mode = requested_mode
+        self._read_verified_account_mode = read_verified_account_mode
         self.broker, self.read_decision, self.read_snapshot = broker, read_decision, read_snapshot
         self.authorized, self.stopped, self.clock = authorized, stopped, clock
 
     def _gates(self, key, now):
+        if self._read_verified_account_mode is None:
+            raise ValueError("Independent account mode verification required")
+        require_paper_mode(self._requested_mode,
+                           self._read_verified_account_mode(self.broker._account_id))
         if self.stopped() is not False or self.authorized(self.broker._account_id,key) is not True:
             raise ValueError("Paper operation stopped or not authorized")
         if not in_core_session(now):
