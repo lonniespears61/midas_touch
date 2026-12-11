@@ -1,5 +1,6 @@
 """Trader Joe traceable decision and order-intent records. Paper only."""
 from midas_core.orders import order_fingerprint
+from datetime import datetime
 ACTIONS={"enter","hold","exit","reverse","do_nothing"}
 
 def record_decision(decision_id,timestamp,action,reason,rules_version,
@@ -30,7 +31,7 @@ def record_decision(decision_id,timestamp,action,reason,rules_version,
         decision["exit_evidence"] = {key: position_evidence[key] for key in ("review_id", "paper_account_id", "contract_id", "available_quantity")}
     return decision
 
-def create_order_intent(order,joe_decision):
+def create_order_intent(order,joe_decision, *, suspension=None):
     if joe_decision.get("action") not in {"enter","exit","reverse"}: raise ValueError("decision does not authorize an order")
     if not joe_decision.get("paper_only"): raise ValueError("Joe order intents are paper only")
     if joe_decision["action"] == "exit" and order.get("side") != "sell_to_close":
@@ -42,6 +43,10 @@ def create_order_intent(order,joe_decision):
         quantity = order.get("quantity")
         if type(quantity) is not int or not 0 < quantity <= evidence["available_quantity"]:
             raise ValueError("Exit exceeds available closing quantity")
+    if suspension is not None and order.get("side") != "sell_to_close":
+        blocked = suspension.entry_block_reason(datetime.fromisoformat(joe_decision["timestamp"]))
+        if blocked:
+            raise ValueError(blocked)
     material={**order,"paper_only":True,"joe_decision_id":joe_decision["id"]}
     if evidence is not None:
         material["position_review_id"] = evidence["review_id"]
