@@ -58,6 +58,36 @@ class SafeRuntimeTests(unittest.TestCase):
             self.run.execute("d")
         self.broker._submit_approved.assert_not_called()
 
+    def test_factory_uses_same_persistent_journal_and_sandbox_account(self):
+        from importlib import import_module
+        from unittest.mock import patch
+        adapter = import_module("agents.06-barry.webull_paper_orders")
+        self.ledger.record("existing-anomaly", self.now)
+        readers = dict(read_decision=lambda k:self.packet, read_snapshot=self.reader,
+                       authorized=self.auth, stopped=self.stop, clock=lambda:self.now)
+        with patch.object(adapter, "WebullPaperOrders", return_value=self.broker) as make, \
+                patch("midas_core.webull_paper.select_paper_account", return_value={"account_id":"fixture"}) as select:
+            runtime = PaperDecisionRuntime.for_paper_account("fixture", self.ledger.database_path, **readers)
+            self.assertEqual(make.call_args.args, ("fixture", self.ledger.database_path))
+            self.assertEqual(runtime.suspension.database_path, self.ledger.database_path)
+            with self.assertRaisesRegex(ValueError, "anomaly_research_suspension"):
+                runtime.execute("d")
+            select.assert_called_with(self.broker._client, "fixture")
+            self.broker._submit_approved.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "cannot be overridden"):
+                PaperDecisionRuntime.for_paper_account("fixture", self.ledger.database_path,
+                    read_verified_account_mode=self.mode_reader, **readers)
+
+    def test_mode_change_after_approval_stops_placement(self):
+        def submit(e, t, o, v, r, *, authority, before_claim, before_place):
+            before_claim()
+            self.mode_reader.return_value = ExecutionMode.LIVE
+            before_place()
+            self.fail("An entry reached placement with mismatched account mode")
+        self.broker._submit_approved.side_effect = submit
+        with self.assertRaisesRegex(ValueError, "Verified paper account required"):
+            self.run.execute("d")
+
     def test_reject_projected_daily_loss_before_placement(self):
         self.packet["limit_price"] = "1.10"
         with self.assertRaisesRegex(ValueError, "projected_daily_loss_limit_exceeded"):
