@@ -253,7 +253,13 @@ def render(report):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__); parser.add_argument("--input",type=Path,required=True); parser.add_argument("--output",type=Path,default=BASE/"runtime")
+    parser.add_argument("--shadow-db",type=Path)
     args=parser.parse_args(); report=audit(json.loads(args.input.read_text(encoding="utf-8"))); args.output.mkdir(parents=True,exist_ok=True)
+    if args.shadow_db is not None:
+        if not args.shadow_db.is_file(): raise ValueError("Shadow database missing")
+        sys.path.insert(0,str(ROOT/"research"))
+        from shadow_bridge import summarize, ShadowRecorder
+        report["shadow_research"] = summarize(ShadowRecorder(args.shadow_db))
     (args.output/"ben_report.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8"); (args.output/"review.md").write_text(render(report)+"\n",encoding="utf-8")
     print(f"Ben report: {args.output/'review.md'}")
 
