@@ -36,3 +36,13 @@ Never spend premium AI usage on work that ordinary code or a validated local mod
 ## Parallel worker coordination
 
 Local Codex owns complex implementation, local tests, Webull integration and Ollama. Hourly automation owns independent GitHub improvements, CI, documentation and review. GitHub issues are the shared queue. Before editing, inspect open PRs, issue comments, branches and latest commits. Record worker, issue, branch, file scope and starting commit in an issue comment; use ownership labels where available. Do not edit another worker's active scope. Use separate branches, fetch and check upstream changes before push or merge, never force push, and release ownership with a handoff comment when finished. Comments and labels are advisory, not atomic locks: if ownership is ambiguous or competing claims appear, stop editing that scope and choose independent work. Local Codex has priority on PR #18 and #19 implementation; automation may review CI and report findings but must not modify those branches while Codex owns them. No automatic takeover of abandoned claims without verified handoff. Preserve all existing safety rules.
+
+## Mandatory GitHub interaction protocol
+
+- Target exactly `lonniespears61/midas_touch`; default branch is `main`. Specify the intended ref and path. Never use unrestricted public search to locate this private repository.
+- On access failure verify authenticated login, installation repository listing and permissions; distinguish 404/path/ref, authorization, rate limit and network errors. Do not infer disconnection from search failure or repeat identical failed calls without diagnosis.
+- Before writes, verify current source, latest relevant commit, open PRs and issue ownership. Follow parallel worker coordination above; use separate branches for implementation and preserve newer safety controls.
+- Use current blob SHA for file updates; serialize writes to the same path. Verify returned commit and read back changed content. Never expose credentials.
+- Run targeted and full regression tests as applicable; distinguish written, queued and executed tests. Verify CI results against the exact commit. Merge only after applicable checks and acceptance criteria pass; verify resulting main state. Never force push or delete unmerged work.
+- Record actual changes, commit identifiers, verified test results and precise unresolved errors in the existing handoff. Continue independent approved work rather than stopping at a recoverable error. Never claim a write, test, merge or local action that was not verified.
+- Minimize API calls by batching supported reads where practical. No new spending or trading authorization is implied.
