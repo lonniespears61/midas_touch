@@ -65,3 +65,27 @@ class WarrenAnomalyTests(unittest.TestCase):
                     "timestamp":at("2026-12-14").isoformat()}
         with self.assertRaisesRegex(ValueError, "anomaly_research_suspension"):
             joe.create_order_intent({"side":"buy_to_open"}, decision, suspension=self.ledger)
+
+    def test_covered_exit_during_manual_hold(self):
+        for i in range(4):
+            self.ledger.record(str(i), at("2026-12-11"))
+        timestamp = at("2026-12-23").isoformat()
+        evidence = {"review_id":"review1", "paper_account_id":"paper1",
+                    "contract_id":"contract1", "available_quantity":2, "paper_only":True}
+        decision = joe.record_decision("joe-exit", timestamp, "exit", "reduce risk",
+                                       "test", position_review_id="review1", position_evidence=evidence)
+        order = {"order_id":"exit1", "contract_id":"contract1", "paper_account_id":"paper1",
+                 "side":"sell_to_close", "quantity":2, "order_type":"limit", "time_in_force":"day"}
+        intent = joe.create_order_intent(order, decision, suspension=self.ledger)
+        warren = Warren(suspension=self.ledger)
+        result = warren.record("risk1", timestamp, decision["id"], intent,
+                               1000, 100, 0, daily_realized_pnl=-10, held_quantity=2)
+        self.assertTrue(result["approved"])
+        self.assertEqual(result["reason"], "covered_close")
+        with self.assertRaises(ValueError):
+            joe.create_order_intent({**order, "quantity":3}, decision, suspension=self.ledger)
+        invalid = warren.record("risk2", timestamp, decision["id"], {**intent, "quantity":3},
+                                1000, 100, 0, held_quantity=2)
+        self.assertFalse(invalid["approved"])
+        self.assertEqual(self.ledger.entry_block_reason(at("2026-12-23")),
+                         "manual_anomaly_authorization_required")
