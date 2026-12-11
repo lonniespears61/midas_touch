@@ -13,7 +13,7 @@ class PaperSessionTests(unittest.TestCase):
     def test_end_to_end_and_idle_day_cost(self):
         report = replay(self.data)
         traded, idle = report["sessions"]
-        self.assertEqual([order["execution"]["fill_price"] for order in traded["orders"]], [1.1, 1.25])
+        self.assertEqual([order["execution"]["fill_price"] for order in traded["orders"]], [0.05, 0.20])
         self.assertEqual(traded["direction_grade"]["direction_outcome"], "successful")
         self.assertEqual(traded["financials"]["true_net_profit"], 11.70)
         self.assertEqual(idle["financials"]["true_net_profit"], -1)
@@ -61,10 +61,17 @@ class PaperSessionTests(unittest.TestCase):
                 bar[key] = 604 - i
         for quote in self.first["quotes"]:
             quote["contract_id"] = quote["contract_id"].replace("C", "P")
-        self.first["quotes"][1]["bid"] = 0.9
+        self.first["quotes"][1]["bid"] = 0.01
         row = replay(self.data)["sessions"][0]
         self.assertEqual(row["direction_grade"]["direction_outcome"], "successful")
-        self.assertEqual(row["financials"]["true_net_profit"], -23.30)
+        self.assertEqual(row["financials"]["true_net_profit"], -7.30)
+
+    def test_over_budget_premium_is_rejected_before_entry(self):
+        self.first["quotes"][0].update(bid=1, ask=1.1)
+        row = replay(self.data)["sessions"][0]
+        self.assertEqual(row["status"], "entry_rejected")
+        self.assertEqual(row["orders"][0]["risk"]["reason"], "projected_daily_loss_limit_exceeded")
+        self.assertIsNone(row["orders"][0].get("execution"))
 
     def test_registered_sessions_required(self):
         self.data["sessions"].pop()
@@ -77,7 +84,7 @@ class PaperSessionTests(unittest.TestCase):
         self.first["quotes"].append(quote)
         row = replay(self.data)["sessions"][0]
         checks = row["position_checks"]
-        self.assertEqual([c["fresh_bid"] for c in checks], [1, None])
+        self.assertEqual([c["fresh_bid"] for c in checks], [0.04, None])
         self.assertEqual([d["action"] for d in row["decisions"]], ["enter", "hold", "hold", "exit"])
         self.assertTrue(all(c["opening_fill_id"] == row["orders"][0]["execution"]["id"] for c in checks))
         self.assertEqual(row["financials"]["true_net_profit"], 11.70)

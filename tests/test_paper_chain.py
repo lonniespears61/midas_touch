@@ -23,17 +23,18 @@ class ChainTests(unittest.TestCase):
         ]
         decision=joe.record_decision("d1","2026-11-17T10:02:00Z","enter","fixture","joe-v2",["p1"],["m1"])
         order={"order_id":"o1","contract_id":"SPY-C","side":"buy_to_open","quantity":1,
-               "order_type":"limit","limit_price":1.25,"time_in_force":"day","paper_only":True}
+               "order_type":"limit","limit_price":0.05,"time_in_force":"day","paper_only":True}
         order_record={"id":"o1","agent":"Trader Joe","type":"output","timestamp":"2026-11-17T10:02:30Z","rules_version":"joe-v2","input_ids":["d1"]}
-        risk=warren.Warren().record("r1","2026-11-17T10:03:00Z","d1",order,500,0,100)
+        risk=warren.Warren().record("r1","2026-11-17T10:03:00Z","d1",order,500,0,5)
         validation=felix.validate_order("v1","2026-11-17T10:04:00Z",order,{},[],risk)
-        execution=barry.execute_paper("e1","2026-11-17T10:05:00Z",order,validation,risk,1.25)
+        execution=barry.execute_paper("e1","2026-11-17T10:05:00Z",order,validation,risk,0.05)
         self.assertTrue(validate_records(base+[decision,order_record,risk,validation,execution]))
 
     def test_approval_for_another_order_is_rejected(self):
         order={"order_id":"o1","contract_id":"SPY-C","side":"buy_to_open","quantity":1,
-               "order_type":"limit","limit_price":1.25,"time_in_force":"day","paper_only":True}
-        risk=warren.Warren().record("r1","2026-11-17T10:03:00Z","d1",order,500,0,100)
+               "order_type":"limit","limit_price":0.05,"time_in_force":"day","paper_only":True}
+        risk=warren.Warren().record("r1","2026-11-17T10:03:00Z","d1",order,500,0,5)
+        self.assertTrue(risk["approved"])
         changed={**order,"contract_id":"QQQ-C"}
         validation=felix.validate_order("v1","2026-11-17T10:04:00Z",changed,{},[],risk)
         self.assertFalse(validation["valid"])

@@ -97,8 +97,8 @@
           "timestamp": "2026-06-01T10:00:00-04:00",
           "available_at": "2026-06-01T10:00:00-04:00",
           "delay_minutes": 0,
-          "bid": 1,
-          "ask": 1.1,
+          "bid": 0.04,
+          "ask": 0.05,
           "bid_size": 1,
           "ask_size": 1
         },
@@ -107,8 +107,8 @@
           "timestamp": "2026-06-01T10:15:00-04:00",
           "available_at": "2026-06-01T10:15:00-04:00",
           "delay_minutes": 0,
-          "bid": 1.25,
-          "ask": 1.35,
+          "bid": 0.20,
+          "ask": 0.21,
           "bid_size": 1,
           "ask_size": 1
         }

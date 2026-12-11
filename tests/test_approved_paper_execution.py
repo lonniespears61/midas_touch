@@ -5,12 +5,17 @@ from datetime import datetime, date, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 from midas_core.approved_paper_execution import PaperDecisionRuntime, snapshot_id
+from midas_core.anomaly_suspension import AnomalySuspension
+from midas_core.execution_mode import ExecutionMode
 from midas_core.paper_recovery import resolve
 from midas_core.orchestrator import PaperOrchestrator
 from midas_core.session_calendar import in_core_session, session_hours, validate_sessions
 
 class SafeRuntimeTests(unittest.TestCase):
     def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ledger = AnomalySuspension(Path(tmp.name) / "journal.sqlite")
         self.now = datetime(2026,12,7,15,tzinfo=timezone.utc)
         self.broker = Mock(_account_id="fixture")
         self.pos = {"account":"fixture","contract_id":"SPY261207C00500000","quantity":1,"available_quantity":1}
@@ -18,12 +23,14 @@ class SafeRuntimeTests(unittest.TestCase):
                      "daily_realized_pnl":"0","fees":"0.25","positions":[],"ownership_verified":True,"open_order_count":0}
         self.packet = dict(id="d",snapshot_id=snapshot_id(self.snap),paper_account_id="fixture",origin="forward_paper",
                      paper_only=True,timestamp=self.now.isoformat(),action="enter",reason="fixture",rules_version="fixture",
-                     quantity=1,contract_id=self.pos["contract_id"],limit_price="1.10",prediction_ids=["c"],jones_ids=["j"])
+                     quantity=1,contract_id=self.pos["contract_id"],limit_price="0.05",prediction_ids=["c"],jones_ids=["j"])
         self.stop = Mock(return_value=False)
         self.auth = Mock(return_value=True)
         self.reader = Mock(side_effect=lambda key:copy.deepcopy(self.snap))
+        self.mode_reader = Mock(return_value=ExecutionMode.PAPER)
         self.run = PaperDecisionRuntime(self.broker,authority=object(),read_decision=lambda k:self.packet,read_snapshot=self.reader,
-                        authorized=self.auth,stopped=self.stop,clock=lambda:self.now)
+                        authorized=self.auth,stopped=self.stop,suspension=self.ledger,clock=lambda:self.now,
+                        read_verified_account_mode=self.mode_reader)
         def submit(e,t,o,v,r,*,authority,before_claim,before_place):
             if not v["valid"] or not r["approved"]:
                 raise ValueError("Rejected approval")
@@ -38,6 +45,89 @@ class SafeRuntimeTests(unittest.TestCase):
         self.assertEqual(order["snapshot_id"],self.packet["snapshot_id"])
         self.assertEqual([x.args[0] for x in self.reader.call_args_list],[self.packet["snapshot_id"],None])
         self.assertGreaterEqual(self.auth.call_count,3)
+
+    def test_execution_mode_mismatches_block(self):
+        for mode in (ExecutionMode.LIVE, None, "paper", True):
+            with self.subTest(mode=mode):
+                self.mode_reader.return_value = mode
+                with self.assertRaises(ValueError):
+                    self.run.execute("d")
+        self.mode_reader.return_value = ExecutionMode.PAPER
+        self.run._requested_mode = ExecutionMode.LIVE
+        with self.assertRaises(ValueError):
+            self.run.execute("d")
+        self.broker._submit_approved.assert_not_called()
+
+    def test_factory_uses_same_persistent_journal_and_sandbox_account(self):
+        from importlib import import_module
+        from unittest.mock import patch
+        adapter = import_module("agents.06-barry.webull_paper_orders")
+        self.ledger.record("existing-anomaly", self.now)
+        readers = dict(read_decision=lambda k:self.packet, read_snapshot=self.reader,
+                       authorized=self.auth, stopped=self.stop, clock=lambda:self.now)
+        with patch.object(adapter, "WebullPaperOrders", return_value=self.broker) as make, \
+                patch("midas_core.webull_paper.select_paper_account", return_value={"account_id":"fixture"}) as select:
+            runtime = PaperDecisionRuntime.for_paper_account("fixture", self.ledger.database_path, **readers)
+            self.assertEqual(make.call_args.args, ("fixture", self.ledger.database_path))
+            self.assertEqual(runtime.suspension.database_path, self.ledger.database_path)
+            with self.assertRaisesRegex(ValueError, "anomaly_research_suspension"):
+                runtime.execute("d")
+            select.assert_called_with(self.broker._client, "fixture")
+            self.broker._submit_approved.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "cannot be overridden"):
+                PaperDecisionRuntime.for_paper_account("fixture", self.ledger.database_path,
+                    read_verified_account_mode=self.mode_reader, **readers)
+
+    def test_mode_change_after_approval_stops_placement(self):
+        def submit(e, t, o, v, r, *, authority, before_claim, before_place):
+            before_claim()
+            self.mode_reader.return_value = ExecutionMode.LIVE
+            before_place()
+            self.fail("An entry reached placement with mismatched account mode")
+        self.broker._submit_approved.side_effect = submit
+        with self.assertRaisesRegex(ValueError, "Verified paper account required"):
+            self.run.execute("d")
+
+    def test_reject_projected_daily_loss_before_placement(self):
+        self.packet["limit_price"] = "1.10"
+        with self.assertRaisesRegex(ValueError, "projected_daily_loss_limit_exceeded"):
+            self.run.execute("d")
+        self.broker._submit_approved.assert_not_called()
+
+    def test_persistent_hold_blocks_entry_and_allows_covered_exit(self):
+        self.ledger.record("anomaly", self.now)
+        self.run.suspension = AnomalySuspension(self.ledger.database_path)
+        with self.assertRaisesRegex(ValueError, "anomaly_research_suspension"):
+            self.run.execute("d")
+        self.broker._submit_approved.assert_not_called()
+        self.snap["positions"] = [self.pos]
+        self.packet.update(action="exit", snapshot_id=snapshot_id(self.snap))
+        self.broker.owned_quantity.return_value = 1
+        self.assertEqual(self.run.execute("d")["side"], "sell_to_close")
+
+    def test_new_hold_stops_claim_and_placement(self):
+        for stage in ("claim", "place"):
+            with self.subTest(stage=stage):
+                ledger = AnomalySuspension(Path(self.ledger.database_path).with_name(stage + ".sqlite"))
+                self.run.suspension = ledger
+                def submit(e, t, o, v, r, *, authority, before_claim, before_place):
+                    if stage == "claim":
+                        ledger.record(stage, self.now)
+                    before_claim()
+                    if stage == "place":
+                        ledger.record(stage, self.now)
+                    before_place()
+                    self.fail("An entry reached placement during a hold")
+                self.broker._submit_approved.side_effect = submit
+                with self.assertRaisesRegex(ValueError, "anomaly_research_suspension"):
+                    self.run.execute("d")
+
+    def test_ledger_failure_blocks_entry(self):
+        from unittest.mock import patch
+        with patch.object(self.ledger, "entry_block_reason", side_effect=OSError("unavailable")):
+            with self.assertRaises((ValueError, OSError)):
+                self.run.execute("d")
+        self.broker._submit_approved.assert_not_called()
 
     def test_reject_changed_account_at_claim_time(self):
         self.reader.side_effect=[self.snap,{**self.snap,"committed":"50"}]
