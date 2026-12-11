@@ -49,8 +49,20 @@ class PaperDecisionRuntime:
     def for_paper_account(cls, account_id, journal, **trusted_readers):
         adapter = import_module("agents.06-barry.webull_paper_orders").WebullPaperOrders
         authority = object()
-        return cls(adapter(account_id,journal,execution_authority=authority),
-                   authority=authority,**trusted_readers)
+        from midas_core.webull_paper import select_paper_account
+        broker = adapter(account_id,journal,execution_authority=authority)
+        def verify_account_mode(requested_account):
+            if requested_account != account_id:
+                raise ValueError("Paper account identity mismatch")
+            # Use the same sandbox-only client that will submit the order.
+            account = select_paper_account(broker._client, requested_account)
+            if account.get("account_id") != requested_account:
+                raise ValueError("Sandbox account identity mismatch")
+            return ExecutionMode.PAPER
+        if "read_verified_account_mode" in trusted_readers:
+            raise ValueError("Production paper account verifier cannot be overridden")
+        return cls(broker, authority=authority,
+                   read_verified_account_mode=verify_account_mode, **trusted_readers)
 
     def __init__(self, broker, *, authority, read_decision, read_snapshot, authorized, stopped,
                  clock=lambda: datetime.now(timezone.utc), requested_mode=ExecutionMode.PAPER,
