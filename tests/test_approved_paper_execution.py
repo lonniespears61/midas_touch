@@ -5,6 +5,7 @@ from datetime import datetime, date, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 from midas_core.approved_paper_execution import PaperDecisionRuntime, snapshot_id
+from midas_core.execution_mode import ExecutionMode
 from midas_core.paper_recovery import resolve
 from midas_core.orchestrator import PaperOrchestrator
 from midas_core.session_calendar import in_core_session, session_hours, validate_sessions
@@ -22,8 +23,10 @@ class SafeRuntimeTests(unittest.TestCase):
         self.stop = Mock(return_value=False)
         self.auth = Mock(return_value=True)
         self.reader = Mock(side_effect=lambda key:copy.deepcopy(self.snap))
+        self.mode_reader = Mock(return_value=ExecutionMode.PAPER)
         self.run = PaperDecisionRuntime(self.broker,authority=object(),read_decision=lambda k:self.packet,read_snapshot=self.reader,
-                        authorized=self.auth,stopped=self.stop,clock=lambda:self.now)
+                        authorized=self.auth,stopped=self.stop,clock=lambda:self.now,
+                        read_verified_account_mode=self.mode_reader)
         def submit(e,t,o,v,r,*,authority,before_claim,before_place):
             if not v["valid"] or not r["approved"]:
                 raise ValueError("Rejected approval")
@@ -38,6 +41,18 @@ class SafeRuntimeTests(unittest.TestCase):
         self.assertEqual(order["snapshot_id"],self.packet["snapshot_id"])
         self.assertEqual([x.args[0] for x in self.reader.call_args_list],[self.packet["snapshot_id"],None])
         self.assertGreaterEqual(self.auth.call_count,3)
+
+    def test_execution_mode_mismatches_block(self):
+        for mode in (ExecutionMode.LIVE, None, "paper", True):
+            with self.subTest(mode=mode):
+                self.mode_reader.return_value = mode
+                with self.assertRaises(ValueError):
+                    self.run.execute("d")
+        self.mode_reader.return_value = ExecutionMode.PAPER
+        self.run._requested_mode = ExecutionMode.LIVE
+        with self.assertRaises(ValueError):
+            self.run.execute("d")
+        self.broker._submit_approved.assert_not_called()
 
     def test_reject_changed_account_at_claim_time(self):
         self.reader.side_effect=[self.snap,{**self.snap,"committed":"50"}]
