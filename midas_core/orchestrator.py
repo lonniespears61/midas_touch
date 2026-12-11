@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 class PaperOrchestrator:
     def __init__(self, database_path):
+        self.database_path = database_path
         self.db = sqlite3.connect(database_path)
         self.db.execute("""create table if not exists events(
             id text primary key, stage text not null, payload text not null,
