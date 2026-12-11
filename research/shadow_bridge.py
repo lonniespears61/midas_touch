@@ -1,9 +1,13 @@
 """Explicit offline bridge; never submits broker orders."""
-import hashlib
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from midas_core.stock_quotes import normalize_stock_quote
 from decimal import Decimal
 from shadow_recorder import ShadowRecorder, timestamp
 
 def capture(recorder, prediction, symbol, quote, quantity, cost):
+    quote = normalize_stock_quote(quote, received_at=quote['received_at'])
     if prediction["decision"] != "prediction" or prediction["direction"] != "up":
         raise ValueError("Long-stock hypothesis required")
     if symbol not in prediction["symbols"] or quote["symbol"] != symbol:
