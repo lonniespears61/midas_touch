@@ -18,7 +18,8 @@ class ShadowBridgeTests(unittest.TestCase):
                          predicted_at="2026-12-10T14:00:01+00:00")
         self.quote = dict(symbol="ABC", asset_type="stock", observation_id="q1",
                           timestamp="2026-12-10T14:00:01.500+00:00",
-                          ask="2.00", ask_size=100)
+                          ask="2.00", ask_size=100, bid="1.99", bid_size=100,
+                          delayed=False, received_at="2026-12-10T14:00:01.600+00:00")
 
     def test_capture_close_report_restart(self):
         ident = capture(self.rec,self.pred,"ABC",self.quote,10,"0.50")
@@ -38,6 +39,9 @@ class ShadowBridgeTests(unittest.TestCase):
             (self.pred,{**self.quote,"asset_type":"option"}),
             (self.pred,{**self.quote,"observation_id":""}),
             (self.pred,{**self.quote,"ask_size":1}),
+            (self.pred,{**self.quote,"delayed":True}),
+            (self.pred,{**self.quote,"bid":"2.01"}),
+            (self.pred,{**self.quote,"received_at":"2026-12-10T14:00:04+00:00"}),
             (self.pred,{**self.quote,"timestamp":"2026-12-10T14:00:03+00:00"})]:
             with self.assertRaises(ValueError):
                 capture(self.rec,pred,"ABC",quote,10,"0.50")
