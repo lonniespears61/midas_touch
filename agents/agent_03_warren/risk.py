@@ -9,15 +9,18 @@ class RiskDecision:
     reason:str
 
 class Warren:
-    def __init__(self,max_exposure=Decimal("0.20"),max_daily_loss=Decimal("0.05")):
+    def __init__(self,max_exposure=Decimal("0.20"),max_daily_loss=Decimal("0.05"), *, daily_profit_target=Decimal("10")):
         self.max_exposure=Decimal(str(max_exposure)); self.max_daily_loss=Decimal(str(max_daily_loss))
+        self.daily_profit_target=Decimal(str(daily_profit_target))
+        if not all(x.is_finite() and x>0 for x in (self.max_exposure,self.max_daily_loss,self.daily_profit_target)):
+            raise ValueError("Risk limits must be finite and positive")
     def assess(self,equity,committed,proposed_cost,daily_realized_pnl=0,fees=0):
         try: equity,committed,cost,pnl,fees=map(lambda x:Decimal(str(x)),(equity,committed,proposed_cost,daily_realized_pnl,fees))
         except InvalidOperation: return RiskDecision(False,"invalid_account_or_cost")
         if not all(x.is_finite() for x in (equity,committed,cost,pnl,fees)) or equity<=0 or committed<0 or cost<=0 or fees<0:
             return RiskDecision(False,"invalid_account_or_cost")
         total=cost+fees
-        if -pnl>=equity*self.max_daily_loss:return RiskDecision(False,"daily_loss_limit_reached")
+        if -pnl>=min(self.daily_profit_target,equity*self.max_daily_loss):return RiskDecision(False,"daily_loss_limit_reached")
         if total>equity*self.max_exposure:return RiskDecision(False,"single_trade_exposure_exceeded")
         if committed+total>equity:return RiskDecision(False,"insufficient_uncommitted_equity")
         return RiskDecision(True,"approved")
