@@ -18,7 +18,7 @@ class SafeRuntimeTests(unittest.TestCase):
                      "daily_realized_pnl":"0","fees":"0.25","positions":[],"ownership_verified":True,"open_order_count":0}
         self.packet = dict(id="d",snapshot_id=snapshot_id(self.snap),paper_account_id="fixture",origin="forward_paper",
                      paper_only=True,timestamp=self.now.isoformat(),action="enter",reason="fixture",rules_version="fixture",
-                     quantity=1,contract_id=self.pos["contract_id"],limit_price="1.10",prediction_ids=["c"],jones_ids=["j"])
+                     quantity=1,contract_id=self.pos["contract_id"],limit_price="0.05",prediction_ids=["c"],jones_ids=["j"])
         self.stop = Mock(return_value=False)
         self.auth = Mock(return_value=True)
         self.reader = Mock(side_effect=lambda key:copy.deepcopy(self.snap))
@@ -38,6 +38,11 @@ class SafeRuntimeTests(unittest.TestCase):
         self.assertEqual(order["snapshot_id"],self.packet["snapshot_id"])
         self.assertEqual([x.args[0] for x in self.reader.call_args_list],[self.packet["snapshot_id"],None])
         self.assertGreaterEqual(self.auth.call_count,3)
+
+    def test_reject_projected_daily_loss_before_placement(self):
+        self.packet["limit_price"] = "1.10"
+        with self.assertRaisesRegex(ValueError, "Rejected approval"):
+            self.run.execute("d")
 
     def test_reject_changed_account_at_claim_time(self):
         self.reader.side_effect=[self.snap,{**self.snap,"committed":"50"}]
