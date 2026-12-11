@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from decimal import Decimal,InvalidOperation
 from midas_core.orders import order_fingerprint
+from datetime import datetime
 
 @dataclass(frozen=True)
 class RiskDecision:
@@ -9,9 +10,10 @@ class RiskDecision:
     reason:str
 
 class Warren:
-    def __init__(self,max_exposure=Decimal("0.20"),max_daily_loss=Decimal("0.05"), *, daily_profit_target=Decimal("10")):
+    def __init__(self,max_exposure=Decimal("0.20"),max_daily_loss=Decimal("0.05"), *, daily_profit_target=Decimal("10"), suspension=None):
         self.max_exposure=Decimal(str(max_exposure)); self.max_daily_loss=Decimal(str(max_daily_loss))
         self.daily_profit_target=Decimal(str(daily_profit_target))
+        self.suspension=suspension
         if not all(x.is_finite() and x>0 for x in (self.max_exposure,self.max_daily_loss,self.daily_profit_target)):
             raise ValueError("Risk limits must be finite and positive")
     def assess(self,equity,committed,proposed_cost,daily_realized_pnl=0,fees=0):
@@ -34,6 +36,13 @@ class Warren:
             result = RiskDecision(covered, "covered_close" if covered else "invalid_close")
         else:
             result=self.assess(equity,committed,proposed_cost,daily_realized_pnl,fees)
+            if self.suspension is not None:
+                try:
+                    blocked=self.suspension.entry_block_reason(datetime.fromisoformat(timestamp))
+                except Exception:
+                    blocked="anomaly_state_unavailable"
+                if blocked:
+                    result=RiskDecision(False,blocked)
         return {"id":decision_id,"agent":"Warren","type":"risk_decision","timestamp":timestamp,
                 "rules_version":rules_version,"input_ids":[joe_decision_id,order["order_id"]],
                 "order_id":order["order_id"],"order_fingerprint":order_fingerprint(order),
