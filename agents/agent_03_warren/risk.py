@@ -22,7 +22,10 @@ class Warren:
         if not all(x.is_finite() for x in (equity,committed,cost,pnl,fees)) or equity<=0 or committed<0 or cost<=0 or fees<0:
             return RiskDecision(False,"invalid_account_or_cost")
         total=cost+fees
-        if -pnl>=min(self.daily_profit_target,equity*self.max_daily_loss):return RiskDecision(False,"daily_loss_limit_reached")
+        loss_limit=min(self.daily_profit_target,equity*self.max_daily_loss)
+        if -pnl>=loss_limit:return RiskDecision(False,"daily_loss_limit_reached")
+        # Long option premium and fees are fully at risk; reserve existing exposure too.
+        if pnl-committed-total < -loss_limit:return RiskDecision(False,"projected_daily_loss_limit_exceeded")
         if total>equity*self.max_exposure:return RiskDecision(False,"single_trade_exposure_exceeded")
         if committed+total>equity:return RiskDecision(False,"insufficient_uncommitted_equity")
         return RiskDecision(True,"approved")
