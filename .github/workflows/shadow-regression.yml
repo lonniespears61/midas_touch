@@ -1,0 +1,20 @@
+name: Shadow regression
+on:
+  push:
+    branches: [daily-policy-prototype]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Shadow integration
+        run: python -m unittest discover -s research -p test_shadow_bridge.py -v
+      - name: Stock quote validation
+        if: always()
+        run: python -m unittest discover -s tests -p test_stock_quotes.py -v
