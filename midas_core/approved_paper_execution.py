@@ -13,6 +13,7 @@ from decimal import Decimal
 from importlib import import_module
 from midas_core.session_calendar import ET, in_core_session
 from midas_core.orders import order_fingerprint
+from midas_core.anomaly_suspension import AnomalySuspension
 
 joe = import_module("agents.05-trader-joe.joe")
 felix = import_module("agents.15-felix.felix")
@@ -45,14 +46,18 @@ def snapshot_id(snapshot):
 
 class PaperDecisionRuntime:
     @classmethod
-    def for_paper_account(cls, account_id, journal, **trusted_readers):
+    def for_paper_account(cls, account_id, journal, *, verify_owner=None, **trusted_readers):
         adapter = import_module("agents.06-barry.webull_paper_orders").WebullPaperOrders
         authority = object()
         return cls(adapter(account_id,journal,execution_authority=authority),
-                   authority=authority,**trusted_readers)
+                   authority=authority, suspension=AnomalySuspension(journal, verify_owner=verify_owner),
+                   **trusted_readers)
 
-    def __init__(self, broker, *, authority, read_decision, read_snapshot, authorized, stopped,
+    def __init__(self, broker, *, authority, read_decision, read_snapshot, authorized, stopped, suspension,
                  clock=lambda: datetime.now(timezone.utc)):
+        if not isinstance(suspension, AnomalySuspension):
+            raise ValueError("Persistent anomaly suspension ledger required")
+        self.suspension = suspension
         self.__authority = authority
         self.broker, self.read_decision, self.read_snapshot = broker, read_decision, read_snapshot
         self.authorized, self.stopped, self.clock = authorized, stopped, clock
@@ -117,18 +122,29 @@ class PaperDecisionRuntime:
             quantity=quantity,limit_price=str(price),side="sell_to_close" if closing else "buy_to_open",
             order_type="limit",time_in_force="day",execution_origin="webull_paper",paper_account_id=account,
             prediction_ids=list(packet["prediction_ids"]),jones_ids=list(packet["jones_ids"]),
-            snapshot_id=sid,snapshot_at=snapshot["observed_at"]), decision)
+            snapshot_id=sid,snapshot_at=snapshot["observed_at"]), decision, suspension=self.suspension)
         def recheck():
             check = self.clock()
             self._gates(decision_id,check)
             fresh(snapshot["observed_at"],check)
             fresh(packet["timestamp"],check)
+            if not closing:
+                try:
+                    blocked = self.suspension.entry_block_reason(check)
+                except Exception as exc:
+                    raise ValueError("anomaly_state_unavailable") from exc
+                if blocked:
+                    raise ValueError(blocked)
         recheck()
-        risk = Warren().record(decision_id+"/risk",now.isoformat(),decision_id,order,number(snapshot["equity"]),
+        risk = Warren(suspension=self.suspension).record(decision_id+"/risk",now.isoformat(),decision_id,order,number(snapshot["equity"]),
                 number(snapshot["committed"]),0 if closing else price*quantity*100,
                 daily_realized_pnl=number(snapshot["daily_realized_pnl"]),fees=fee,
                 held_quantity=positions[contract] if closing else None)
+        if risk["approved"] is not True:
+            raise ValueError(risk["reason"])
         validation = felix.validate_order(decision_id+"/validation",now.isoformat(),order,positions,[],risk)
+        if validation["valid"] is not True:
+            raise ValueError("Felix rejected order")
         def before_claim():
             new = self.read_snapshot(None)
             fresh(new["observed_at"],self.clock())
