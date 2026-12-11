@@ -14,6 +14,7 @@ from importlib import import_module
 from midas_core.session_calendar import ET, in_core_session
 from midas_core.orders import order_fingerprint
 from midas_core.anomaly_suspension import AnomalySuspension
+from midas_core.execution_mode import ExecutionMode, require_paper_mode
 
 joe = import_module("agents.05-trader-joe.joe")
 felix = import_module("agents.15-felix.felix")
@@ -49,20 +50,38 @@ class PaperDecisionRuntime:
     def for_paper_account(cls, account_id, journal, *, verify_owner=None, **trusted_readers):
         adapter = import_module("agents.06-barry.webull_paper_orders").WebullPaperOrders
         authority = object()
-        return cls(adapter(account_id,journal,execution_authority=authority),
-                   authority=authority, suspension=AnomalySuspension(journal, verify_owner=verify_owner),
-                   **trusted_readers)
+        from midas_core.webull_paper import select_paper_account
+        broker = adapter(account_id,journal,execution_authority=authority)
+        def verify_account_mode(requested_account):
+            if requested_account != account_id:
+                raise ValueError("Paper account identity mismatch")
+            account = select_paper_account(broker._client, requested_account)
+            if account.get("account_id") != requested_account:
+                raise ValueError("Sandbox account identity mismatch")
+            return ExecutionMode.PAPER
+        if "read_verified_account_mode" in trusted_readers:
+            raise ValueError("Production paper account verifier cannot be overridden")
+        return cls(broker, authority=authority,
+                   suspension=AnomalySuspension(journal, verify_owner=verify_owner),
+                   read_verified_account_mode=verify_account_mode, **trusted_readers)
 
     def __init__(self, broker, *, authority, read_decision, read_snapshot, authorized, stopped, suspension,
-                 clock=lambda: datetime.now(timezone.utc)):
+                 clock=lambda: datetime.now(timezone.utc), requested_mode=ExecutionMode.PAPER,
+                 read_verified_account_mode=None):
         if not isinstance(suspension, AnomalySuspension):
             raise ValueError("Persistent anomaly suspension ledger required")
         self.suspension = suspension
         self.__authority = authority
+        self._requested_mode = requested_mode
+        self._read_verified_account_mode = read_verified_account_mode
         self.broker, self.read_decision, self.read_snapshot = broker, read_decision, read_snapshot
         self.authorized, self.stopped, self.clock = authorized, stopped, clock
 
     def _gates(self, key, now):
+        if self._read_verified_account_mode is None:
+            raise ValueError("Independent account mode verification required")
+        require_paper_mode(self._requested_mode,
+                           self._read_verified_account_mode(self.broker._account_id))
         if self.stopped() is not False or self.authorized(self.broker._account_id,key) is not True:
             raise ValueError("Paper operation stopped or not authorized")
         if not in_core_session(now):

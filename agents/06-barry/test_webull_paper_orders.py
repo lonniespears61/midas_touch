@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
 from time import time_ns
@@ -32,22 +33,32 @@ class WebullOrderTests(unittest.TestCase):
         self.addCleanup(reader.stop)
         self.quote_reader.side_effect = lambda client, contract: {
             "symbol": contract, "quote_time": time_ns() // 1_000_000, "delay_minutes": 0,
-            "bid": "1.20", "ask": "1.25"}
+            "bid": "0.04", "ask": "0.05"}
         self.intent = {"order_id": "o1", "contract_id": "SPY270115C00500000",
                        "side": "buy_to_open", "quantity": 1, "order_type": "limit",
-                       "limit_price": "1.25", "time_in_force": "day", "paper_account_id": "paper-test",
+                       "limit_price": "0.05", "time_in_force": "day", "paper_account_id": "paper-test",
                        "execution_origin": "webull_paper"}
         self.approve()
-        self.sdk.preview_order.return_value = response({"estimated_cost": "125.25",
-                                                       "estimated_transaction_fee": "0.25"})
 
     def approve(self):
         side = self.intent["side"]
-        decision = joe.record_decision("d1", "t", "enter" if side == "buy_to_open" else "exit",
-                                       "fixture", "test", ["c"], ["j"])
+        closing = side == "sell_to_close"
+        held = self.intent["quantity"] if closing else None
+        evidence = {"review_id": "fixture-review", "paper_only": True,
+                    "paper_account_id": self.intent["paper_account_id"],
+                    "contract_id": self.intent["contract_id"], "available_quantity": held}
+        decision = joe.record_decision("d1", "t", "exit" if closing else "enter",
+                                       "fixture", "test", ["c"], ["j"],
+                                       **({"position_review_id": "fixture-review", "position_evidence": evidence} if closing else {}))
         self.order = joe.create_order_intent(self.intent, decision)
-        self.risk = Warren().record("r1", "t", decision["id"], self.order, 10000, 0, 125, fees=0.25)
-        self.validation = felix.validate_order("v1", "t", self.order, {self.order["contract_id"]: 1}, [], self.risk)
+        premium = Decimal("0") if closing else Decimal(self.intent["limit_price"]) * self.intent["quantity"] * 100
+        self.risk = Warren().record("r1", "t", decision["id"], self.order, 10000, 0, premium,
+                                    fees=Decimal("0.25"), held_quantity=held)
+        self.validation = felix.validate_order("v1", "t", self.order, {self.order["contract_id"]: held or 0}, [], self.risk)
+        self.assertTrue(self.risk["approved"], self.risk["reason"])
+        self.assertTrue(self.validation["valid"], self.validation["errors"])
+        self.sdk.preview_order.return_value = response({"estimated_cost": str(premium + Decimal("0.25")),
+                                                       "estimated_transaction_fee": "0.25"})
         self.cid = self.order["order_fingerprint"][:32]
         self.sdk.place_order.return_value = response({"client_order_id": self.cid, "order_id": "w1"})
 
@@ -117,12 +128,12 @@ class WebullOrderTests(unittest.TestCase):
         from unittest.mock import patch
         import sqlite3
         from contextlib import closing
-        self.intent.update(quantity=2, limit_price="0.60")
+        self.intent.update(quantity=2, limit_price="0.04")
         self.approve()
         self.submit()
         def detail(status,qty):
             return response({"orders":[{"client_order_id":self.cid,"status":status,
-                         "quantity":"2","filled_quantity":qty,"filled_price":"0.55"}]})
+                         "quantity":"2","filled_quantity":qty,"filled_price":"0.03"}]})
         self.sdk.get_order_detail.return_value=detail("PARTIAL_FILLED","1")
         self.assertTrue(self.broker.reconcile_submissions()[0]["resolved"])
         self.sdk.get_order_detail.return_value=detail("CANCELLED","0")
@@ -136,7 +147,7 @@ class WebullOrderTests(unittest.TestCase):
 
     def test_terminal_fill_requires_quantity_price_and_account(self):
         self.submit()
-        row = {"client_order_id": self.cid, "status": "FILLED", "filled_quantity": "1", "filled_price": "1.23"}
+        row = {"client_order_id": self.cid, "status": "FILLED", "filled_quantity": "1", "filled_price": "0.04"}
         for override in ({"filled_quantity": "0"}, {"filled_price": "NaN"}, {"account_id": "other"}, {"side":"SELL"}, {"contract_id":"other"}):
             self.sdk.get_order_detail.return_value = response({"orders": [{**row, **override}]})
             self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
@@ -190,10 +201,10 @@ class WebullOrderTests(unittest.TestCase):
 
     def test_bad_preview_never_places(self):
         for preview in [response({}, 403), response({}),
-                        response({"currency": "CAD", "estimated_cost": "125", "estimated_transaction_fee": "0"}),
+                        response({"currency": "CAD", "estimated_cost": "5", "estimated_transaction_fee": "0"}),
                         response({"estimated_cost": "NaN", "estimated_transaction_fee": "0"}),
-                        response({"estimated_cost": "130", "estimated_transaction_fee": "0"}),
-                        response({"estimated_cost": "125", "estimated_transaction_fee": "0.26"})]:
+                        response({"estimated_cost": "10.01", "estimated_transaction_fee": "0"}),
+                        response({"estimated_cost": "5", "estimated_transaction_fee": "0.26"})]:
             self.sdk.preview_order.return_value = preview
             with self.assertRaises((ValueError, RuntimeError)):
                 self.submit()
