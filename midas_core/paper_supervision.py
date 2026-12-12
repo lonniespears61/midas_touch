@@ -66,6 +66,11 @@ class PaperSupervision:
             alerts = RuntimeAlerts(queue.db)
             state = self.inspect_queue(queue,now)
             if state["stopped"]:
+                # Existing queue failures must notify even when no runtime cycle runs.
+                # Keep an active failure episode stable across stopped observations.
+                if state["events_requiring_review"] and not queue.db.execute(
+                        "SELECT 1 FROM runtime_alerts WHERE active=1 LIMIT 1").fetchone():
+                    alerts.record("blocked_reconciliation")
                 stopped_observation = True
                 positions = read_positions()
                 if not isinstance(positions,list):
