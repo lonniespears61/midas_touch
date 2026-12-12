@@ -67,6 +67,8 @@ def fill_inventory(journal, account_key, *, account_id=None):
             WHERE s.account_key=? ORDER BY s.order_id""",(account_key,)).fetchall()
     fills, unresolved = [], []
     incomplete = []
+    zero_fills = []
+    broker_ids = set()
     for key,client,state,contract,side,ordered,raw,metadata,fingerprint,approved_at in rows:
         if state=="confirmed_not_placed":
             continue
@@ -77,13 +79,19 @@ def fill_inventory(journal, account_key, *, account_id=None):
             continue
         d=json.loads(raw)
         approval=json.loads(metadata) if metadata else {}
-        if not _verified_chain(account_key,key,client,fingerprint,(contract,side,ordered),approval,approved_at,d,account_id):
+        broker_id = str(d.get("order_id","")).strip()
+        if (not broker_id or broker_id in broker_ids or
+                not _verified_chain(account_key,key,client,fingerprint,(contract,side,ordered),approval,approved_at,d,account_id)):
             incomplete.append(key)
+        broker_ids.add(broker_id)
         approval.pop("intent",None)
         qty=Decimal(str(d["filled_quantity"]))
         if not qty.is_finite() or qty<0 or qty!=qty.to_integral_value() or d["client_order_id"]!=client:
             raise ValueError("Invalid cumulative fill identity or quantity")
         if not qty:
+            if state=="terminal":
+                zero_fills.append(dict(client_id=client,approved_at=approved_at,
+                                       reported_commission=d.get("commission"),reported_fees=d.get("fees")))
             continue
         price=Decimal(str(d["filled_price"]))
         if not price.is_finite() or price<=0 or not contract or side not in ("buy_to_open","sell_to_close") or not ordered or qty>ordered:
@@ -93,7 +101,7 @@ def fill_inventory(journal, account_key, *, account_id=None):
                           reported_commission=d.get("commission"),reported_fees=d.get("fees"),
                           approval=approval,state=state))
     return dict(account_key=account_key,fills=fills,unresolved=unresolved,claim_count=len(rows),
-                incomplete_lineage=incomplete,true_net_profit=None)
+                zero_fills=zero_fills,incomplete_lineage=incomplete,true_net_profit=None)
 
 def closed_session(inventory, *, session, provenance, settlement, operating):
     """Calculate a single, independently reconciled day; missing evidence suppresses net.
@@ -131,13 +139,29 @@ def closed_session(inventory, *, session, provenance, settlement, operating):
             if not amount.is_finite() or amount<0:
                 raise ValueError("Invalid operating cost")
     fills=inventory["fills"]
-    fees=settlement.get("all_in_order_fees",{})
-    if set(fees)!={f["client_id"] for f in fills} or len(fees)!=len(fills):
+    zero_fills=inventory.get("zero_fills",[])
+    fees=settlement.get("all_in_order_fees")
+    orders=fills+zero_fills
+    if (not isinstance(fees,dict) or set(fees)!={f["client_id"] for f in orders}
+            or len(fees)!=len(orders) or any(value is None for value in fees.values())):
         return result
     positions={}
     premium=Decimal(0)
     costs=Decimal(0)
     events=[]
+    for f in orders:
+        fee=Decimal(str(fees[f["client_id"]]))
+        reported=[Decimal(str(f[k])) for k in ("reported_commission","reported_fees") if f.get(k) is not None]
+        if (not fee.is_finite() or fee<0 or any(not x.is_finite() or x<0 for x in reported)
+                or sum(reported)>fee):
+            return result
+        costs+=fee
+    for item in zero_fills:
+        if not item.get("approved_at"):
+            return result
+        stamp=datetime.fromisoformat(item["approved_at"])
+        if stamp.utcoffset() is None or stamp.astimezone(ET).date().isoformat()!=session:
+            return result
     for f in fills:
         ts=f.get("filled_time")
         if not ts or not f.get("approval") or f["state"]!="terminal":
@@ -147,11 +171,7 @@ def closed_session(inventory, *, session, provenance, settlement, operating):
             return result
         q=Decimal(str(f["quantity"]))
         price=Decimal(str(f["price"]))
-        fee=Decimal(str(fees[f["client_id"]]))
-        reported=[Decimal(str(f[k])) for k in ("reported_commission","reported_fees") if f.get(k) is not None]
-        if any(not x.is_finite() or x<0 for x in reported) or sum(reported)>fee:
-            return result
-        if not all(x.is_finite() for x in (q,price,fee)) or fee<0 or q<=0 or price<=0:
+        if not all(x.is_finite() for x in (q,price)) or q<=0 or price<=0:
             raise ValueError("Invalid settlement amount")
         if f["side"] not in {"buy_to_open","sell_to_close"} or q!=q.to_integral_value():
             raise ValueError("Invalid option side or quantity")
@@ -159,7 +179,6 @@ def closed_session(inventory, *, session, provenance, settlement, operating):
         events.append((dt,f["contract"],signed))
         positions[f["contract"]]=positions.get(f["contract"],0)+signed
         premium-=signed*price*100
-        costs+=fee
     running={}
     for dt,contract,signed in sorted(events):
         running[contract]=running.get(contract,0)+signed

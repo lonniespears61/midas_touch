@@ -33,7 +33,10 @@ class ManualApproval:
         if not row or now.astimezone(ET).date().isoformat() <= row[1]:
             raise PermissionError("No eligible manual hold or cooldown incomplete")
         latest = db.execute("SELECT max(rowid) FROM warren_anomalies").fetchone()[0]
-        return _hash(json.dumps([self.owner,event,*row,latest]))
+        return _hash(json.dumps([self.path,self.owner,event,*row,latest]))
+
+    def _command(self):
+        return "APPROVE PAPER HOLD " + secrets.token_hex(12)
 
     def begin(self, event):
         with closing(sqlite3.connect(self.path, uri=True)) as db, db:
@@ -42,7 +45,7 @@ class ManualApproval:
             binding = self._eligible(db, event, now)
             db.execute("""CREATE TABLE IF NOT EXISTS manual_challenge(
                 event_id TEXT PRIMARY KEY, binding TEXT, digest TEXT, issued INTEGER)""")
-            command = "APPROVE PAPER HOLD " + secrets.token_hex(12)
+            command = self._command()
             db.execute("INSERT OR REPLACE INTO manual_challenge VALUES (?,?,?,?)",
                        (event,binding,_hash(command),int(now.timestamp())))
             return command

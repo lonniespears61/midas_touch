@@ -80,6 +80,15 @@ class ChainTests(unittest.TestCase):
                 return closed_session(inv,session=settlement["session"],provenance="Webull PaperTrade",
                                       settlement=settlement,operating=operating)
             self.assertEqual(compute()["true_net_profit"],"1.35")
+            inv["zero_fills"].append(dict(client_id="cancel",approved_at=now.isoformat(),reported_fees=".05"))
+            self.assertIsNone(compute()["true_net_profit"])
+            for price in (None,"0","NaN"):
+                fees["cancel"]=price
+                self.assertIsNone(compute()["true_net_profit"])
+            fees["cancel"]=".05"
+            self.assertEqual(compute()["true_net_profit"],"1.30")
+            inv["zero_fills"].clear()
+            del fees["cancel"]
             key=next(iter(fees))
             fees[key]=".10"
             self.assertIsNone(compute()["true_net_profit"])
@@ -89,6 +98,15 @@ class ChainTests(unittest.TestCase):
                 compute()
             operating["cost_records"].pop()
             with closing(sqlite3.connect(journal)) as db,db:
+                raw=db.execute("SELECT detail FROM paper_terminal_evidence WHERE order_id='exit/order'").fetchone()[0]
+                changed=dict(json.loads(raw),order_id="mock-enter")
+                db.execute("UPDATE paper_terminal_evidence SET detail=? WHERE order_id='exit/order'",
+                           (json.dumps(changed),))
+            inv=fill_inventory(journal,acct,account_id="fixture")
+            self.assertEqual(inv["incomplete_lineage"],["exit/order"])
+            self.assertIsNone(compute()["true_net_profit"])
+            with closing(sqlite3.connect(journal)) as db,db:
+                db.execute("UPDATE paper_terminal_evidence SET detail=? WHERE order_id='exit/order'",(raw,))
                 raw=db.execute("SELECT metadata FROM paper_approval_evidence WHERE order_id='enter/order'").fetchone()[0]
                 approval=json.loads(raw)
                 approval["risk_inputs"]=["wrong"]

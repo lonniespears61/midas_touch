@@ -34,6 +34,29 @@ class ManualTests(unittest.TestCase):
         return {"message":{"message_id":99,"chat":{"id":456,"type":"private"},
                 "from":{"id":456,"is_bot":False},"text":command,"date":int(self.now.timestamp())}}
 
+    def test_simulation_has_separate_command_and_no_access_to_operational_hold(self):
+        from midas_core.owner_drill import OwnerDrill
+        drill = OwnerDrill(self.sender,clock=lambda:self.now)
+        self.addCleanup(drill.close)
+        self.auth.begin("3")
+        command = drill.begin("demo-3")
+        self.assertTrue(command.startswith("TEST ONLY "))
+        self.messages=[self.reply(command)]
+        with self.assertRaises(PermissionError):
+            self.auth.confirm("3")
+        self.assertTrue(drill.verify())
+        with self.assertRaises(PermissionError):
+            drill.verify()
+        self.assertEqual(self.ledger.entry_block_reason(self.now),"manual_anomaly_authorization_required")
+
+    def test_copied_journal_cannot_use_original_challenge(self):
+        import shutil
+        self.messages=[self.reply(self.auth.begin("3"))]
+        copy=self.path.with_name("copy.db")
+        shutil.copyfile(self.path,copy)
+        with self.assertRaises(PermissionError):
+            ManualApproval(copy,self.sender,clock=lambda:self.now).confirm("3")
+
     def test_one_hold_only_survives_restart_and_preserves_counter(self):
         self.messages=[self.reply(self.auth.begin("3"))]
         ManualApproval(self.path,self.sender,clock=lambda:self.now).confirm("3")
