@@ -312,3 +312,13 @@ class WebullOrderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.broker.historical_order("o1", start_time="2026-11-18", end_time="2026-11-19")
         self.sdk.get_order_history.assert_not_called()
+
+    def test_history_incompatible_sdk_fails_before_request(self):
+        self.submit()
+        def legacy(account_id, start_date=None, end_date=None, page_size=10):
+            self.fail("Incompatible SDK must not be invoked")
+        self.sdk.get_order_history = legacy
+        with self.assertRaisesRegex(RuntimeError, "Installed Webull SDK"):
+            self.history()
+        self.sdk.place_order.assert_called_once()
+        self.sdk.cancel_order.assert_not_called()
