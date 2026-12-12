@@ -36,8 +36,10 @@ def number(value):
 
 
 def material(snapshot):
-    return {k:snapshot[k] for k in ("account", "equity", "committed", "daily_realized_pnl", "fees",
+    fields = {k:snapshot[k] for k in ("account", "equity", "committed", "daily_realized_pnl", "fees",
                                     "positions", "ownership_verified", "open_order_count")}
+    fields["capital_evidence"] = snapshot.get("capital_evidence")
+    return fields
 
 
 def snapshot_id(snapshot):
@@ -48,6 +50,8 @@ def snapshot_id(snapshot):
 class PaperDecisionRuntime:
     @classmethod
     def for_paper_account(cls, account_id, journal, *, verify_owner=None, **trusted_readers):
+        if verify_owner is not None:
+            raise ValueError("Use the separate authenticated manual hold procedure")
         adapter = import_module("agents.06-barry.webull_paper_orders").WebullPaperOrders
         authority = object()
         from midas_core.webull_paper import select_paper_account
@@ -62,7 +66,7 @@ class PaperDecisionRuntime:
         if "read_verified_account_mode" in trusted_readers:
             raise ValueError("Production paper account verifier cannot be overridden")
         return cls(broker, authority=authority,
-                   suspension=AnomalySuspension(journal, verify_owner=verify_owner),
+                   suspension=AnomalySuspension(journal),
                    read_verified_account_mode=verify_account_mode, **trusted_readers)
 
     def __init__(self, broker, *, authority, read_decision, read_snapshot, authorized, stopped, suspension,
@@ -158,7 +162,8 @@ class PaperDecisionRuntime:
         risk = Warren(suspension=self.suspension).record(decision_id+"/risk",now.isoformat(),decision_id,order,number(snapshot["equity"]),
                 number(snapshot["committed"]),0 if closing else price*quantity*100,
                 daily_realized_pnl=number(snapshot["daily_realized_pnl"]),fees=fee,
-                held_quantity=positions[contract] if closing else None)
+                held_quantity=positions[contract] if closing else None,
+                capital_evidence=snapshot.get("capital_evidence"))
         if risk["approved"] is not True:
             raise ValueError(risk["reason"])
         validation = felix.validate_order(decision_id+"/validation",now.isoformat(),order,positions,[],risk)

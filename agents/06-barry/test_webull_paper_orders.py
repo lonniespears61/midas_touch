@@ -53,6 +53,8 @@ class WebullOrderTests(unittest.TestCase):
         self.order = joe.create_order_intent(self.intent, decision)
         premium = Decimal("0") if closing else Decimal(self.intent["limit_price"]) * self.intent["quantity"] * 100
         self.risk = Warren().record("r1", "t", decision["id"], self.order, 10000, 0, premium,
+                                    capital_evidence=dict(authorized=100,uncommitted=100,buying_power=100,
+                                                          held_risk=0,pending_risk=0,coverage_verified=True),
                                     fees=Decimal("0.25"), held_quantity=held)
         self.validation = felix.validate_order("v1", "t", self.order, {self.order["contract_id"]: held or 0}, [], self.risk)
         self.assertTrue(self.risk["approved"], self.risk["reason"])

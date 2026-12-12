@@ -1,0 +1,46 @@
+# December 12 paper acceptance record
+
+**Decision — keep placement disabled.** No approval to use live accounts, replay orders, waive quarantine or spend funds. This evidence is for the Windows integration branch. It does not activate a schedule.
+
+## Operator controls
+
+A private Telegram reply of `ACK` to a specific delivered failure records receipt only. A standalone ACK does not identify the incident. From a process with the paired user's configuration, run `python -B -m midas_core.telegram_alerts --receipts EVENT_DB` against the existing event journal. A full update page or a missed/expired reply requires manual review. The integration test used a separate stopped supervisor with a synthetic failed event, real private Telegram delivery and no broker handlers. Restart produced no second send and no dispatch. The first owner ACK reached the paired chat without a Telegram reply link. It did not change the incident or stop.
+
+### Manual anomaly holds
+
+The local operator and paired Telegram owner must both participate. The Windows account and its private bot configuration are the local trust boundary. Keep tokens, challenge text, account IDs and raw journals out of source control. Use a trusted Windows account. This procedure assumes the bot and owner account remain under the owner's control.
+
+1. Review the incident, the selected journal and the exact anomaly ID locally. Keep the supervisor stopped. Confirm that the exchange-session waiting period has expired.
+2. Run `python -B -m midas_core.owner_authorization begin JOURNAL EVENT_ID` on the trusted PC. This replaces any prior challenge for the same hold.
+3. Only if the owner approves that specific hold, send the displayed command privately to the paired bot within five minutes.
+4. Run `python -B -m midas_core.owner_authorization confirm JOURNAL EVENT_ID` locally. The private verifier checks the paired sender, freshness and one matching challenge, then updates one release and consumes the challenge in a single SQLite transaction. It stores hashes and times. No automatic listener is installed.
+
+A changed anomaly sequence, missing response, another sender, forwarded command or expired challenge cannot authorize release. Other holds and all counters remain intact. The paper factory rejects injected owner-reset callbacks. This is separate from decision-level trading permission. There is no Telegram command to arm the supervisor, approve a trade, resolve an order or reset the anomaly counter. Tests used fake private messages and isolated journals. No operational hold was released.
+
+## Paper accounting and exposure
+
+The trusted reconciliation reader must supply `capital_evidence` with verified USD amounts for `authorized`, `uncommitted`, `buying_power`, `held_risk`, `pending_risk` and boolean `coverage_verified`. Committed risk must equal held plus pending risk including costs, without credit for unrealized profit. Keep reservations until broker-confirmed closure or cancellation. Warren applies the approved 20% individual and 30% combined caps alongside the existing daily loss and account checks. The limits apply to entries. Existing covered-close validation remains in force. No production capital amount was assumed.
+
+Use `fill_inventory(journal, account_key, account_id=verified_paper_id)` locally to reconstruct order fingerprints from the journal and the independently identified account. The report checks decision and signal references, snapshot, order terms, approval inputs, execution identity and terminal detail. This verifies the references and bound intent. It does not authenticate outside news or supply missing historical records. A legacy or mismatched chain cannot support a final Webull report. Supply a reconciled single-session population, complete USD settlement, explicit per-client charges, monthly bills, incremental costs and the exchange trading-day count to `closed_session`. No fee estimate is substituted for an actual charge.
+
+A simulated same-day purchase at $0.05 and sale at $0.08 for one standard contract produced $3.00 gross. Two $0.25 charges, $1.00 of allocated bills and $0.15 incremental cost left $1.35 net. A broken Warren link and inconsistent fee evidence both prevented a final result. No actual profitability is inferred.
+
+## Webull evidence
+
+On December 12 at 15:18 UTC, the corrected history adapter queried the matched Individual Cash sandbox using exact client IDs and Eastern trading dates. November 18 had no matching order. The direct detail response was HTTP 417, OPENAPI_PARAM_ERR, with the order-not-present message. November 19 matched the expected cancellation with zero fills. No open orders or positions were observed. The original journal hash remained unchanged. A copied journal recorded one unresolved claim, two incomplete legacy chains and no fills. A handler-free cycle blocked at reconciliation. No actual net figure is available. The earlier recovery rehearsal is not applied.
+
+Obtain a definitive broker disposition or explicit operator review of the evidence before a separate audited resolution. Retain the original duplicate guard. Do not infer permission from an empty history. See [Webull Trading API FAQ](https://developer.webull.com/apis/docs/trade-api/faq/) and [history reference](https://developer.webull.com/apis/docs/reference/order-history/).
+
+## Priority 4
+
+Ben revision `5e890c94` passed 37 selected research tests. DBN headers show SPY mappings on all 67 exchange dates and 24,270 same-day option contract-days with both calls and puts. Header coverage cannot establish intraday quote availability. Six independent strategies over 67 synthetic sessions produced 402 closed simulations matching expected costs. No historical price or outcome was decoded.
+
+The earlier candidate omitted three dependencies. The expanded candidate adds `option_candidates.py`, `investment_metrics.py` and `replay_compare.py` to the prior file map. Its provisional digest is `30865cc1d7f25316d0c569f60eab55622ff4822eb933534366c52f891e425089`. Independent registration, vendor conversion rules, actual costs and a complete frozen input plan are pending. Neither candidate constitutes an independent freeze.
+
+## Remaining acceptance
+
+Require a linked owner ACK, supervised private authorization verification in isolation, in-session quote and position evidence, reconciled capital and cost inputs, actual verified lifecycle evidence and broker disposition. Keep both integration PRs in draft until the applicable review and evidence gates pass.
+
+### Windows regression
+
+The PR #27 integration at `b062734` passed 168 system, 102 agent and 10 synthetic research tests. The subsequent Priority 5 code tree `c5725bb83512d6d50ed8a3c4204332b8c76350c7` passed 174 system, 102 agent and 10 synthetic research tests without skips. Use `python -B -m unittest discover -s DIRECTORY` separately for tests, Warren, Joe, Felix, Barry, Ben, Cronkite, Carnac, Jones and research. The SDK environment ran the application suites and the NumPy environment ran research.

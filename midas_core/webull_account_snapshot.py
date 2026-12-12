@@ -68,6 +68,7 @@ class AccountSnapshotReader:
                 raise ValueError("Invalid reconciliation amount")
             values[k]=str(amount)
         snapshot=dict(account=self.account,equity=equity,positions=copy.deepcopy(positions),
+                      capital_evidence=copy.deepcopy(ledger.get("capital_evidence")),
                       ownership_verified=True,open_order_count=count,observed_at=min(start,datetime.fromisoformat(ledger["observed_at"])).isoformat(),**values)
         self.previous={snapshot_id(snapshot):copy.deepcopy(snapshot)}
         return snapshot
