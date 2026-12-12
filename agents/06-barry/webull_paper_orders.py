@@ -1,6 +1,7 @@
 """Barry's approved single-leg option orders on Webull PaperTrade."""
 from functools import wraps
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -194,12 +195,18 @@ class WebullPaperOrders:
                              (self._account_key, order_id)).fetchone()
         if row is None:
             raise ValueError("Unknown paper order for this account")
+        method = getattr(self._orders, "get_order_history", None)
+        try:
+            inspect.signature(method).bind(self._account_id, start_time=start_time,
+                                           end_time=end_time, pagination_key=None)
+        except (TypeError, ValueError):
+            raise RuntimeError("Installed Webull SDK does not support current history API") from None
         cursor = None
         seen = set()
         matches = []
         # Bounded diagnostic: an incomplete scan is an error, not absence.
         for _ in range(30):
-            page = paper_request("order history", self._orders.get_order_history,
+            page = paper_request("order history", method,
                                  self._account_id, start_time=start_time,
                                  end_time=end_time, pagination_key=cursor)
             if not isinstance(page, dict) or not isinstance(page.get("data"), list):
