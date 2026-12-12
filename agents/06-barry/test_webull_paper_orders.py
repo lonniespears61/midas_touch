@@ -268,3 +268,47 @@ class WebullOrderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "claimed"):
             self.submit()
         self.sdk.place_order.assert_called_once()
+
+    def history(self):
+        return self.broker.historical_order("o1", start_time="2026-11-18T05:00:00.000Z",
+                                            end_time="2026-11-19T04:59:59.999Z")
+
+    def test_history_follows_cursor_without_releasing_claim(self):
+        self.sdk.place_order.side_effect = TimeoutError()
+        with self.assertRaises(RuntimeError):
+            self.submit()
+        self.sdk.get_order_history.side_effect = [
+            response({"data": [{"orders": [{"client_order_id": "unrelated", "status": "FILLED"}]}],
+                      "pagination_key": "next"}),
+            response({"data": [{"orders": [{"client_order_id": self.cid, "status": "CANCELLED",
+                                           "filled_quantity": "0"}]}]})]
+        result = self.history()
+        self.assertTrue(result["found"])
+        self.assertFalse(result["authorizes_release"])
+        self.assertEqual(result["detail"]["status"], "CANCELLED")
+        self.sdk.get_order_history.assert_called_with("paper-test", start_time="2026-11-18T05:00:00.000Z",
+                                                     end_time="2026-11-19T04:59:59.999Z", pagination_key="next")
+        self.sdk.get_order_detail.return_value = response({}, 417)
+        self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
+        self.sdk.place_order.assert_called_once()
+        self.sdk.cancel_order.assert_not_called()
+
+    def test_history_absence_is_distinct_from_failure(self):
+        self.submit()
+        self.sdk.get_order_history.return_value = response({"data": []})
+        self.assertEqual(self.history(), {"found": False, "detail": None, "authorizes_release": False})
+        for bad in (response({}, 417), response([]), response({"data": [], "has_next": True}),
+                    response({"data": [], "account_id": "wrong"}),
+                    response({"data": [], "pagination_key": "repeat"}),
+                    response({"data": [{"orders": [{"client_order_id": self.cid, "account_id": "wrong"}]}]})):
+            self.sdk.get_order_history.return_value = bad
+            with self.assertRaises(RuntimeError):
+                self.history()
+        self.sdk.place_order.assert_called_once()
+
+    def test_history_rejects_invalid_window_and_unknown_claim(self):
+        with self.assertRaises(ValueError):
+            self.history()
+        with self.assertRaises(ValueError):
+            self.broker.historical_order("o1", start_time="2026-11-18", end_time="2026-11-19")
+        self.sdk.get_order_history.assert_not_called()
