@@ -6,7 +6,12 @@ from midas_core.session_calendar import in_core_session
 
 
 class PaperSupervision:
-    def __init__(self, path):
+    def __init__(self, path, *, alert_sender=None):
+        import os
+        from midas_core.telegram_alerts import TelegramAlerts
+        self.alert_sender = alert_sender
+        if alert_sender is None and (os.environ.get('MIDAS_TELEGRAM_BOT_TOKEN') or os.environ.get('MIDAS_TELEGRAM_CHAT_ID')):
+            self.alert_sender = TelegramAlerts.from_environment()
         self.path=path
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS supervision(id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL, heartbeat TEXT, session TEXT)")
@@ -55,6 +60,10 @@ class PaperSupervision:
         clock = clock or (lambda: datetime.now(timezone.utc))
         now = clock()
         try:
+            from midas_core.runtime_alerts import RuntimeAlerts
+            alerts = RuntimeAlerts(queue.db)
+            if self.alert_sender is not None:
+                alerts.deliver(self.alert_sender)
             state = self.inspect_queue(queue,now)
             if state["stopped"]:
                 positions = read_positions()
@@ -62,7 +71,7 @@ class PaperSupervision:
                     raise ValueError("Invalid paper position snapshot")
                 observe_positions(positions,now)
                 return {"status":"stopped","processed":None}
-            result = run_cycle(queue,broker,read_positions,handlers,now,observe_positions=observe_positions)
+            result = run_cycle(queue,broker,read_positions,handlers,now,observe_positions=observe_positions,alert_sender=self.alert_sender)
             end = clock()
             if result["status"].startswith("blocked_") or result.get("processed")=="reconcile":
                 self.stop("cycle:"+now.date().isoformat()+":"+result["status"],result["status"],end)
