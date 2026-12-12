@@ -44,3 +44,11 @@ Require a linked owner ACK, supervised private authorization verification in iso
 ### Windows regression
 
 The PR #27 integration at `b062734` passed 168 system, 102 agent and 10 synthetic research tests. The subsequent Priority 5 code tree `c5725bb83512d6d50ed8a3c4204332b8c76350c7` passed 174 system, 102 agent and 10 synthetic research tests without skips. Use `python -B -m unittest discover -s DIRECTORY` separately for tests, Warren, Joe, Felix, Barry, Ben, Cronkite, Carnac, Jones and research. The SDK environment ran the application suites and the NumPy environment ran research.
+
+### December 12 follow-up on private receipts and research inputs
+
+The supervisor sent one labeled MIDAS PAPER TEST failure at 22:01 UTC in an isolated stopped drill. The [Telegram reply prompt](https://core.telegram.org/bots/api#forcereply) opens a reply to the exact message. Use `python -B -m midas_core.telegram_alerts --drill-receipts TEST_DB` for this isolated journal. Production receipt checks reject test titles and the drill reader rejects production titles. Editing, forwarding or sending a standalone ACK does not prove receipt. A restart check made no broker calls or repeat sends. Telegram delivery alone is insufficient for acceptance.
+
+The diagnostic converter in `research/p4_minute_inputs.py` accepts supplied minute records and a session-specific symbol map. [OHLCV timestamps](https://databento.com/docs/schemas/ohlcv) identify interval starts, so use the close only after a full minute. For [CBBO snapshots](https://databento.com/docs/schemas/bbo), use the interval end from ts_recv. A quote can be carried forward. The time of the last trade cannot prove bid/ask freshness. Keep quote age and strike availability unverified until separately established. Do not derive a point-in-time universe from the entire day's symbol map.
+
+Windows results were 175 system tests, 102 agent tests and 13 research tests passed. Synthetic Databento DBN objects also round-tripped through the CSV reader from Ben 5e890c94 in summer and winter Eastern time. No reserved records were read. Before any real replay, register the chosen conversion code and freshness rules in the complete independently reviewed plan.
