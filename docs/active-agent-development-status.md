@@ -68,3 +68,11 @@ Reply directly to a failure alert with `ACK` in the paired private chat. The one
 Windows offline verification passed 166 system, 97 agent and 10 synthetic research tests with no skips using the discovery commands and environments above. Mocked tests cover private sender and original bot checks, mismatched alerts, duplicate ACKs, restarts, disabled default dispatch, error handling and continued stop state.
 
 Archive preparation matched 67 compressed OPRA deliveries to vendor sizes and SHA-256 values. Market-wide minute manifests cover the same 67 dates. Local copies agree on declared hashes and sizes. Private candidate input manifest for Ben revision 5e890c94 uses sorted compact JSON SHA-256 for each pair of compressed file hashes and the benchmark file map. Candidate digest `54539cc4b391acd9c1c62a2ee40a5c4e22cefdc2ed5390f0a063241741781133`. No outcomes decoded. Independent registration, spot coverage, cost assumptions and replay remain open. The November 18 quarantine remains in force.
+
+### December 11 Windows verification of PR #27
+
+At `6c3e833` the offline SDK contract failed on both installed 3.0.4 and isolated candidate 3.1.2. The legacy `get_order_history` rejected `start_time` before issuing a history request. Both SDKs provide `list_order_history`. Barry now requires that method and rejects an absent or incompatible interface without falling back. The wire test also checks the v3 version header because the legacy endpoint shares the same path.
+
+The two SDK tests passed without skips on each version under the workflow socket guard. The Windows suite passed 167 system, 102 agent and 10 synthetic research tests using the earlier discovery commands. The PC remains on 3.0.4. No broker call, order, journal update or claim release occurred. Offline success does not explain every prior HTTP 417. The next supervised check is an authorized read-only sandbox history lookup covering November 18 Eastern time. An absent record cannot clear the claim.
+
+Each of the 67 raw market-wide files matched the corresponding SHA-256 in the private paired manifest. The registration function at Ben commit `5e890c94` reproduced the candidate digest recorded above. This is local reproducibility evidence only. Independent registration, usable SPY coverage and cost validation remain outstanding. No outcomes were decoded.

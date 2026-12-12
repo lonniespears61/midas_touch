@@ -1,6 +1,7 @@
 """Barry's approved single-leg option orders on Webull PaperTrade."""
 from functools import wraps
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -180,6 +181,63 @@ class WebullPaperOrders:
     def _check_ack(response, client_id):
         if not isinstance(response, dict) or response.get("client_order_id") != client_id:
             raise RuntimeError("Unconfirmed paper order acknowledgement. Reconcile via status")
+
+    def historical_order(self, order_id, *, start_time, end_time):
+        """Read historical evidence only; never acknowledge, release or replay a claim."""
+        for stamp in (start_time, end_time):
+            if not isinstance(stamp, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", stamp):
+                raise ValueError("Explicit UTC millisecond timestamps required")
+            datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if start_time > end_time:
+            raise ValueError("Invalid history window")
+        with closing(sqlite3.connect(self._database)) as db:
+            row = db.execute("SELECT client_id FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
+                             (self._account_key, order_id)).fetchone()
+        if row is None:
+            raise ValueError("Unknown paper order for this account")
+        method = getattr(self._orders, "list_order_history", None)
+        try:
+            inspect.signature(method).bind(self._account_id, start_time=start_time,
+                                           end_time=end_time, pagination_key=None)
+        except (TypeError, ValueError):
+            raise RuntimeError("Installed Webull SDK does not support current history API") from None
+        cursor = None
+        seen = set()
+        matches = []
+        # Bounded diagnostic: an incomplete scan is an error, not absence.
+        for _ in range(30):
+            page = paper_request("order history", method,
+                                 self._account_id, start_time=start_time,
+                                 end_time=end_time, pagination_key=cursor)
+            if not isinstance(page, dict) or not isinstance(page.get("data"), list):
+                raise RuntimeError("Unexpected paper order history response")
+            if page.get("account_id", self._account_id) != self._account_id:
+                raise RuntimeError("Order history account mismatch")
+            for group in page["data"]:
+                if not isinstance(group, dict) or not isinstance(group.get("orders"), list):
+                    raise RuntimeError("Missing historical order details")
+                if group.get("account_id", self._account_id) != self._account_id:
+                    raise RuntimeError("Order history account mismatch")
+                for item in group["orders"]:
+                    if not isinstance(item, dict) or item.get("account_id", self._account_id) != self._account_id:
+                        raise RuntimeError("Invalid historical order account or detail")
+                    if item.get("client_order_id") == row[0]:
+                        if not item.get("status"):
+                            raise RuntimeError("Missing historical order status")
+                        matches.append({k: item[k] for k in ("client_order_id", "status", "quantity",
+                                        "filled_quantity", "filled_price", "order_id") if k in item})
+            cursor = page.get("pagination_key")
+            if cursor is None or cursor == "":
+                if page.get("has_next") not in (None, False):
+                    raise RuntimeError("Incomplete order history")
+                if len(matches) > 1:
+                    raise RuntimeError("Ambiguous historical order match")
+                return {"found": bool(matches), "detail": matches[0] if matches else None,
+                        "authorizes_release": False}
+            if not isinstance(cursor, str) or cursor in seen:
+                raise RuntimeError("Invalid order history pagination key")
+            seen.add(cursor)
+        raise RuntimeError("Order history page limit reached")
 
     def status(self, order_id):
         with closing(sqlite3.connect(self._database)) as db:

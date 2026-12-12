@@ -113,6 +113,43 @@ class WebullPaperConnectionTests(unittest.TestCase):
                                 ("/openapi/config", "/trading/orders/preview", "/trading/orders/place",
                                  "/trading/orders/get", "/trading/orders/cancel")])
 
+    @unittest.skipUnless(find_spec("webull"), "requires official SDK")
+    def test_sdk_history_current_wire_contract(self):
+        import json
+        import inspect
+        from urllib.parse import urlsplit, parse_qs
+        from requests import Response as HttpResponse
+
+        calls = []
+        def send(request, **kwargs):
+            url = urlsplit(request.url)
+            self.assertEqual((url.scheme, url.netloc), ("https", "api.sandbox.webull.com"))
+            self.assertIs(kwargs["verify"], True)
+            self.assertIs(kwargs["allow_redirects"], False)
+            calls.append((request.method, url.path, parse_qs(url.query), request.headers.get("x-version")))
+            response = HttpResponse()
+            response.status_code = 200
+            response._content = json.dumps({"token_check_enabled": False, "data": [],
+                                            "pagination_key": "next"}).encode()
+            return response
+
+        start = "2026-11-18T05:00:00.000Z"
+        end = "2026-11-19T04:59:59.999Z"
+        with patch("webull.core.http.response.Session.send", side_effect=send):
+            orders = create_trade_client("test-key", "test-secret").order_v3
+            method = orders.list_order_history
+            inspect.signature(method).bind("test-account", start_time=start,
+                                           end_time=end, pagination_key="next")
+            method("test-account", start_time=start, end_time=end, pagination_key="next")
+        self.assertEqual(len(calls), 2)
+        verb, path, query, version = calls[-1]
+        self.assertEqual(version, "v3")
+        self.assertEqual((verb, path), ("GET", "/trading/orders/historical-orders/list"))
+        for key, value in {"account_id": "test-account", "start_time": start,
+                           "end_time": end, "pagination_key": "next"}.items():
+            self.assertEqual(query.get(key), [value])
+        self.assertFalse({"start_date", "end_date", "last_client_order_id", "page_size"} & query.keys())
+
 
 if __name__ == "__main__":
     unittest.main()
