@@ -91,6 +91,29 @@ class SupervisionTests(unittest.TestCase):
             self.assertEqual(monitor.inspect_queue(queue,now),{"stopped":True,"events_requiring_review":1})
             self.assertEqual(queue.pending(),[])
 
+    def test_existing_failed_event_notifies_once_across_restart(self):
+        from midas_core.orchestrator import PaperOrchestrator
+        now = datetime(2026,12,7,15,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as d, PaperOrchestrator(Path(d)/"events.db") as queue:
+            path = Path(d)/"state.db"
+            queue.enqueue("x","analysis",{})
+            queue.claim_next(["analysis"])
+            queue.fail("x","private details",max_attempts=1)
+            broker = Mock()
+            sent = []
+            def send(payload):
+                self.assertTrue(PaperSupervision(path).stopped(now))
+                sent.append(payload)
+                return True
+            for _ in range(2):
+                monitor = PaperSupervision(path, alert_sender=send)
+                result = monitor.run_cycle(queue,broker,lambda:[],{},observe_positions=Mock(),clock=lambda:now)
+                self.assertEqual(result["status"],"stopped")
+            self.assertEqual(len(sent),1)
+            self.assertEqual(sent[0]["code"],"blocked_reconciliation")
+            self.assertEqual(set(sent[0]),{"alert_id","code"})
+            self.assertEqual(broker.mock_calls,[])
+
     def test_stopped_cycle_observes_without_dispatch(self):
         from unittest.mock import Mock
         from midas_core.orchestrator import PaperOrchestrator
