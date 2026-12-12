@@ -195,7 +195,7 @@ class WebullPaperOrders:
                              (self._account_key, order_id)).fetchone()
         if row is None:
             raise ValueError("Unknown paper order for this account")
-        method = getattr(self._orders, "get_order_history", None)
+        method = getattr(self._orders, "list_order_history", None)
         try:
             inspect.signature(method).bind(self._account_id, start_time=start_time,
                                            end_time=end_time, pagination_key=None)

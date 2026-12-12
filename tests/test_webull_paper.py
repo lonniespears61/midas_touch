@@ -126,7 +126,7 @@ class WebullPaperConnectionTests(unittest.TestCase):
             self.assertEqual((url.scheme, url.netloc), ("https", "api.sandbox.webull.com"))
             self.assertIs(kwargs["verify"], True)
             self.assertIs(kwargs["allow_redirects"], False)
-            calls.append((request.method, url.path, parse_qs(url.query)))
+            calls.append((request.method, url.path, parse_qs(url.query), request.headers.get("x-version")))
             response = HttpResponse()
             response.status_code = 200
             response._content = json.dumps({"token_check_enabled": False, "data": [],
@@ -137,12 +137,13 @@ class WebullPaperConnectionTests(unittest.TestCase):
         end = "2026-11-19T04:59:59.999Z"
         with patch("webull.core.http.response.Session.send", side_effect=send):
             orders = create_trade_client("test-key", "test-secret").order_v3
-            method = orders.get_order_history
+            method = orders.list_order_history
             inspect.signature(method).bind("test-account", start_time=start,
                                            end_time=end, pagination_key="next")
             method("test-account", start_time=start, end_time=end, pagination_key="next")
         self.assertEqual(len(calls), 2)
-        verb, path, query = calls[-1]
+        verb, path, query, version = calls[-1]
+        self.assertEqual(version, "v3")
         self.assertEqual((verb, path), ("GET", "/trading/orders/historical-orders/list"))
         for key, value in {"account_id": "test-account", "start_time": start,
                            "end_time": end, "pagination_key": "next"}.items():

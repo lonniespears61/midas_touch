@@ -277,7 +277,7 @@ class WebullOrderTests(unittest.TestCase):
         self.sdk.place_order.side_effect = TimeoutError()
         with self.assertRaises(RuntimeError):
             self.submit()
-        self.sdk.get_order_history.side_effect = [
+        self.sdk.list_order_history.side_effect = [
             response({"data": [{"orders": [{"client_order_id": "unrelated", "status": "FILLED"}]}],
                       "pagination_key": "next"}),
             response({"data": [{"orders": [{"client_order_id": self.cid, "status": "CANCELLED",
@@ -286,7 +286,7 @@ class WebullOrderTests(unittest.TestCase):
         self.assertTrue(result["found"])
         self.assertFalse(result["authorizes_release"])
         self.assertEqual(result["detail"]["status"], "CANCELLED")
-        self.sdk.get_order_history.assert_called_with("paper-test", start_time="2026-11-18T05:00:00.000Z",
+        self.sdk.list_order_history.assert_called_with("paper-test", start_time="2026-11-18T05:00:00.000Z",
                                                      end_time="2026-11-19T04:59:59.999Z", pagination_key="next")
         self.sdk.get_order_detail.return_value = response({}, 417)
         self.assertFalse(self.broker.reconcile_submissions()[0]["resolved"])
@@ -295,13 +295,13 @@ class WebullOrderTests(unittest.TestCase):
 
     def test_history_absence_is_distinct_from_failure(self):
         self.submit()
-        self.sdk.get_order_history.return_value = response({"data": []})
+        self.sdk.list_order_history.return_value = response({"data": []})
         self.assertEqual(self.history(), {"found": False, "detail": None, "authorizes_release": False})
         for bad in (response({}, 417), response([]), response({"data": [], "has_next": True}),
                     response({"data": [], "account_id": "wrong"}),
                     response({"data": [], "pagination_key": "repeat"}),
                     response({"data": [{"orders": [{"client_order_id": self.cid, "account_id": "wrong"}]}]})):
-            self.sdk.get_order_history.return_value = bad
+            self.sdk.list_order_history.return_value = bad
             with self.assertRaises(RuntimeError):
                 self.history()
         self.sdk.place_order.assert_called_once()
@@ -311,14 +311,23 @@ class WebullOrderTests(unittest.TestCase):
             self.history()
         with self.assertRaises(ValueError):
             self.broker.historical_order("o1", start_time="2026-11-18", end_time="2026-11-19")
-        self.sdk.get_order_history.assert_not_called()
+        self.sdk.list_order_history.assert_not_called()
 
     def test_history_incompatible_sdk_fails_before_request(self):
         self.submit()
         def legacy(account_id, start_date=None, end_date=None, page_size=10):
             self.fail("Incompatible SDK must not be invoked")
-        self.sdk.get_order_history = legacy
+        self.sdk.list_order_history = legacy
         with self.assertRaisesRegex(RuntimeError, "Installed Webull SDK"):
             self.history()
+        self.sdk.place_order.assert_called_once()
+        self.sdk.cancel_order.assert_not_called()
+
+    def test_history_missing_current_method_does_not_fall_back(self):
+        self.submit()
+        del self.sdk.list_order_history
+        with self.assertRaisesRegex(RuntimeError, "Installed Webull SDK"):
+            self.history()
+        self.sdk.get_order_history.assert_not_called()
         self.sdk.place_order.assert_called_once()
         self.sdk.cancel_order.assert_not_called()
