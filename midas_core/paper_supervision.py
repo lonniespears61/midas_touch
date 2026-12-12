@@ -59,24 +59,36 @@ class PaperSupervision:
         from midas_core.paper_runtime import run_cycle
         clock = clock or (lambda: datetime.now(timezone.utc))
         now = clock()
+        alerts = None
+        stopped_observation = False
         try:
             from midas_core.runtime_alerts import RuntimeAlerts
             alerts = RuntimeAlerts(queue.db)
-            if self.alert_sender is not None:
-                alerts.deliver(self.alert_sender)
             state = self.inspect_queue(queue,now)
             if state["stopped"]:
+                stopped_observation = True
                 positions = read_positions()
                 if not isinstance(positions,list):
                     raise ValueError("Invalid paper position snapshot")
                 observe_positions(positions,now)
-                return {"status":"stopped","processed":None}
-            result = run_cycle(queue,broker,read_positions,handlers,now,observe_positions=observe_positions,alert_sender=self.alert_sender)
-            end = clock()
-            if result["status"].startswith("blocked_") or result.get("processed")=="reconcile":
-                self.stop("cycle:"+now.date().isoformat()+":"+result["status"],result["status"],end)
-            self.inspect_queue(queue,end)
-            return result
+                result = {"status":"stopped","processed":None}
+            else:
+                # The runtime queues failures. Latch the stop before any network I/O.
+                result = run_cycle(queue,broker,read_positions,handlers,now,observe_positions=observe_positions)
+                end = clock()
+                if result["status"].startswith("blocked_") or result.get("processed")=="reconcile":
+                    self.stop("cycle:"+now.date().isoformat()+":"+result["status"],result["status"],end)
+                    if result.get("processed")=="reconcile":
+                        alerts.record("blocked_reconciliation")
+                self.inspect_queue(queue,end)
         except Exception as exc:
             self.stop("cycle-error:"+now.date().isoformat(),type(exc).__name__,clock())
+            if alerts is not None:
+                if stopped_observation:
+                    alerts.record("runtime_exception")
+                if self.alert_sender is not None:
+                    alerts.deliver(self.alert_sender)
             raise
+        if self.alert_sender is not None:
+            alerts.deliver(self.alert_sender)
+        return result
