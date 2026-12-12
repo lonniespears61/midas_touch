@@ -27,8 +27,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install currently used SDK version
-        run: python -m pip install 'webull-openapi-python-sdk==3.0.4'
+      - name: Install candidate SDK version
+        run: python -m pip install 'webull-openapi-python-sdk==3.1.2'
       - name: Verify SDK transport contract without credentials or network calls
         env:
           WEBULL_APP_KEY: ''
