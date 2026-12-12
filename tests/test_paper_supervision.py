@@ -7,8 +7,16 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from midas_core.paper_supervision import PaperSupervision
 
-@patch.dict("os.environ", {"MIDAS_TELEGRAM_BOT_TOKEN":"", "MIDAS_TELEGRAM_CHAT_ID":""})
+@patch.dict("os.environ", {"MIDAS_TELEGRAM_BOT_TOKEN":"", "MIDAS_TELEGRAM_CHAT_ID":"",
+                           "MIDAS_TELEGRAM_ALERTS_ENABLED":""})
 class SupervisionTests(unittest.TestCase):
+    def test_credentials_alone_never_enable_messages(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict("os.environ", {
+                "MIDAS_TELEGRAM_BOT_TOKEN":"123:fake", "MIDAS_TELEGRAM_CHAT_ID":"123"}):
+            monitor = PaperSupervision(Path(d)/"state.db")
+            self.assertIsNone(monitor.alert_sender)
+            self.assertTrue(monitor.stopped())
+
     def test_stop_precedes_network_and_retry_while_stopped_keeps_id(self):
         from midas_core.orchestrator import PaperOrchestrator
         now = datetime(2026,12,7,15,tzinfo=timezone.utc)
@@ -41,7 +49,8 @@ class SupervisionTests(unittest.TestCase):
         from midas_core.orchestrator import PaperOrchestrator
         with tempfile.TemporaryDirectory() as d, PaperOrchestrator(":memory:") as queue:
             sender = Mock(return_value=True)
-            with patch.dict("os.environ", {"MIDAS_TELEGRAM_BOT_TOKEN":"123:fake","MIDAS_TELEGRAM_CHAT_ID":"123"}), \
+            with patch.dict("os.environ", {"MIDAS_TELEGRAM_BOT_TOKEN":"123:fake","MIDAS_TELEGRAM_CHAT_ID":"123",
+                                           "MIDAS_TELEGRAM_ALERTS_ENABLED":"1"}), \
                     patch("midas_core.telegram_alerts.TelegramAlerts.from_environment", return_value=sender):
                 monitor = PaperSupervision(Path(d)/"state.db")
             with self.assertRaises(RuntimeError):

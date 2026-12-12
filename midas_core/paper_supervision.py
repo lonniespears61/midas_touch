@@ -10,7 +10,7 @@ class PaperSupervision:
         import os
         from midas_core.telegram_alerts import TelegramAlerts
         self.alert_sender = alert_sender
-        if alert_sender is None and (os.environ.get('MIDAS_TELEGRAM_BOT_TOKEN') or os.environ.get('MIDAS_TELEGRAM_CHAT_ID')):
+        if alert_sender is None and os.environ.get("MIDAS_TELEGRAM_ALERTS_ENABLED") == "1":
             self.alert_sender = TelegramAlerts.from_environment()
         self.path=path
         with closing(sqlite3.connect(path)) as db, db:

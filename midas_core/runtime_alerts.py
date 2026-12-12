@@ -16,6 +16,16 @@ class RuntimeAlerts:
                 id TEXT PRIMARY KEY, code TEXT NOT NULL, active INTEGER NOT NULL,
                 delivered INTEGER NOT NULL DEFAULT 0, occurrences INTEGER NOT NULL DEFAULT 1)""")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS runtime_alert_active ON runtime_alerts(code) WHERE active=1")
+            db.execute("""CREATE TABLE IF NOT EXISTS operator_receipts (
+                alert_id TEXT PRIMARY KEY REFERENCES runtime_alerts(id),
+                received_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+
+    def acknowledge(self, alert_id, code):
+        """Log one verified operator receipt. Never change delivery, stop or recovery state."""
+        with self.connection() as db, db:
+            return db.execute("""INSERT OR IGNORE INTO operator_receipts(alert_id)
+                SELECT id FROM runtime_alerts WHERE id=? AND code=? AND delivered=1""",
+                              (alert_id, code)).rowcount == 1
 
     @contextmanager
     def connection(self):
