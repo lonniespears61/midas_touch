@@ -13,7 +13,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 class TelegramAlerts:
-    def __init__(self, token, chat_id, *, opener=None):
+    def __init__(self, token, chat_id, *, opener=None, drill=False):
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
             raise ValueError("Invalid Telegram bot configuration")
         if not re.fullmatch(r"[1-9][0-9]*", str(chat_id)):
@@ -21,6 +21,7 @@ class TelegramAlerts:
         self._token = token
         self._chat_id = str(chat_id)
         self._opener = opener or build_opener(_NoRedirect()).open
+        self._title = "MIDAS PAPER TEST" if drill else "MIDAS PAPER"
 
     def _private(self, message):
         chat = message.get("chat", {})
@@ -33,10 +34,11 @@ class TelegramAlerts:
         if (not self._private(message) or not self._private(original)
                 or sender.get("is_bot") is not False or str(sender.get("id")) != self._chat_id
                 or bot.get("is_bot") is not True or str(bot.get("id")) != self._token.split(":", 1)[0]
-                or "forward_origin" in message or "forward_origin" in original
+                or any(k in m for k in ("forward_origin","via_bot","sender_chat","edit_date")
+                       for m in (message, original))
                 or message.get("text", "").strip().upper() != "ACK"):
             return None
-        match = re.fullmatch(r"MIDAS PAPER \| ([a-z_]+) \| Alert ([a-f0-9]{32})",
+        match = re.fullmatch(re.escape(self._title) + r" \| ([a-z_]+) \| Alert ([a-f0-9]{32})",
                              original.get("text", ""))
         if match and match[1] in FAILURES:
             return match[2], match[1]
@@ -59,9 +61,9 @@ class TelegramAlerts:
         return {"new_receipts": count, "page_full": len(updates) >= 100}
 
     @classmethod
-    def from_environment(cls):
+    def from_environment(cls, *, drill=False):
         return cls(os.environ.get("MIDAS_TELEGRAM_BOT_TOKEN", ""),
-                   os.environ.get("MIDAS_TELEGRAM_CHAT_ID", ""))
+                   os.environ.get("MIDAS_TELEGRAM_CHAT_ID", ""), drill=drill)
 
     def __call__(self, payload):
         code = payload.get("code")
@@ -70,8 +72,19 @@ class TelegramAlerts:
             return False
         if not isinstance(alert_id, str) or not re.fullmatch(r"[a-f0-9]{32}", alert_id):
             return False
-        body = json.dumps({"chat_id": self._chat_id,
-                           "text": f"MIDAS PAPER | {code} | Alert {alert_id}"}).encode()
+        outbound = {"chat_id": self._chat_id, "text": f"{self._title} | {code} | Alert {alert_id}"}
+        if code in FAILURES:
+            outbound["reply_markup"] = {"force_reply": True, "input_field_placeholder": "Reply ACK to confirm receipt"}
+        return self._send(outbound)
+
+    def send_newsboy(self, text):
+        """One-way report to the paired private recipient, never an ACK request."""
+        if not isinstance(text, str) or not text.startswith("MIDAS NEWSBOY | ") or len(text) > 3900:
+            return False
+        return self._send({"chat_id": self._chat_id, "text": text})
+
+    def _send(self, outbound):
+        body = json.dumps(outbound).encode()
         try:
             request = Request("https://api.telegram.org/bot" + self._token + "/sendMessage",
                               data=body, headers={"Content-Type": "application/json"},
@@ -95,11 +108,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Check private ACK replies or send a test alert.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--receipts", type=Path, metavar="EVENT_DB")
+    mode.add_argument("--drill-receipts", type=Path, metavar="TEST_DB",
+                      help="Check only replies to labeled supervisor drills")
     mode.add_argument("--send-test", action="store_true")
     args = parser.parse_args()
-    sender = TelegramAlerts.from_environment()
-    if args.receipts is not None:
-        with closing(sqlite3.connect(args.receipts.resolve().as_uri()+"?mode=rw", uri=True)) as db:
+    sender = TelegramAlerts.from_environment(drill=args.drill_receipts is not None)
+    journal = args.drill_receipts or args.receipts
+    if journal is not None:
+        with closing(sqlite3.connect(journal.resolve().as_uri()+"?mode=rw", uri=True)) as db:
             db.execute("SELECT id,code,delivered FROM runtime_alerts LIMIT 0")
             report = sender.check_receipts(RuntimeAlerts(db))
         if report is None:

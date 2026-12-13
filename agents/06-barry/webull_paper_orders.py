@@ -156,7 +156,11 @@ class WebullPaperOrders:
                            (self._account_key,order["order_id"],timestamp,json.dumps(
                            {"joe_decision_id":order["joe_decision_id"],"fingerprint":fingerprint,
                             "snapshot_id":order.get("snapshot_id"),"risk_id":risk_decision["id"],
-                            "validation_id":validation["id"],"jones_ids":order.get("jones_ids",[]),
+                            "validation_id":validation["id"],"execution_id":execution_id,
+                            "approved_at":timestamp,
+                            "intent":{k:v for k,v in order.items() if k!="paper_account_id"},
+                            "risk_inputs":risk_decision["input_ids"],"validation_inputs":validation["input_ids"],
+                            "execution_inputs":execution["input_ids"],"jones_ids":order.get("jones_ids",[]),
                             "prediction_ids":order.get("prediction_ids",[])},sort_keys=True)))
             except sqlite3.IntegrityError:
                 raise ValueError("Order already claimed. Reconcile its status before taking action") from None

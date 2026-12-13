@@ -4,6 +4,31 @@ import unittest
 from midas_core.telegram_alerts import TelegramAlerts
 
 class TelegramTests(unittest.TestCase):
+    def test_private_reply_prompt_and_isolated_drill(self):
+        sent = []
+        chat = {"type":"private","id":456}
+        def opener(request, timeout):
+            sent.append(json.loads(request.data))
+            return io.BytesIO(json.dumps({"ok":True,"result":{"message_id":9,"chat":chat}}).encode())
+        drill = TelegramAlerts("123:fake","456",opener=opener,drill=True)
+        real = TelegramAlerts("123:fake","456",opener=opener)
+        payload = {"code":"blocked_reconciliation","alert_id":"a"*32}
+        for sender,other in ((drill,real),(real,drill)):
+            self.assertTrue(sender(payload))
+            markup = sent[-1]["reply_markup"]
+            self.assertIs(markup["force_reply"],True)
+            self.assertIn("ACK",markup["input_field_placeholder"])
+            original = {"from":{"id":123,"is_bot":True},"chat":chat,"text":sent[-1]["text"]}
+            reply = {"from":{"id":456,"is_bot":False},"chat":chat,"text":"Ack"}
+            self.assertIsNone(sender._receipt(reply))
+            reply["reply_to_message"] = original
+            self.assertEqual(sender._receipt(reply),("a"*32,payload["code"]))
+            self.assertIsNone(other._receipt(reply))
+            for key in ("edit_date","forward_origin","via_bot","sender_chat"):
+                self.assertIsNone(sender._receipt(dict(reply, **{key:1})))
+        self.assertTrue(real(dict(payload,code="test_alert")))
+        self.assertNotIn("reply_markup",sent[-1])
+
     def test_delivery(self):
         def opener(request, timeout):
             self.assertEqual(timeout, 10)

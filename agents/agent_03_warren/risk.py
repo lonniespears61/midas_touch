@@ -29,8 +29,33 @@ class Warren:
         if total>equity*self.max_exposure:return RiskDecision(False,"single_trade_exposure_exceeded")
         if committed+total>equity:return RiskDecision(False,"insufficient_uncommitted_equity")
         return RiskDecision(True,"approved")
+    @staticmethod
+    def paper_capital_gate(evidence, committed, proposed_cost, fees):
+        """Committed includes held and pending risk and unreleased costs, with no profit offsets."""
+        if not isinstance(evidence,dict) or evidence.get("coverage_verified") is not True:
+            return RiskDecision(False,"missing_capital_coverage")
+        try:
+            capital,available,power,held,pending,used,cost,fee = map(
+                lambda x: Decimal(str(x)), (evidence["authorized"],evidence["uncommitted"],
+                    evidence["buying_power"],evidence["held_risk"],evidence["pending_risk"],
+                    committed,proposed_cost,fees))
+        except (KeyError,InvalidOperation,ValueError):
+            return RiskDecision(False,"invalid_capital_evidence")
+        if (not all(x.is_finite() and x>=0 for x in (capital,available,power,held,pending,used,cost,fee))
+                or capital<=0 or cost<=0 or used!=held+pending or available>capital-used):
+            return RiskDecision(False,"invalid_capital_evidence")
+        total=cost+fee
+        if total>capital*Decimal(".20"):
+            return RiskDecision(False,"authorized_trade_limit")
+        if used+total>capital*Decimal(".30"):
+            return RiskDecision(False,"authorized_combined_limit")
+        if total>min(available,power):
+            return RiskDecision(False,"insufficient_available_funds")
+        return RiskDecision(True,"approved")
+
     def record(self,decision_id,timestamp,joe_decision_id,order,equity,committed,proposed_cost,
-               daily_realized_pnl=0,fees=0,rules_version="warren-v2-bound",held_quantity=None):
+               daily_realized_pnl=0,fees=0,rules_version="warren-v2-bound",held_quantity=None,
+               capital_evidence=None):
         if held_quantity is not None:
             quantity = order.get("quantity")
             covered = (order.get("side") == "sell_to_close" and
@@ -39,6 +64,8 @@ class Warren:
             result = RiskDecision(covered, "covered_close" if covered else "invalid_close")
         else:
             result=self.assess(equity,committed,proposed_cost,daily_realized_pnl,fees)
+            if result.approved and order.get("execution_origin")=="webull_paper":
+                result=self.paper_capital_gate(capital_evidence,committed,proposed_cost,fees)
             if self.suspension is not None:
                 try:
                     blocked=self.suspension.entry_block_reason(datetime.fromisoformat(timestamp))

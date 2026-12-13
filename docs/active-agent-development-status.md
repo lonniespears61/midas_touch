@@ -1,3 +1,46 @@
+# December 14 Windows launch handoff
+
+The PC observer runs independently of placement. It cannot arm the supervisor, create approvals, migrate the operational journal or submit a trade. Forward observations record abstentions. Joe's separate proposal record can express enter, hold or exit after verifying the corresponding evidence. A qualifying approved decision must come through a separately configured trusted runtime. Never promote a replay result or an observer record to an order.
+
+### Sunday integration of Ben, Joe, Warren and Newsboy
+
+The draft branch incorporates PRs #31–38 through `26e8587`, `d4eb010` and `3a13b72`. Ben grades forecasts, reviews verified trades, audits Joe decisions, finds recurring outcomes across distinct sessions and suggests research questions. Newsboy composes the sixth output from those records. A missing alternative leaves opportunity unknown. No learning output changes a rule. Daily reports are frozen for delivery and split into individually tracked Telegram messages when needed.
+
+The observer stores the completed-bar strike and held same-day contract quotes with explicit displayed sizes. Joe's research window is the 10:00 Eastern minute and the fixed exit review starts at 10:15 Eastern. Position and quote evidence must be fresh. The private optional review-cost-YYYY-MM-DD.json requires session, verified_at with timezone, verified set to true, source and a nonnegative round_trip_usd estimate. This is a documented research input, never a settlement or trading authorization. No verified December 14 estimate was available during deployment.
+
+The interactive supervisor can supply independently verified holdings and Warren readers through the trusted_review argument. The scheduled observer has no such authority and cannot infer a position from a proposed entry. Unverified holdings require manual review. The joe_baseline_proposal, joe_warren_review, decision_review and daily records remain distinct from submitted orders. The dual-session rehearsal uses injected position and Warren evidence, including a missing exit bid. A third session tests abstention without late entry when the entry quotes are absent.
+
+The integration includes Ben's forward grading and trade review through PR #30 revision `9fa6abd`. The following are Windows Central times. Run the PC signed in and awake. Install from a pinned local release with `tools/install_midas_observer.ps1`. The limited interactive tasks call `pythonw -B -m midas_core.launch_pc` from the release directory and use the paired Windows account. A session calendar filters days and early closes. The older five-minute monitor remains separate.
+
+| Task suffix | Central schedule | Function |
+| --- | --- | --- |
+| preopen | 07:30 | Verify configuration, journal account, positions and open orders. |
+| news | 08:00 then every five minutes until close | Cronkite polls due sources. |
+| observe | 08:30 then every three minutes through close plus a final check | Read holdings, open orders and quotes. Record Jones, Carnac, Joe and Ben results. Flag position gaps above five minutes. |
+| daily | 17:00 | Send the paired owner a Newsboy summary for each exchange session, including abstention days. |
+
+Local files under `%LOCALAPPDATA%\Midas\Launch` remain private. The `launch` table in `launch.sqlite3` stores timestamped observations, quote evidence, prediction and decision IDs, position reads, errors, Ben diagnostics, accounting snapshots and daily reports. It prunes rows after six calendar months. The SPY midpoint diagnostic uses quotes received by issuance and by the 15-minute boundary. Missing or late evidence stays pending. The diagnostic does not grade the full Carnac horizon. Newsboy stores a send claim before contacting Telegram. Review sending or unconfirmed rows manually before any resend. No report can approve an order or change a rule.
+
+The settlement reader expects independently reconciled local `settlement-YYYY-MM-DD.json` containing the session date, settlement and operating inputs described in [the acceptance record](priority5-acceptance-2026-12-12.md). It verifies the corresponding paper journal through fill_inventory and Ben. Missing charges, unfinished claims and missing legacy evidence withhold totals. Trades are flat-to-flat episodes by contract. Daily net includes overhead. The November 18 hold remains in force.
+
+For an independently provisioned, supervised session, `launch_execution.supervised_cycle` handles only a first-attempt approved_paper event named `approved/<decision_id>` carrying that single decision ID. Existing runtime approval, quote, risk, ownership and validation checks remain mandatory. The queue records acknowledgement separately from confirmed fills and checks holdings after execution. Partial, failed or uncertain execution requires review. Do not configure placement until the broker history, approved strategy and trusted decision, authorization, monitor, settlement and capital readers are verified.
+
+### Validation
+
+Run from the release candidate checkout in the Windows project environment.
+
+```powershell
+python -B -m unittest discover -s tests -p "test_launch*.py"
+python -B -m unittest discover -s tests -p "test_joe_*.py"
+python -B -m unittest discover -s tests -p "test_newsboy_ben_report.py"
+python -B -m unittest discover -s tests -p "test_ben_*.py"
+python -B -m unittest discover -s tests -p "test_paper_accounting_chain.py"
+python -B -m midas_core.launch_pc check
+Get-ScheduledTask -TaskName 'Midas Forward *' | Get-ScheduledTaskInfo
+```
+
+December 13 preflight matched the original journal account read-only. Five Cronkite sources returned success. The mock broker exercised a supervised entry and exit with position readback. An in-memory day used 130 fictional observations, 125 assessed predictions and five pending. A separate synthetic trade sample exercised wins, losses and costs. Telegram confirmed one labeled private test delivery. These tests establish no forward performance or broker placement. See issue #11 for exact commit, deployment and regression evidence.
+
 # Carnac, Joe and Ben paper replay — December 2, 2026
 
 A local command now runs the existing Carnac forecast, Jones trend, Joe decisions and order intents, Warren risk check, Felix position/order validation, Barry simulated fills and Ben financial audit together. Ben validates the linked evaluation records and grades direction with Pi. The path uses deterministic Python and requires neither broker connectivity nor model inference.

@@ -20,6 +20,8 @@ class SafeRuntimeTests(unittest.TestCase):
         self.broker = Mock(_account_id="fixture")
         self.pos = {"account":"fixture","contract_id":"SPY261207C00500000","quantity":1,"available_quantity":1}
         self.snap = {"observed_at":self.now.isoformat(),"account":"fixture","equity":"1000","committed":"0",
+                     "capital_evidence":dict(authorized="100",uncommitted="100",buying_power="90",
+                                             held_risk="0",pending_risk="0",coverage_verified=True),
                      "daily_realized_pnl":"0","fees":"0.25","positions":[],"ownership_verified":True,"open_order_count":0}
         self.packet = dict(id="d",snapshot_id=snapshot_id(self.snap),paper_account_id="fixture",origin="forward_paper",
                      paper_only=True,timestamp=self.now.isoformat(),action="enter",reason="fixture",rules_version="fixture",
@@ -38,6 +40,31 @@ class SafeRuntimeTests(unittest.TestCase):
             before_place()
             return o
         self.broker._submit_approved.side_effect = submit
+
+    def test_missing_or_changed_capital_blocks_entry(self):
+        changed=copy.deepcopy(self.snap)
+        changed["capital_evidence"]["buying_power"]="0"
+        self.reader.side_effect=[self.snap,changed]
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.run.execute("d")
+        self.snap.pop("capital_evidence")
+        self.packet["snapshot_id"]=snapshot_id(self.snap)
+        self.reader.side_effect=[self.snap]
+        with self.assertRaisesRegex(ValueError,"missing_capital"):
+            self.run.execute("d")
+
+    def test_warren_combined_and_per_trade_limits_include_fees(self):
+        from agents.agent_03_warren.risk import Warren
+        evidence=dict(authorized=100,uncommitted=90,buying_power=90,
+                      held_risk=7,pending_risk=3,coverage_verified=True)
+        gate=Warren.paper_capital_gate
+        self.assertTrue(gate(evidence,10,19,1).approved)
+        self.assertEqual(gate(evidence,10,20,".01").reason,"authorized_trade_limit")
+        self.assertEqual(gate(dict(evidence,pending_risk=4,uncommitted=89),11,19,1).reason,
+                         "authorized_combined_limit")
+        for field in ("buying_power","uncommitted"):
+            self.assertFalse(gate(dict(evidence,**{field:19}),10,19,1).approved)
+        self.assertFalse(gate(evidence,7,1,0).approved)
 
     def test_runtime_builds_approvals_and_rechecks(self):
         order=self.run.execute("d")
