@@ -10,8 +10,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from midas_core.forward_observation import ROOT, fetch_bars, observe
+from midas_core.launch_decisions import inputs, record_proposal
+from midas_core.paper_session import contract_for
 from midas_core.launch_ledger import initialize, inventory, read, save, score, settle
-from midas_core.launch_newsboy import deliver_once, summary
+from midas_core.launch_newsboy import deliver_once, parts, summary
 from midas_core.paper_account_probe import inspect_account, matched_account
 from midas_core.paper_quote_probe import probe
 from midas_core.session_calendar import ET, in_core_session, session_hours
@@ -30,13 +32,13 @@ def sandbox():
     return create_trade_client(os.getenv("WEBULL_APP_KEY"), os.getenv("WEBULL_APP_SECRET"))
 
 
-def fetch_quotes():
+def fetch_quotes(exact_contracts=()):
     from webull.data.quotes.market_data import MarketData
     from webull.data.quotes.option_market_data import OptionMarketData
     api = sandbox().account_v2.client
     return probe(lambda: paper_request("stock snapshot", MarketData(api).get_snapshot, "SPY", "US_ETF"),
                  lambda s: paper_request("option snapshot", OptionMarketData(api).get_option_snapshot,
-                                         s, "US_OPTION"), clock)
+                                         s, "US_OPTION"), clock, exact_contracts=exact_contracts)
 
 
 def collect(directory):
@@ -61,7 +63,9 @@ def check_positions(db):
     return current
 
 
-def signals(db, directory):
+def signals(db, directory, *, trusted_review=None):
+    day = clock().astimezone(ET).date().isoformat()
+    prior = read(db, day, "forward")
     stories = []
     try:
         path = directory/"carnac_outbox.jsonl"
@@ -73,9 +77,28 @@ def signals(db, directory):
     except Exception as exc:
         failure(db, "bars", exc)
         market = dict(error=type(exc).__name__)
+    reference = clock()
+    requested = set()
+    # Request both directions at the last completed bar, before selecting a side.
+    try:
+        for bar in market.get("bars", []):
+            if datetime.fromisoformat(bar["timestamp"].replace("Z", "+00:00")) == (
+                    reference.replace(second=0, microsecond=0) - timedelta(minutes=1)):
+                for side in ("up", "down"):
+                    requested.add(contract_for(reference.astimezone(ET).date(), side, bar["close"]).replace(" ", ""))
+    except (KeyError, ValueError, TypeError, ArithmeticError, AttributeError) as exc:
+        failure(db, "bar selection", exc)
+        market = {"error":"invalid bars"}
+        requested.clear()
+    checks = read(db, day, "positions")
+    if checks:
+        for p in checks[-1].get("positions", []):
+            symbol = p.get("contract_id") or ""
+            if symbol.startswith("SPY" + reference.astimezone(ET).strftime("%y%m%d")):
+                requested.add(symbol)
     quotes = None
     try:
-        quotes = fetch_quotes()
+        quotes = fetch_quotes(sorted(requested))
     except Exception as exc:
         failure(db, "quotes", exc)
     now = clock()
@@ -93,8 +116,20 @@ def signals(db, directory):
     if record["order_authorized"] is not False or record["decision"]["action"] != "do_nothing":
         raise ValueError("Observation boundary")
     save(db, "forward", now, record)
-    grades = score(read(db, now.astimezone(ET).date().isoformat(), "forward"), clock())
-    save(db, "ben", clock(), grades)
+    try:
+        cost = inputs(directory, now)
+    except Exception as exc:
+        failure(db, "review costs", exc)
+        cost = None
+    position, readers = trusted_review() if trusted_review else (None, None)
+    item = record_proposal(db, clock(), cost=cost, position=position, readers=readers)
+    if item:
+        save(db, "decision_review", clock(), dict(decision_id=item["proposal"]["decision"]["id"],
+             cost=cost, reviewed_position=position.get("review_id") if position else None,
+             risk_readers_present=readers is not None, order_authorized=False))
+    else:
+        failure(db, "expired proposal", ValueError())
+    save(db, "ben", clock(), score(prior + [record], clock()))
 
 
 def account_outcome(db, directory, now):
@@ -115,7 +150,7 @@ def notify(db, now, kind, text):
     return deliver_once(db, now, kind, text, TelegramAlerts.from_environment()) == "sent"
 
 
-def run(mode, db, directory):
+def run(mode, db, directory, *, trusted_review=None):
     now = clock()
     local = now.astimezone(ET)
     bounds = session_hours(local.date())
@@ -145,7 +180,12 @@ def run(mode, db, directory):
             actual = account_outcome(db, directory, now)
         except Exception as exc:
             failure(db, "settlement", exc)
-        return int(not notify(db, now, "daily", summary(db, now, actual)))
+        previous = read(db, local.date().isoformat(), "daily")
+        text = previous[0]["report"] if previous else summary(db, now, actual)
+        for i, part in enumerate(parts(text)):
+            if not notify(db, now, "daily" if not i else f"daily-{i+1}", part):
+                return 1
+        return 0
     if mode == "news":
         if start-timedelta(minutes=30) <= local < end:
             polls = collect(directory)
@@ -169,7 +209,7 @@ def run(mode, db, directory):
         except Exception as exc:
             failure(db, "notification", exc)
     if local < end:
-        signals(db, directory)
+        signals(db, directory, trusted_review=trusted_review)
     return int(bool(warning))
 
 

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from midas_core import launch_pc as pc
 from midas_core.launch_ledger import initialize, read, save, score, settle
-from midas_core.launch_newsboy import deliver_once, summary
+from midas_core.launch_newsboy import deliver_once, summary, parts
 from midas_core.telegram_alerts import TelegramAlerts
 
 
@@ -28,7 +28,9 @@ class LaunchTests(unittest.TestCase):
                      delay_minutes=0, quote_time=int(at.timestamp()*1000), bid=price, ask=price+1)
         prediction = dict(prediction_id="same", rules_version="v", predicted_at=at.isoformat(),
                           decision="prediction", symbols=["SPY"], direction="up")
-        return dict(provenance="synthetic", decision={"action":"do_nothing"}, prediction=prediction,
+        decision = dict(id=at.isoformat(), timestamp=at.isoformat(), paper_only=True,
+                        action="do_nothing", reason="test", rules_version="v")
+        return dict(provenance="synthetic", decision=decision, prediction=prediction,
                     quotes=dict(underlying=stock, session_check_passed=True))
 
     def test_grades_and_private_report(self):
@@ -39,7 +41,7 @@ class LaunchTests(unittest.TestCase):
             summary(self.db, end)
         text = summary(self.db, end, drill=True)
         self.assertIn("1/1", text)
-        self.assertIn("pending reconciliation", text)
+        self.assertIn("reconciliation pending", text)
         saved = read(self.db, "2026-12-14", "daily")[0]["grades"]
         self.assertEqual(len(saved[0]["quote_ids"]), 2)
         self.assertEqual(saved[1]["direction_outcome"], "pending")
@@ -67,6 +69,22 @@ class LaunchTests(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(deliver_once(self.db, self.now, "daily", "test", sender), "unconfirmed")
         sender.send_newsboy.assert_called_once()
+
+    def test_long_report_keeps_delivery_prefix_and_all_lines(self):
+        header = "MIDAS NEWSBOY | TEST ONLY"
+        body = [f"Trade {n} verified" for n in range(500)]
+        chunks = parts("\n".join([header, *body]))
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(c.startswith(header) and len(c) <= 3900 for c in chunks))
+        self.assertEqual([line for c in chunks for line in c.splitlines()[1:]], body)
+
+    def test_missing_and_future_costs_cannot_supply_estimate(self):
+        self.assertIsNone(pc.inputs(self.root, self.now))
+        (self.root/"review-cost-2026-12-14.json").write_text(json.dumps(dict(
+            session="2026-12-14", verified=True, verified_at="2026-12-14T16:00:00Z",
+            source="test", round_trip_usd="0.50")))
+        with self.assertRaises(ValueError):
+            pc.inputs(self.root, self.now)
 
     def test_off_hours_no_network(self):
         with patch.object(pc, "clock", return_value=self.now - timedelta(days=1)), \

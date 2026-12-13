@@ -1,7 +1,10 @@
 """Daily private summary. No order instructions or raw broker data."""
-from datetime import datetime, timezone
+import json
+from datetime import timezone
 
 from midas_core.launch_ledger import read, save, score
+from midas_core.launch_decisions import decisions
+from midas_core.newsboy_ben_report import build
 from midas_core.session_calendar import ET
 
 
@@ -25,40 +28,49 @@ def deliver_once(db, now, kind, text, sender):
 
 def summary(db, now, actual=None, *, drill=False):
     day = now.astimezone(ET).date().isoformat()
+    source = "synthetic" if drill else "paper_sandbox"
     rows = read(db, day, "forward")
-    if any(r["provenance"] != ("synthetic" if drill else "paper_sandbox") for r in rows):
-        raise ValueError("Mixed report provenance")
+    trade = (actual or {}).get("review")
     grades = score(rows, now)
-    states = [g["direction_outcome"] for g in grades
-              if g["direction_outcome"] not in {"no prediction", "not applicable"}]
-    correct = states.count("successful")
-    total = correct + states.count("unsuccessful")
-    accuracy = f"{correct}/{total} ({correct/total:.1%})" if total else "unavailable"
-    stale = sum((r.get("quotes") or {}).get("session_check_passed") is not True for r in rows)
-    skipped = sum(r["decision"]["action"] == "do_nothing" for r in rows)
+    review = decisions(db, day, rows, now, source, trade)
+    current = dict(day=day, prediction_grades=grades, decision_review=review, trade_review=trade)
+    history = {}
+    for key, raw in db.execute("SELECT day,payload FROM launch WHERE kind='daily' AND day<? ORDER BY stamp",
+                               (day,)):
+        earlier = json.loads(raw).get("session")
+        if earlier and earlier["day"] == key and earlier["decision_review"]["provenance"] == source:
+            history[key] = earlier
     checks = read(db, day, "positions")
     gaps = sum(bool(c.get("gap")) for c in checks)
-    failures = len(read(db, day, "failure"))
-    label = "TEST ONLY / SYNTHETIC" if drill else "WEBULL PAPER / FORWARD"
-    lines = [f"MIDAS NEWSBOY | {label} | {day}",
-             f"{len(rows)} observation decisions, {skipped} abstentions. {len(checks)} position checks.",
-             f"Checks with gaps {gaps}. Read errors {failures}. Unverified quote sets {stale}.",
-             f"SPY prediction accuracy (15 min diagnostic) {accuracy}. Pending {len(states)-total}."]
-    if actual and actual.get("status") == "final":
-        lines.extend([f"Closed trades {actual['trades']}. Wins {actual['wins']}, losses {actual['losses']}, flat {actual['flat']} after order fees.",
-                      f"USD gross {actual['gross_realized_pnl']}, total costs {actual['total_cost']}, net {actual['true_net_profit']}."])
-    else:
-        lines.extend(["Trades, wins and losses unverified. Gross, costs and net pending reconciliation.",
-                      "No broker submission from this observation task."])
+    operational = dict(position_gaps=gaps if checks else None, feed_errors=len(read(db, day, "failure")))
+    result = build(day, [*history.values(), current], provenance=source, as_of=now.isoformat(),
+                   operational=operational)
+    actions = [d["action"] for d in review["decisions"]]
+    stale = sum((r.get("quotes") or {}).get("session_check_passed") is not True for r in rows)
+    extra = [f"Review only — enter {actions.count('enter')}, hold {actions.count('hold')}, "
+             f"exit {actions.count('exit')}, skip {actions.count('do_nothing')}.",
+             f"Position checks {len(checks)}. Unverified quote sets {stale}."]
     if not rows:
-        lesson = "No observation coverage. Check the PC task and feed."
-    elif stale:
-        lesson = "Some quotes failed freshness or completeness checks. Review feed delay."
-    elif not total:
-        lesson = "No scorable forecast pairs. Review forecast timing and coverage."
-    else:
-        lesson = f"{total-correct} of {total} scored forecasts missed. Review the linked inputs."
-    lines.extend(["Lesson — " + lesson, "Rule suggestion — Keep rules unchanged pending independent validation."])
-    text = "\n".join(lines)
-    save(db, "daily", now, dict(grades=grades, financials=actual, report=text))
+        extra.append("No observation coverage. Check the PC task and feeds.")
+    if any(d["reason"] == "round-trip costs unverified" for d in review["decisions"]):
+        extra.append("Entry skipped because round-trip costs were unverified.")
+    if any("fixed exit due" in d["reason"] for d in review["decisions"]):
+        extra.append("Exit bid missing at review. Check open positions manually.")
+    text = result["report"] + "\n" + "\n".join(extra)
+    save(db, "daily", now, dict(result, grades=grades, session=current, report=text))
     return text
+
+
+def parts(text):
+    """Stay within Telegram limits and use a stable send key for each part."""
+    if len(text) <= 3800:
+        return [text]
+    header, _, body = text.partition("\n")
+    chunks = []
+    while body:
+        stop = len(body) if len(body) <= 3500 else body.rfind("\n", 0, 3500)
+        if stop <= 0:
+            stop = 3500
+        chunks.append(body[:stop])
+        body = body[stop:].lstrip("\n")
+    return [f"{header} | {i}/{len(chunks)}\n{chunk}" for i, chunk in enumerate(chunks, 1)]
