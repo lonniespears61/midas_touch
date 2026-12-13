@@ -84,3 +84,15 @@ At 14:53:58 UTC the new read-only account probe matched the single journal accou
 At 14:54 UTC the corrected history lookup again found no exact November 18 match. Detail returned HTTP 417 with OPENAPI_PARAM_ERR. The November 19 control matched its exact client ID and was cancelled with zero fills. Reconciliation on a temporary copy left one unresolved claim, two incomplete legacy chains and no recorded fills. The original journal hash was unchanged. Keep the quarantine. Net P&L remains provisional. No broker disposition, verified cost coverage, option permission, preview or placement authority follows from these observations.
 
 Sunday Windows regression passed 298 tests with no skips (183 system, 102 agent, 13 research). Both isolated drill stops remained latched. The scheduled task invokes the separate paper monitor. These observations do not certify an operational supervisor.
+
+### Rehearsal without the November 18 event
+
+Run from this checkout in PowerShell. The test has no journal or account argument. Each case creates a fictional account, a temporary claims database and a separate event queue. Barry uses a mock SDK. The offline replay uses invented June session data and a simulated Monday clock for queue processing.
+
+```powershell
+& C:\Dev\midas_touch\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_paper_isolated_rehearsal.py -v
+```
+
+Both cases start with a synthetic November 19 cancellation. With the additional November 18 claim returning HTTP 417, reconciliation blocks both cycles. With that claim absent from the beginning, the analysis handler runs once, even when the same event is presented after reopening the queue. It simulates an entry and exit and a separate idle day with operating costs. A new unknown claim or an open order still blocks processing. Delayed exit data leaves performance unresolved.
+
+All four tests passed. No claim resolution was inserted. No operational journal was connected to the test. This measures the effect of the missing event on offline processing only. It establishes neither broker execution readiness nor a basis for clearing the original quarantine.
