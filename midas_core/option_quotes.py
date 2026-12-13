@@ -2,6 +2,20 @@
 from decimal import Decimal, InvalidOperation
 from time import time_ns
 
+
+def displayed_size(value):
+    """Return an explicitly supplied nonnegative whole-contract count or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, str, float, Decimal)):
+        return None
+    try:
+        size = Decimal(str(value))
+        if size.is_finite() and size >= 0 and size == size.to_integral_value():
+            return int(size)
+    except (InvalidOperation, ValueError, OverflowError):
+        pass
+    return None
+
+
 from midas_core.webull_paper import paper_request
 
 
@@ -19,7 +33,9 @@ def read_option_quote(client, contract):
     row = rows[0]
     if row.get("symbol") != symbol:
         raise ValueError("Option snapshot contract mismatch")
-    return {key: row.get(key) for key in ("symbol", "delay_minutes", "quote_time", "bid", "ask")}
+    return {**{key: row.get(key) for key in ("symbol", "delay_minutes", "quote_time", "bid", "ask")},
+            "bid_size": displayed_size(row.get("bid_size")),
+            "ask_size": displayed_size(row.get("ask_size"))}
 
 
 def quote_status(quote, now_ms=None):
