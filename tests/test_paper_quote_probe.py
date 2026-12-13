@@ -52,3 +52,53 @@ class ProbeTests(unittest.TestCase):
     def test_rejects_duplicate_or_wrong_contract(self):
         with self.assertRaises(ValueError):
             probe(self.stock,lambda s:[dict(self.row,symbol="SPY")],lambda:self.now)
+
+    def test_explicit_sizes_preserved_separately_from_freshness(self):
+        def read(symbols):
+            return [dict(self.row,symbol=s,bid_size="3",ask_size=0)
+                    for s in symbols.split(",")]
+        report=probe(self.stock,read,lambda:self.now)
+        self.assertTrue(report["session_check_passed"])
+        for symbol, row in report["options"].items():
+            self.assertEqual((row["bid_size"],row["ask_size"]),(3,0))
+            self.assertEqual(report["displayed_liquidity"][symbol],
+                             {"bid":"available","ask":"empty"})
+        self.assertFalse(report["order_authorized"])
+
+    def test_missing_and_invalid_sizes_not_inferred(self):
+        for value in (None, True, -1, 1.5, "NaN", "Infinity", "bad", {}):
+            with self.subTest(value=value):
+                report=probe(self.stock,lambda s:[dict(self.row,symbol=x,bid_size=value)
+                             for x in s.split(",")],lambda:self.now)
+                for symbol, row in report["options"].items():
+                    self.assertIsNone(row["bid_size"])
+                    self.assertIsNone(row["ask_size"])
+                    self.assertEqual(report["displayed_liquidity"][symbol],
+                                     {"bid":"unverified","ask":"unverified"})
+                self.assertFalse(report["order_authorized"])
+
+    def test_exact_held_contract_in_same_bulk_request(self):
+        seen=[]
+        def read(symbols):
+            seen.append(symbols)
+            return [dict(self.row,symbol=s,bid_size=2,ask_size=1) for s in symbols.split(",")]
+        report=probe(self.stock,read,lambda:self.now,
+                     exact_contracts=["SPY   261207C00500000","SPY261207C00501000"])
+        self.assertEqual(seen,["SPY261207C00501000,SPY261207P00501000,SPY261207C00500000"])
+        self.assertEqual(report["options"]["SPY261207C00500000"]["bid_size"],2)
+        self.assertTrue(report["session_check_passed"])
+
+    def test_missing_exact_contract_not_verified(self):
+        report=probe(self.stock,lambda s:[dict(self.row,symbol=x) for x in s.split(",")[:2]],
+                     lambda:self.now,exact_contracts=["SPY261207C00500000"])
+        self.assertEqual(report["missing"],["SPY261207C00500000"])
+        self.assertFalse(report["session_check_passed"])
+
+    def test_wrong_expiration_or_underlying_rejected_before_options_call(self):
+        for contract in ("SPY261208C00500000","QQQ261207C00500000","SPY",None):
+            with self.subTest(contract=contract), patch("builtins.print"):
+                calls=[]
+                with self.assertRaises(ValueError):
+                    probe(self.stock,lambda s:calls.append(s),lambda:self.now,
+                          exact_contracts=[contract])
+                self.assertEqual(calls,[])
