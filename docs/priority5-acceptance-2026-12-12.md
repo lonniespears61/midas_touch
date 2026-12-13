@@ -76,3 +76,11 @@ In a synthetic idle session, $33 in monthly bills over 22 sessions produced −$
 Priority 4 used synthetic DBN records passed through the minute converter and Ben 5e890c94 across 67 dates and six strategies. All 402 round trips matched expected costs. A future SPY bar was excluded. Removing the final entry left one idle day charged per strategy. Removing the exit instead suppressed total net in all six. No reserved outcomes were read. Independent registration remains pending.
 
 Windows regression for the supervised quote and idle-day changes passed all 295 tests across ten suites (180 system, 102 agent, 13 research). No tests were skipped.
+
+### Sunday preflight, December 13
+
+At 14:53:58 UTC the new read-only account probe matched the single journal account to one sandbox account. USD equity was positive. The response showed zero positions and zero open orders. A positions page with more results indicated but no cursor now fails the check. Refresh the observations on Monday using the [supervised procedure](paper-quote-verification.md#supervised-monday-check).
+
+At 14:54 UTC the corrected history lookup again found no exact November 18 match. Detail returned HTTP 417 with OPENAPI_PARAM_ERR. The November 19 control matched its exact client ID and was cancelled with zero fills. Reconciliation on a temporary copy left one unresolved claim, two incomplete legacy chains and no recorded fills. The original journal hash was unchanged. Keep the quarantine. Net P&L remains provisional. No broker disposition, verified cost coverage, option permission, preview or placement authority follows from these observations.
+
+Sunday Windows regression passed 298 tests with no skips (183 system, 102 agent, 13 research). Both isolated drill stops remained latched. The scheduled task invokes the separate paper monitor. These observations do not certify an operational supervisor.

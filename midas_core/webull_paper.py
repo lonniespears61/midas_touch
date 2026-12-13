@@ -103,7 +103,8 @@ def read_position_rows(trade_client, account_id):
     rows = positions.get("data") if isinstance(positions, dict) else positions
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise RuntimeError("Unexpected paper positions response")
-    if isinstance(positions, dict) and positions.get("pagination_key"):
+    if isinstance(positions, dict) and (positions.get("pagination_key")
+                                       or positions.get("has_next") not in (None, False)):
         raise RuntimeError("Incomplete paper position snapshot")
     if ((isinstance(positions, dict) and positions.get("account_id", account_id) != account_id)
             or any(row.get("account_id", account_id) != account_id for row in rows)):

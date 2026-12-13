@@ -1,8 +1,14 @@
 import unittest
+import hashlib
+import sqlite3
+import tempfile
+from contextlib import closing
+from pathlib import Path
 from importlib.util import find_spec
 from unittest.mock import Mock, patch
 
 from midas_core.webull_paper import create_trade_client, paper_request, run_connection_check
+from midas_core.paper_account_probe import inspect_account
 
 
 class Response:
@@ -37,6 +43,48 @@ class TradeClient:
     def __init__(self, accounts):
         self.account_v2 = AccountApi(accounts)
         self.order_v3 = OrderApi()
+
+
+class JournalAccountTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "claims.db"
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("CREATE TABLE webull_paper_submissions(account_key TEXT)")
+            db.execute("INSERT INTO webull_paper_submissions VALUES (?)",
+                       (hashlib.sha256(b"private-test-id").hexdigest(),))
+
+    def test_journal_match_does_not_disclose_identity_or_change_source(self):
+        before = self.path.read_bytes()
+        client = TradeClient([{"account_id":"other"}, {"account_id":"private-test-id"}])
+        client.account_v2.get_account_balance = Mock(return_value=Response(
+            dict(total_asset_currency="USD", total_net_liquidation_value="12345.67")))
+        report = inspect_account(client, self.path)
+        client.account_v2.get_account_balance.assert_called_once_with("private-test-id")
+        self.assertEqual(report["position_count"], 1)
+        self.assertFalse(report["order_authorized"])
+        self.assertNotIn("private-test-id", str(report))
+        self.assertNotIn("12345.67", str(report))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_ambiguous_and_wrong_identity_block_reads(self):
+        for ids in [["other"], ["private-test-id"] * 2]:
+            client = TradeClient([dict(account_id=k) for k in ids])
+            client.account_v2.get_account_balance = Mock()
+            with self.assertRaises(ValueError):
+                inspect_account(client, self.path)
+            client.account_v2.get_account_balance.assert_not_called()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO webull_paper_submissions VALUES ('other')")
+        with self.assertRaises(ValueError):
+            inspect_account(TradeClient([dict(account_id="private-test-id")]), self.path)
+
+    def test_incomplete_positions_cannot_look_flat(self):
+        client = TradeClient([dict(account_id="one")])
+        client.account_v2.get_account_position = Mock(return_value=Response(dict(data=[],has_next=True)))
+        with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+            run_connection_check(client)
 
 
 class WebullPaperConnectionTests(unittest.TestCase):
