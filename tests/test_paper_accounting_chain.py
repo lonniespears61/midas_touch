@@ -13,6 +13,10 @@ from unittest.mock import Mock, patch
 
 from midas_core.approved_paper_execution import PaperDecisionRuntime, snapshot_id
 from midas_core.paper_fill_report import fill_inventory, closed_session
+from midas_core.launch_execution import supervised_cycle
+from midas_core.launch_ledger import initialize, inventory, read, settle
+from midas_core.orchestrator import PaperOrchestrator
+from midas_core.paper_supervision import PaperSupervision
 
 adapter = import_module("agents.06-barry.webull_paper_orders")
 
@@ -23,6 +27,12 @@ def response(value):
 
 class ChainTests(unittest.TestCase):
     def test_round_trip_costs_and_lineage(self):
+        self.exercise(False)
+
+    def test_supervised_queue_and_ben(self):
+        self.exercise(True)
+
+    def exercise(self, queued):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(adapter,"create_trade_client") as make, \
                 patch.object(adapter,"read_option_quote") as quote, \
@@ -37,9 +47,13 @@ class ChainTests(unittest.TestCase):
                 {"client_order_id":orders[0]["client_order_id"]})
             contract="SPY261207C00500000"
             now=datetime(2026,12,7,15,tzinfo=timezone.utc)
+            supervisor = PaperSupervision(Path(tmp)/"drill.db", alert_sender=lambda _: True)
+            supervisor.heartbeat(now)
+            with closing(sqlite3.connect(supervisor.path)) as db, db:
+                db.execute("UPDATE supervision SET stopped=0")
             runtime=PaperDecisionRuntime.for_paper_account("fixture",journal,
                 read_decision=lambda k:decision,read_snapshot=lambda k:snap,
-                stopped=lambda:False,authorized=lambda *a:True,clock=lambda:now)
+                stopped=lambda:supervisor.stopped(now),authorized=lambda *a:True,clock=lambda:now)
             for action,price in (("enter",".05"),("exit",".08")):
                 closing_trade=action=="exit"
                 pos=dict(account="fixture",contract_id=contract,quantity=1,available_quantity=1)
@@ -57,13 +71,24 @@ class ChainTests(unittest.TestCase):
                               prediction_ids=["prediction"],jones_ids=["observation"])
                 sdk.preview_order.return_value=response(dict(estimated_cost=".25" if closing_trade else "5.25",
                                                                estimated_transaction_fee=".25"))
-                submitted=runtime.execute(action)
-                self.assertIsNone(submitted["fill_price"])
-                sdk.get_order_detail.return_value=response({"orders":[dict(
-                    client_order_id=submitted["client_order_id"],status="FILLED",order_id="mock-"+action,
+                sdk.get_order_detail.side_effect=lambda account, client:response({"orders":[dict(
+                    client_order_id=client,status="FILLED",order_id="mock-"+action,
                     quantity="1",filled_quantity="1",filled_price=price,filled_time=now.isoformat(),
                     commission=".10",fees=".15")]})
-                self.assertTrue(runtime.broker.reconcile_submissions()[0]["resolved"])
+                if queued:
+                    holding = [dict(paper_only=True,paper_account_id="fixture",contract_id=contract,quantity=1)]
+                    with PaperOrchestrator(Path(tmp)/"queue.db") as queue, closing(sqlite3.connect(Path(tmp)/"ledger.db")) as ledger:
+                        initialize(ledger, now)
+                        queue.enqueue("approved/"+action, "approved_paper", {"decision_id":action})
+                        positions = Mock(side_effect=[holding, []] if closing_trade else [[], holding])
+                        result = supervised_cycle(supervisor, queue, runtime, ledger, read_positions=positions,
+                                                  observe_positions=Mock(),review_position=Mock())
+                        self.assertEqual(result["processed"], "complete")
+                        self.assertEqual(read(ledger, "2026-12-07", "confirmed")[-1]["held"], int(not closing_trade))
+                else:
+                    submitted=runtime.execute(action)
+                    self.assertIsNone(submitted["fill_price"])
+                    self.assertTrue(runtime.broker.reconcile_submissions()[0]["resolved"])
                 now+=timedelta(minutes=2)
             self.assertEqual(len(fill_inventory(journal,acct,account_id="wrong")["incomplete_lineage"]),2)
             inv=fill_inventory(journal,acct,account_id="fixture")
@@ -80,6 +105,11 @@ class ChainTests(unittest.TestCase):
                 return closed_session(inv,session=settlement["session"],provenance="Webull PaperTrade",
                                       settlement=settlement,operating=operating)
             self.assertEqual(compute()["true_net_profit"],"1.35")
+            evidence = dict(session=settlement["session"], settlement=settlement, operating=operating)
+            linked = inventory(journal, "fixture", settlement["session"])
+            actual = settle(linked, settlement["session"], evidence)
+            self.assertEqual((actual["trades"],actual["wins"],actual["losses"]), (1,1,0))
+            self.assertEqual(actual["true_net_profit"], "1.35")
             inv["zero_fills"].append(dict(client_id="cancel",approved_at=now.isoformat(),reported_fees=".05"))
             self.assertIsNone(compute()["true_net_profit"])
             for price in (None,"0","NaN"):

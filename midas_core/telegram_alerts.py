@@ -75,6 +75,15 @@ class TelegramAlerts:
         outbound = {"chat_id": self._chat_id, "text": f"{self._title} | {code} | Alert {alert_id}"}
         if code in FAILURES:
             outbound["reply_markup"] = {"force_reply": True, "input_field_placeholder": "Reply ACK to confirm receipt"}
+        return self._send(outbound)
+
+    def send_newsboy(self, text):
+        """One-way report to the paired private recipient, never an ACK request."""
+        if not isinstance(text, str) or not text.startswith("MIDAS NEWSBOY | ") or len(text) > 3900:
+            return False
+        return self._send({"chat_id": self._chat_id, "text": text})
+
+    def _send(self, outbound):
         body = json.dumps(outbound).encode()
         try:
             request = Request("https://api.telegram.org/bot" + self._token + "/sendMessage",

@@ -14,7 +14,7 @@ from midas_core.webull_paper import (
 )
 
 
-def inspect_account(client, journal):
+def matched_account(client, journal):
     uri = journal.resolve(strict=True).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         keys = db.execute("SELECT DISTINCT account_key FROM webull_paper_submissions LIMIT 2").fetchall()
@@ -32,15 +32,22 @@ def inspect_account(client, journal):
             matches.append(account)
     if len(matches) != 1:
         raise ValueError("Expected one matching sandbox account")
-    account = matches[0]
+    return matches[0]
+
+
+def inspect_account(client, journal, *, position_reader=None):
+    account = matched_account(client, journal)
     balance = paper_request("balance", client.account_v2.get_account_balance, account)
     equity_usd(balance, account)
     positions = read_position_rows(client, account)
     orders = _open_order_count(client.order_v3, account)
-    return dict(observed_at=datetime.now(timezone.utc).isoformat(),
+    report = dict(observed_at=datetime.now(timezone.utc).isoformat(),
                 journal_account_matched=True, positive_usd_equity=True,
                 position_count=len(positions), open_order_count=orders,
                 order_authorized=False)
+    if position_reader:
+        report["positions"] = position_reader(client, account, positions)
+    return report
 
 
 def main():
