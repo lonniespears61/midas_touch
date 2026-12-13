@@ -39,7 +39,7 @@ The earlier candidate omitted three dependencies. The expanded candidate adds `o
 
 ## Remaining acceptance
 
-Require supervised private authorization verification in isolation, in-session quote and position evidence, reconciled capital and cost inputs, actual verified lifecycle evidence and broker disposition. Keep the integration PRs in draft until the applicable review and evidence gates pass.
+The isolated owner verification passed on December 12 at 23:24:58 UTC. It authorized only the test hold. Require in-session quote and position evidence, reconciled capital and cost inputs, actual verified lifecycle evidence and broker disposition. Keep the integration PRs in draft until the applicable review and evidence gates pass.
 
 ### Windows regression
 
@@ -64,3 +64,15 @@ The separate command `python -B -m midas_core.owner_drill` uses a new temporary 
 Supply a verified fee entry even when a terminal cancellation has zero fills. A missing charge, a conflicting broker fee or a duplicate broker order ID prevents a final net figure. The synthetic $1.35 case becomes $1.30 when an additional cancellation has a verified $0.05 fee. The test makes no assumption about whether a broker actually charges for cancellations.
 
 The follow-up Windows regression passed 177 system, 102 agent and 13 research tests without skips. The owner challenge tests used simulated messages. The linked alert ACK was verified against Telegram.
+
+### December 14 readiness
+
+Webull Trading API support was asked to trace the November 18 sandbox order and provide a secure channel for identifiers. No definitive disposition has been received. Keep the claim quarantined. The operational journal hash remained unchanged.
+
+The [supervised quote check](paper-quote-verification.md#supervised-monday-check) rejected a Saturday invocation with exit code 1 and created no database. Before the session, verify the reviewed build and stop state. Check sandbox identity, unresolved orders, positions, capital, cost coverage and option permissions using read-only evidence. At the open, collect quote evidence. Keep preview and full order lineage as separate gates. No placement or automatic release is authorized.
+
+In a synthetic idle session, $33 in monthly bills over 22 sessions produced −$1.50 net. Missing session count or cost records left net provisional. Operational net remains unverified.
+
+Priority 4 used synthetic DBN records passed through the minute converter and Ben 5e890c94 across 67 dates and six strategies. All 402 round trips matched expected costs. A future SPY bar was excluded. Removing the final entry left one idle day charged per strategy. Removing the exit instead suppressed total net in all six. No reserved outcomes were read. Independent registration remains pending.
+
+Windows regression for the supervised quote and idle-day changes passed all 295 tests across ten suites (180 system, 102 agent, 13 research). No tests were skipped.

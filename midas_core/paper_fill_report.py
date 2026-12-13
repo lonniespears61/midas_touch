@@ -123,6 +123,8 @@ def closed_session(inventory, *, session, provenance, settlement, operating):
             or settlement.get("currency")!="USD" or settlement.get("open_positions")!={}
             or settlement.get("closing_positions")!={} or inventory["unresolved"]):
         return result
+    if operating.get("actual_trading_days_in_month") is None:
+        return result
     validate_sessions([session],operating["actual_trading_days_in_month"])
     if (operating.get("complete") is not True or not isinstance(operating.get("monthly_bills"),list)
             or not isinstance(operating.get("cost_records"),list)):

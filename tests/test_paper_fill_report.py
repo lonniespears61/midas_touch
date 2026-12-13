@@ -26,6 +26,22 @@ class FillInventoryTests(unittest.TestCase):
             self.assertEqual(fill_inventory(p,"other")["claim_count"],0)
 
 class SettlementTests(unittest.TestCase):
+    def test_idle_day_still_pays_monthly_costs_and_requires_denominator(self):
+        from midas_core.paper_fill_report import closed_session
+        day="2026-12-14"
+        inventory=dict(account_key="fixture",fills=[],unresolved=[])
+        evidence=dict(account_key="fixture",session=day,coverage_verified=True,currency="USD",
+                      open_positions={},closing_positions={},all_in_order_fees={})
+        costs=dict(complete=True,cost_records=[],monthly_bills=[
+            dict(id=k,category=k,actual_amount=v) for k,v in (("subscription",22),("codex_usage",11))])
+        def calculate():
+            return closed_session(inventory,session=day,provenance="synthetic",settlement=evidence,operating=costs)
+        self.assertIsNone(calculate()["true_net_profit"])
+        costs["actual_trading_days_in_month"]=22
+        self.assertEqual(calculate()["true_net_profit"],"-1.50")
+        costs.pop("cost_records")
+        self.assertEqual(calculate()["status"],"provisional")
+
     def test_actual_prices_and_costs_with_no_fill_or_profit_inference(self):
         from midas_core.paper_fill_report import closed_session
         d="2026-12-07"

@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from midas_core.market_archive import cutoff
 from midas_core.option_quotes import quote_status
+from midas_core.session_calendar import in_core_session
 
 ET = ZoneInfo("America/New_York")
 
@@ -51,16 +52,27 @@ def probe(read_stock, read_options, clock):
         if symbol not in symbols or symbol in options:
             raise ValueError("Unexpected or duplicate option")
         options[symbol]=status(row,checked)
+    quotes = [stock, *options.values()]
+    fresh = len(options) == 2 and all(q["quote_status"] == "fresh" for q in quotes)
+    final_ms = int(checked.timestamp()*1000)
+    passed = (fresh and in_core_session(received) and in_core_session(checked)
+              and all(quote_status(q, final_ms) == "fresh"
+                      and in_core_session(datetime.fromtimestamp(q["quote_time"]/1000, timezone.utc))
+                      for q in quotes))
     return {"source":"Webull PaperTrade sandbox","observed_at":checked.isoformat(),
             "underlying":stock,"options":options,"missing":sorted(set(symbols)-options.keys()),
-            "all_quotes_fresh_at_receipt":len(options)==2 and all(q["quote_status"]=="fresh"
-                        for q in [stock,*options.values()]),"order_authorized":False}
+            "all_quotes_fresh_at_receipt":fresh,"session_check_passed":passed,"order_authorized":False}
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database",required=True,type=Path)
+    parser.add_argument("--require-core", action="store_true",
+                        help="Only sample during core hours and require simultaneous freshness")
     args=parser.parse_args()
+    if args.require_core and not in_core_session(datetime.now(timezone.utc)):
+        print(json.dumps(dict(session_check_passed=False, reason="outside core session", order_authorized=False)))
+        return 1
     from webull.data.quotes.market_data import MarketData
     from webull.data.quotes.option_market_data import OptionMarketData
     from midas_core.webull_paper import create_trade_client,paper_request
@@ -79,12 +91,12 @@ def main():
         db.execute("DELETE FROM quote_checks WHERE observed_at < ?",(cutoff(datetime.now(timezone.utc)),))
         db.execute("INSERT INTO quote_checks VALUES (?,?)",(report["observed_at"],json.dumps(report,allow_nan=False)))
     # Raw prices stay in the private local journal.
-    print(json.dumps({k:report[k] for k in ("observed_at","all_quotes_fresh_at_receipt","probe_error","order_authorized") if k in report}))
+    print(json.dumps({k:report[k] for k in ("observed_at","all_quotes_fresh_at_receipt","session_check_passed","probe_error","order_authorized") if k in report}))
     for row in [report.get("underlying",{}),*report.get("options",{}).values()]:
         if row:
             print(row["symbol"],row["quote_status"],"age_ms",row["age_ms"],"delay_minutes",row["delay_minutes"])
     print("missing",report.get("missing",[]))
-    return int("probe_error" in report)
+    return int("probe_error" in report or (args.require_core and not report["session_check_passed"]))
 
 
 if __name__=="__main__":
