@@ -34,7 +34,7 @@ REQUIRED_CHECKS = (
 )
 
 
-def verify_readiness(read, account, key, now):
+def verify_readiness(read, account, key, now, *, clock=None):
     """Only a trusted local reader can attest to the supervised launch gates.
 
     A diagnostic, Telegram receipt, queue payload or stored proposal is never
@@ -48,7 +48,7 @@ def verify_readiness(read, account, key, now):
             or not isinstance(proof.get("observed_at"), str)
             or any(proof.get(field) is not True for field in REQUIRED_CHECKS)):
         raise ValueError("Incomplete supervised readiness")
-    fresh(proof["observed_at"], now)
+    fresh(proof["observed_at"], clock() if clock is not None else now)
 
 
 def fresh(value, now):
@@ -78,6 +78,18 @@ def snapshot_id(snapshot):
 
 
 class PaperDecisionRuntime:
+    @classmethod
+    def for_supervised_paper_account(cls, account_id, journal, *, readiness_sources,
+                                     **trusted_readers):
+        """Wire explicitly configured trusted evidence sources to paper execution."""
+        from midas_core.readiness_evidence import ReadinessEvidence
+        if "read_readiness" in trusted_readers:
+            raise ValueError("Supervised readiness reader cannot be overridden")
+        clock = trusted_readers.get("clock", lambda: datetime.now(timezone.utc))
+        return cls.for_paper_account(
+            account_id, journal, read_readiness=ReadinessEvidence(readiness_sources, clock=clock),
+            **trusted_readers)
+
     @classmethod
     def for_paper_account(cls, account_id, journal, *, verify_owner=None, **trusted_readers):
         if verify_owner is not None:
@@ -121,7 +133,10 @@ class PaperDecisionRuntime:
             raise ValueError("Paper operation stopped or not authorized")
         if not in_core_session(now):
             raise ValueError("Outside verified SPY core session")
-        verify_readiness(self._read_readiness, self.broker._account_id, key, now)
+        verify_readiness(self._read_readiness, self.broker._account_id, key, now, clock=self.clock)
+        if (not in_core_session(self.clock()) or self.stopped() is not False
+                or self.authorized(self.broker._account_id, key) is not True):
+            raise ValueError("Paper operation stopped or not authorized after readiness read")
 
     def execute(self, decision_id):
         if not isinstance(decision_id,str) or not decision_id.strip():
@@ -181,6 +196,7 @@ class PaperDecisionRuntime:
         def recheck():
             check = self.clock()
             self._gates(decision_id,check)
+            check = self.clock()
             fresh(snapshot["observed_at"],check)
             fresh(packet["timestamp"],check)
             if not closing:
