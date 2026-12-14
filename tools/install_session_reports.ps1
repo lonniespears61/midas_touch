@@ -26,6 +26,11 @@ foreach ($job in $plan) {
             New-ScheduledTaskTrigger -Daily -At $time
         }
     }
+    if ($job.Name -eq 'Midas Session check') {
+        $logon = New-ScheduledTaskTrigger -AtLogOn -User $owner
+        $logon.Delay = 'PT1M'
+        $triggers = @($triggers, $logon)
+    }
     $action = New-ScheduledTaskAction -Execute $python -WorkingDirectory $root -Argument (
         '-B -m midas_core.session_operations ' + $job.Mode)
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -WakeToRun -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 4) -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 2)

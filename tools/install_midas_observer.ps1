@@ -19,13 +19,16 @@ foreach ($job in $jobs) {
     if ($existing -and $existing.Description -ne 'Midas local forward observer and Newsboy') {
         throw "Conflicting task $name"
     }
+    if ($existing -and $existing.Principal.LogonType -ne 'Interactive') {
+        throw "Preserve the existing background logon for $name"
+    }
     $trigger = New-ScheduledTaskTrigger -Daily -At $job.At
     if ($job.Every) {
         $repeat = New-ScheduledTaskTrigger -Once -At $job.At -RepetitionInterval (New-TimeSpan -Minutes $job.Every) -RepetitionDuration (New-TimeSpan -Minutes $job.Duration)
         $trigger.Repetition = $repeat.Repetition
     }
     $action = New-ScheduledTaskAction -Execute $python -WorkingDirectory $root -Argument ("-B -m midas_core.launch_pc " + $job.Mode)
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes $job.Limit)
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -WakeToRun -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes $job.Limit)
     Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Midas local forward observer and Newsboy' -Force | Out-Null
     Get-ScheduledTaskInfo -TaskName $name -TaskPath '\' | Select-Object TaskName,NextRunTime
 }
