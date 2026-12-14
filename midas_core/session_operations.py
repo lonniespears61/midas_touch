@@ -1,7 +1,6 @@
 """Read-only scheduled paper readiness, restart checks and closing reconciliation."""
 import argparse
 import hashlib
-import json
 import os
 import sqlite3
 import tempfile
@@ -131,24 +130,23 @@ def assess(mode, directory):
 
 def message(mode, result, now):
     title = "Opening readiness" if mode == "morning" else "Closing reconciliation"
-    status = "OPERATIONAL" if result["operational"] else "DEGRADED"
+    status = "GREEN" if result["operational"] else "RED"
     journal = result["journal"]
     text = [f"MIDAS NEWSBOY | {title} | {now.astimezone(ET):%Y-%m-%d %H:%M} ET",
-            f"Paper observation: {status}.",
-            "Paper-order execution: NOT PERMITTED. Supervised release required.",
-            "Sandbox account matched and flat." if result["account"] else "Account or holdings need review."]
+            f"{status} | Paper observation" + (" is operational." if result["operational"] else " needs review."),
+            "RED | Paper orders are NOT PERMITTED. Supervised release required.",
+            "GREEN | Sandbox account matched and flat." if result["account"]
+            else "RED | Account or holdings need review."]
     if mode == "morning":
-        text.append("Fresh SPY and same-day call/put verified." if result["quotes"]
-                    else "Fresh session quotes or displayed sizes unverified.")
+        text.append("GREEN | Fresh SPY and same-day call/put quotes verified." if result["quotes"]
+                    else "RED | Fresh session quotes or displayed sizes unverified.")
     if not result["observer"]:
-        text.append("Check PC tasks, feeds and observation records.")
-    if journal is None:
-        text.append("Journal check unavailable.")
-    else:
-        text.append(f"All claims: {journal['unresolved']} unresolved, {journal['incomplete']} incomplete chains.")
-    text.append("Risk and cost approvals remain unverified. No automatic release.")
+        text.append("RED | Check scheduled observation and feeds.")
+    if journal is None or any(journal[k] for k in ("unresolved", "incomplete", "status_errors")):
+        text.append("RED | Journal reconciliation remains incomplete. Keep the hold.")
+    text.append("RED | Risk and cost approvals remain unverified.")
     if mode == "close":
-        text.append("Results remain provisional pending independent reconciliation and actual costs.")
+        text.append("RED | Net results remain provisional pending reconciliation and actual costs.")
     return "\n".join(text)
 
 

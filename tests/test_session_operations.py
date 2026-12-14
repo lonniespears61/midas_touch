@@ -53,7 +53,7 @@ class SessionTests(unittest.TestCase):
                 sender.send_newsboy.assert_called_once()
                 msg = sender.send_newsboy.call_args.args[0]
                 self.assertIn("NOT PERMITTED", msg)
-                self.assertIn("OPERATIONAL" if healthy else "DEGRADED", msg)
+                self.assertIn(("GREEN" if healthy else "RED") + " | Paper observation", msg)
 
     def test_unavailable_readers_still_produce_negative_report(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ops, "account", side_effect=OSError), \
