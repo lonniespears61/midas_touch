@@ -2,6 +2,12 @@
 
 The PC observer runs independently of placement. It cannot arm the supervisor, create approvals, migrate the operational journal or submit a trade. Forward observations record abstentions. Joe's separate proposal record can express enter, hold or exit after verifying the corresponding evidence. A qualifying approved decision must come through a separately configured trusted runtime. Never promote a replay result or an observer record to an order.
 
+### Healthchecks runtime monitoring, December 13
+
+The independent watchdog release `ef7b7da` runs alongside the unchanged `6915505` observer. Read-only Windows validation covered the continuous sandbox monitor, scheduler status, preflight, news, observation, linked decision records, closing positions and daily delivery. Sunday tests verified two consecutive scheduled heartbeats. The owner confirmed Telegram DOWN and UP for process-local connection loss and a separate simulated runtime crash. See [test times and remaining evidence](current-handoff.md) and [operator instructions](observer-watchdog.md). Neither drill established market-session readiness or trading authority.
+
+The project virtual environment passed 291 tests under `python -B -m unittest discover -s tests` and 102 tests using the same command for each agent test directory. The installed research Python passed 13 tests with `python -B -m unittest discover -s research`. The final targeted run `python -B -m unittest discover -s tests -p "test*watchdog.py"` passed all 18 cases.
+
 ### Sunday integration of Ben, Joe, Warren and Newsboy
 
 The draft branch incorporates PRs #31–38 through `26e8587`, `d4eb010` and `3a13b72`. Ben grades forecasts, reviews verified trades, audits Joe decisions, finds recurring outcomes across distinct sessions and suggests research questions. Newsboy composes the sixth output from those records. A missing alternative leaves opportunity unknown. No learning output changes a rule. Daily reports are frozen for delivery and split into individually tracked Telegram messages when needed.
