@@ -20,11 +20,17 @@ joe = import_module("agents.05-trader-joe.joe")
 felix = import_module("agents.15-felix.felix")
 Warren = import_module("agents.agent_03_warren.risk").Warren
 
+# Supervised paper-test policy (owner approved Dec 14, 2026).
+# A trusted reader must attest to an approved bounded test protocol,
+# tested entry/exit/duplicate prevention/reconciliation with supervision,
+# an explicitly authorized isolated sandbox baseline (old claims preserved),
+# and documented conservative cost estimates. No prior broker round trip
+# or profitability proof is required. These are not live-trading attestations.
 REQUIRED_CHECKS = (
-    "supervised_session", "independent_strategy_acceptance", "paper_lifecycle_accepted",
-    "option_permission", "account_reconciled", "journal_lineage_complete",
+    "supervised_session", "supervised_test_protocol_approved", "paper_lifecycle_test_ready",
+    "option_permission", "account_reconciled", "current_sandbox_lineage_complete",
     "position_coverage", "market_data_verified", "risk_readers_verified",
-    "capital_verified", "costs_verified", "manual_controls_verified",
+    "capital_verified", "conservative_paper_costs_documented", "manual_controls_verified",
 )
 
 
