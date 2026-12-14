@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, date, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
-from midas_core.approved_paper_execution import PaperDecisionRuntime, snapshot_id
+from midas_core.approved_paper_execution import PaperDecisionRuntime, REQUIRED_CHECKS, snapshot_id
 from midas_core.anomaly_suspension import AnomalySuspension
 from midas_core.execution_mode import ExecutionMode
 from midas_core.paper_recovery import resolve
@@ -30,7 +30,10 @@ class SafeRuntimeTests(unittest.TestCase):
         self.auth = Mock(return_value=True)
         self.reader = Mock(side_effect=lambda key:copy.deepcopy(self.snap))
         self.mode_reader = Mock(return_value=ExecutionMode.PAPER)
+        self.proof = dict.fromkeys(REQUIRED_CHECKS, True)
+        self.proof.update(account="fixture", decision_id="d", paper_only=True, observed_at=self.now.isoformat())
         self.run = PaperDecisionRuntime(self.broker,authority=object(),read_decision=lambda k:self.packet,read_snapshot=self.reader,
+                        read_readiness=lambda *_: self.proof,
                         authorized=self.auth,stopped=self.stop,suspension=self.ledger,clock=lambda:self.now,
                         read_verified_account_mode=self.mode_reader)
         def submit(e,t,o,v,r,*,authority,before_claim,before_place):
@@ -40,6 +43,36 @@ class SafeRuntimeTests(unittest.TestCase):
             before_place()
             return o
         self.broker._submit_approved.side_effect = submit
+
+    def test_every_missing_negative_or_ambiguous_readiness_blocks(self):
+        original = self.proof
+        for name in (*REQUIRED_CHECKS, "paper_only", "decision_id", "account", "observed_at"):
+            for bad in (None, False, 1, "yes"):
+                with self.subTest(name=name, bad=bad):
+                    self.proof = original.copy()
+                    if bad is None:
+                        del self.proof[name]
+                    else:
+                        self.proof[name] = bad
+                    with self.assertRaises(ValueError):
+                        self.run.execute("d")
+        self.proof = dict(original, observed_at=(self.now-timedelta(seconds=6)).isoformat())
+        with self.assertRaises(ValueError):
+            self.run.execute("d")
+        self.run._read_readiness = None
+        with self.assertRaises(ValueError):
+            self.run.execute("d")
+        self.broker._submit_approved.assert_not_called()
+
+    def test_revoked_readiness_at_placement(self):
+        def submit(*args, before_claim, before_place, **kwargs):
+            before_claim()
+            self.proof["journal_lineage_complete"] = False
+            before_place()
+            self.fail("Revoked journal evidence reached placement")
+        self.broker._submit_approved.side_effect = submit
+        with self.assertRaisesRegex(ValueError, "readiness"):
+            self.run.execute("d")
 
     def test_missing_or_changed_capital_blocks_entry(self):
         changed=copy.deepcopy(self.snap)
@@ -91,6 +124,7 @@ class SafeRuntimeTests(unittest.TestCase):
         adapter = import_module("agents.06-barry.webull_paper_orders")
         self.ledger.record("existing-anomaly", self.now)
         readers = dict(read_decision=lambda k:self.packet, read_snapshot=self.reader,
+                       read_readiness=lambda *_: self.proof,
                        authorized=self.auth, stopped=self.stop, clock=lambda:self.now)
         with patch.object(adapter, "WebullPaperOrders", return_value=self.broker) as make, \
                 patch("midas_core.webull_paper.select_paper_account", return_value={"account_id":"fixture"}) as select:

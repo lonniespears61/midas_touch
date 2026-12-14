@@ -11,7 +11,7 @@ from pathlib import Path
 from time import time_ns
 from unittest.mock import Mock, patch
 
-from midas_core.approved_paper_execution import PaperDecisionRuntime, snapshot_id
+from midas_core.approved_paper_execution import PaperDecisionRuntime, REQUIRED_CHECKS, snapshot_id
 from midas_core.paper_fill_report import fill_inventory, closed_session
 from midas_core.launch_execution import supervised_cycle
 from midas_core.launch_ledger import initialize, inventory, read, settle
@@ -52,6 +52,8 @@ class ChainTests(unittest.TestCase):
             with closing(sqlite3.connect(supervisor.path)) as db, db:
                 db.execute("UPDATE supervision SET stopped=0")
             runtime=PaperDecisionRuntime.for_paper_account("fixture",journal,
+                read_readiness=lambda account, key: dict(dict.fromkeys(REQUIRED_CHECKS, True),
+                    account="fixture", decision_id=key, paper_only=True, observed_at=now.isoformat()),
                 read_decision=lambda k:decision,read_snapshot=lambda k:snap,
                 stopped=lambda:supervisor.stopped(now),authorized=lambda *a:True,clock=lambda:now)
             for action,price in (("enter",".05"),("exit",".08")):

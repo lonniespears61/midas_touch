@@ -20,6 +20,30 @@ joe = import_module("agents.05-trader-joe.joe")
 felix = import_module("agents.15-felix.felix")
 Warren = import_module("agents.agent_03_warren.risk").Warren
 
+REQUIRED_CHECKS = (
+    "supervised_session", "independent_strategy_acceptance", "paper_lifecycle_accepted",
+    "option_permission", "account_reconciled", "journal_lineage_complete",
+    "position_coverage", "market_data_verified", "risk_readers_verified",
+    "capital_verified", "costs_verified", "manual_controls_verified",
+)
+
+
+def verify_readiness(read, account, key, now):
+    """Only a trusted local reader can attest to the supervised launch gates.
+
+    A diagnostic, Telegram receipt, queue payload or stored proposal is never
+    accepted as a source. Re-evaluate before claim and again before placement.
+    """
+    if not callable(read):
+        raise ValueError("Missing supervised readiness reader")
+    proof = read(account, key)
+    if (type(proof) is not dict or proof.get("paper_only") is not True
+            or proof.get("account") != account or proof.get("decision_id") != key
+            or not isinstance(proof.get("observed_at"), str)
+            or any(proof.get(field) is not True for field in REQUIRED_CHECKS)):
+        raise ValueError("Incomplete supervised readiness")
+    fresh(proof["observed_at"], now)
+
 
 def fresh(value, now):
     stamp = datetime.fromisoformat(value)
@@ -71,13 +95,14 @@ class PaperDecisionRuntime:
 
     def __init__(self, broker, *, authority, read_decision, read_snapshot, authorized, stopped, suspension,
                  clock=lambda: datetime.now(timezone.utc), requested_mode=ExecutionMode.PAPER,
-                 read_verified_account_mode=None):
+                 read_verified_account_mode=None, read_readiness=None):
         if not isinstance(suspension, AnomalySuspension):
             raise ValueError("Persistent anomaly suspension ledger required")
         self.suspension = suspension
         self.__authority = authority
         self._requested_mode = requested_mode
         self._read_verified_account_mode = read_verified_account_mode
+        self._read_readiness = read_readiness
         self.broker, self.read_decision, self.read_snapshot = broker, read_decision, read_snapshot
         self.authorized, self.stopped, self.clock = authorized, stopped, clock
 
@@ -90,6 +115,7 @@ class PaperDecisionRuntime:
             raise ValueError("Paper operation stopped or not authorized")
         if not in_core_session(now):
             raise ValueError("Outside verified SPY core session")
+        verify_readiness(self._read_readiness, self.broker._account_id, key, now)
 
     def execute(self, decision_id):
         if not isinstance(decision_id,str) or not decision_id.strip():
