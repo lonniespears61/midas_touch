@@ -64,10 +64,26 @@ class SafeRuntimeTests(unittest.TestCase):
             self.run.execute("d")
         self.broker._submit_approved.assert_not_called()
 
+    def test_legacy_readiness_does_not_authorize_new_policy(self):
+        for new, old in (
+            ("supervised_test_protocol_approved", "independent_strategy_acceptance"),
+            ("paper_lifecycle_test_ready", "paper_lifecycle_accepted"),
+            ("current_sandbox_lineage_complete", "journal_lineage_complete"),
+            ("conservative_paper_costs_documented", "costs_verified"),
+        ):
+            with self.subTest(new=new):
+                original = self.proof.copy()
+                self.proof.pop(new)
+                self.proof[old] = True
+                with self.assertRaisesRegex(ValueError, "readiness"):
+                    self.run.execute("d")
+                self.proof = original
+        self.broker._submit_approved.assert_not_called()
+
     def test_revoked_readiness_at_placement(self):
         def submit(*args, before_claim, before_place, **kwargs):
             before_claim()
-            self.proof["journal_lineage_complete"] = False
+            self.proof["current_sandbox_lineage_complete"] = False
             before_place()
             self.fail("Revoked journal evidence reached placement")
         self.broker._submit_approved.side_effect = submit
