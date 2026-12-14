@@ -1,0 +1,44 @@
+Midas update from a Claude review, December 14, 2026
+
+Treat these as approvals. Check them against issue #11 and the current repo before changing anything. Claude couldn't read #11.
+
+Findings (main at 929f8ed, codex/monday-readiness at a2f7dd7)
+
+The Monday branch is 74 commits ahead of main, about 6,300 added lines. Tests passed on Linux (2 skipped) and a trial merge was clean. Windows and Webull behavior weren't verified.
+current-handoff.md on main is dated December 4 and is out of date.
+The hourly log for December 7–8 repeatedly reported no new completions.
+The December 14 handoff shows no deployed trusted readiness reader, an unresolved November 18 order, and unverified costs, option permission and strategy validation. Placement is disabled.
+A pattern scan of the Git history found no obvious keys. This wasn't a full security check.
+
+Proposed cost reductions
+
+Review and merge the Monday branch, recording the decision first. Decide separately on ben-independent-validation and daily-policy-prototype.
+Stop scheduled AI status runs, or trigger them only on a new commit or issue comment.
+Keep a one-page handoff with the current build, blockers and next task.
+Focus on cards 01, 06, 07, 08, 11 and 12. Consider deferring 14, 15 and 16.
+Use strong models for execution and recovery code, cheaper ones for small work, and Python or CI for checks.
+
+Schedule
+
+Aim for reliable observation plus one supervised paper round trip by December 24.
+Treat unattended trading as at risk. Don't relax any safety gate.
+
+Next Codex task
+
+Identify the smallest missing piece for a trusted readiness reader, the evidence each check needs, and what only Lonnie can supply. No placement or risk changes.
+
+Claude's role
+
+Independent reviewer before the merge, before the supervised trade and after it. Codex keeps implementation and Windows testing. The first review hasn't been done.
+
+Issue tracking
+
+Move from the single #11 thread to one issue per active card, with state and worker labels and a December 24 milestone.
+Keep #11 as pinned history.
+This needs Lonnie's approval and edits to AGENTS.md and MIDAS-ENGINE-CONTROL.md.
+
+Owner actions
+
+Decide on the merge, the issue change and the deferrals.
+Contact Webull about the HTTP 417 response.
+Make the repo private again if it should be.
