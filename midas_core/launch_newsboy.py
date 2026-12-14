@@ -6,6 +6,7 @@ from midas_core.launch_ledger import read, save, score
 from midas_core.launch_decisions import decisions
 from midas_core.newsboy_ben_report import build
 from midas_core.session_calendar import ET
+from midas_core.report_parts import parts
 
 
 def deliver_once(db, now, kind, text, sender):
@@ -59,18 +60,3 @@ def summary(db, now, actual=None, *, drill=False):
     text = result["report"] + "\n" + "\n".join(extra)
     save(db, "daily", now, dict(result, grades=grades, session=current, report=text))
     return text
-
-
-def parts(text):
-    """Stay within Telegram limits and use a stable send key for each part."""
-    if len(text) <= 3800:
-        return [text]
-    header, _, body = text.partition("\n")
-    chunks = []
-    while body:
-        stop = len(body) if len(body) <= 3500 else body.rfind("\n", 0, 3500)
-        if stop <= 0:
-            stop = 3500
-        chunks.append(body[:stop])
-        body = body[stop:].lstrip("\n")
-    return [f"{header} | {i}/{len(chunks)}\n{chunk}" for i, chunk in enumerate(chunks, 1)]

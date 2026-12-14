@@ -105,6 +105,10 @@ class WatchdogTests(unittest.TestCase):
         client.request.side_effect = None
         response = client.getresponse.return_value.__enter__.return_value
         response.status = 200
+        for bad in (b"OK (not found)", b"OK (rate limited)", b""):
+            response.read.return_value = bad
+            self.assertEqual(watch.run(self.path, self.at, send=True), "delivery_failed")
+        response.read.return_value = b"OK"
         self.assertEqual(watch.run(self.path, self.at + timedelta(minutes=4), send=True), "fail")
         self.assertTrue(client.request.call_args.args[1].endswith("/fail"))
         self.assertEqual(watch.run(self.path, self.at, send=True), "ok")
