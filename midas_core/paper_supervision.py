@@ -6,7 +6,12 @@ from midas_core.session_calendar import in_core_session
 
 
 class PaperSupervision:
-    def __init__(self, path):
+    def __init__(self, path, *, alert_sender=None):
+        import os
+        from midas_core.telegram_alerts import TelegramAlerts
+        self.alert_sender = alert_sender
+        if alert_sender is None and os.environ.get("MIDAS_TELEGRAM_ALERTS_ENABLED") == "1":
+            self.alert_sender = TelegramAlerts.from_environment()
         self.path=path
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS supervision(id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL, heartbeat TEXT, session TEXT)")
@@ -54,20 +59,41 @@ class PaperSupervision:
         from midas_core.paper_runtime import run_cycle
         clock = clock or (lambda: datetime.now(timezone.utc))
         now = clock()
+        alerts = None
+        stopped_observation = False
         try:
+            from midas_core.runtime_alerts import RuntimeAlerts
+            alerts = RuntimeAlerts(queue.db)
             state = self.inspect_queue(queue,now)
             if state["stopped"]:
+                # Existing queue failures must notify even when no runtime cycle runs.
+                # Keep an active failure episode stable across stopped observations.
+                if state["events_requiring_review"] and not queue.db.execute(
+                        "SELECT 1 FROM runtime_alerts WHERE active=1 LIMIT 1").fetchone():
+                    alerts.record("blocked_reconciliation")
+                stopped_observation = True
                 positions = read_positions()
                 if not isinstance(positions,list):
                     raise ValueError("Invalid paper position snapshot")
                 observe_positions(positions,now)
-                return {"status":"stopped","processed":None}
-            result = run_cycle(queue,broker,read_positions,handlers,now,observe_positions=observe_positions)
-            end = clock()
-            if result["status"].startswith("blocked_") or result.get("processed")=="reconcile":
-                self.stop("cycle:"+now.date().isoformat()+":"+result["status"],result["status"],end)
-            self.inspect_queue(queue,end)
-            return result
+                result = {"status":"stopped","processed":None}
+            else:
+                # The runtime queues failures. Latch the stop before any network I/O.
+                result = run_cycle(queue,broker,read_positions,handlers,now,observe_positions=observe_positions)
+                end = clock()
+                if result["status"].startswith("blocked_") or result.get("processed")=="reconcile":
+                    self.stop("cycle:"+now.date().isoformat()+":"+result["status"],result["status"],end)
+                    if result.get("processed")=="reconcile":
+                        alerts.record("blocked_reconciliation")
+                self.inspect_queue(queue,end)
         except Exception as exc:
             self.stop("cycle-error:"+now.date().isoformat(),type(exc).__name__,clock())
+            if alerts is not None:
+                if stopped_observation:
+                    alerts.record("runtime_exception")
+                if self.alert_sender is not None:
+                    alerts.deliver(self.alert_sender)
             raise
+        if self.alert_sender is not None:
+            alerts.deliver(self.alert_sender)
+        return result
