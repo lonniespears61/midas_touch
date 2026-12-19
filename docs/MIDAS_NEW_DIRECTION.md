@@ -44,5 +44,79 @@ Owner approved December 18, 2026.
 ## 7. Temporary human-readable outputs
 Every development phase must provide simple plain-text actual results sufficient for the owner to verify functionality. No GUI, dashboard or polished interface required. Example: a paper stock order output identifies ticker, buy/sell, confirmed filled quantity, actual fill price, total and Webull confirmation; a rejected order states the reason. A broker acknowledgment alone is not a confirmed fill. Use the same lightweight convention for predictions, decisions, news adjustments, learning and net results. Label synthetic or illustrative output clearly. Include monthly net profit, withdrawal amount and remaining trading bank in the accounting output. The interface is a temporary demonstration tool.
 
+## 8. Phase 1 — discrete capability register
+Each item requires a minimal implementation or verified reuse, an acceptance example and plain-text evidence. The sequence does not imply that every item requires new code. Do not claim a capability on the basis of an unverified assumption.
+
+| ID | Capability |
+|---|---|
+| 1.01 | Connect to Webull PaperTrade |
+| 1.02 | Retrieve current equity and buying power |
+| 1.03 | Retrieve holdings |
+| 1.04 | Retrieve outstanding orders |
+| 1.05 | Verify paper/live separation |
+| 1.06 | Retrieve real-time stock prices |
+| 1.07 | Identify 0DTE contracts |
+| 1.08 | Identify 1DTE contracts |
+| 1.09 | Retrieve real-time option prices |
+| 1.10 | Verify quote freshness and availability |
+| 1.11 | Accept standardized trading instructions |
+| 1.12 | Enforce 20% individual investment cap |
+| 1.13 | Enforce 30% combined investment cap |
+| 1.14 | Enforce available buying power |
+| 1.15 | Enforce existing daily loss restrictions |
+| 1.16 | Recalculate caps as the bank changes |
+| 1.17 | Buy stock |
+| 1.18 | Sell held stock |
+| 1.19 | Buy 0DTE option |
+| 1.20 | Sell to close 0DTE option |
+| 1.21 | Buy 1DTE option |
+| 1.22 | Sell to close 1DTE option |
+| 1.23 | Confirm actual fills through Webull |
+| 1.24 | Cancel outstanding orders |
+| 1.25 | Handle partial fills |
+| 1.26 | Prevent duplicate orders |
+| 1.27 | Monitor holdings |
+| 1.28 | Calculate current position value |
+| 1.29 | Calculate unrealized P&L |
+| 1.30 | Monitor option expiration deadlines |
+| 1.31 | Execute authorized closing instructions |
+| 1.32 | Confirm closed positions |
+| 1.33 | Record completed transactions |
+| 1.34 | Account for all costs |
+| 1.35 | Calculate realized net P&L |
+| 1.36 | Update trading bank |
+| 1.37 | Calculate daily net P&L |
+| 1.38 | Calculate monthly net P&L |
+| 1.39 | Simulate withdrawal of 50% of positive monthly net profit |
+| 1.40 | Retain remaining profits for compounding |
+| 1.41 | Reconcile financial records with Webull |
+| 1.42 | Detect connection failures |
+| 1.43 | Prevent unsafe transactions during failures |
+| 1.44 | Reuse existing critical failure notifications |
+
+Phase acceptance additionally requires actual authorized paper buy-to-close demonstrations for all three instrument categories, correct accounting and simple human-readable output. No GUI. Actual broker fills require market availability, supported broker capabilities and existing supervised release authorization; offline demonstrations are not substitutes.
+
+## 9. Initial performance targets
+Provisional engineering targets, subject to measurement and existing safety requirements:
+- Streaming market receipt continuous; process/store received market data under 100 ms.
+- Known pattern recognition, baseline probability, knowledge adjustment, decision and risk assessment each under 100 ms.
+- Process newly received news under 5 seconds; evaluate completed predictions under 5 seconds. Measure upstream delivery latency separately.
+- Instruction to order submission under 1 second including risk checks; measure instruction-to-confirmed-fill separately, since broker fill times are not controllable. Buy and sell both. Keep connections and verified data ready; no bypass of checks.
+- Update holdings and record confirmed transactions under 1 second. Target relevant market data receipt to submission under 1.5 seconds; measure end-to-end rather than merely adding component budgets. Background discovery and learning must not block the execution path.
+- Record actual elapsed times with the plain-text outputs. No language-model calls in the time-critical execution path.
+
+## 10. Development and communication rules
+Human communication: conversational English, normally under 100 words, answer first, product capability and RED/GREEN status only where useful; avoid unnecessary repetition. Machine-to-machine instructions: complete and precise, with requirement IDs, scope, existing source, dependencies, expected outputs, acceptance cases, constraints and handoff evidence. No arbitrary word cap for technical instructions.
+Use the following workflow: define requirement and expected behavior; inspect actual existing source and target environment; choose smallest necessary change; implement; verify targeted and applicable regression tests; integrate and independently accept; record evidence and close. One discrete deliverable at a time, parallelize only independent scopes. No assumptions about broker/API functionality, dependency availability, current files or owner business intent. Separate proposals from approved requirements; resolve material ambiguities before implementation. No unnecessary refactoring or dependencies.
+For repeated errors, inspect the actual error and known prior resolutions, identify root cause and verify the fix. After two unsuccessful correction attempts, reassess rather than repeat the same approach. Keep a lightweight shared record of error, root cause, fix and evidence. Group tests to avoid unnecessary cycles, never skip necessary safety verification. ChatGPT owns requirements, coordination and independent acceptance; Work handles suitable offline implementation and testing when available; Codex handles local Windows integration and broker verification. Lonnie owns business decisions and final product acceptance. Do not assume Work has local PC access. Preserve current worker ownership and GitHub rules.
+
+## 11. Saturday, December 19 — proposed work sequence
+This is a next-session plan, not a deadline or activation order. US stock/options regular sessions are closed Saturday; do not attempt to demonstrate actual market fills during the weekend.
+1. Chat/PM: reconcile Phase 1 register with main, open PRs, current issue #11 ownership and evidence. Mark each item verified reusable, needs adaptation, missing or not yet verified. Prepare scoped acceptance examples, especially paper account, quote evidence and 20%/30%/daily loss rules. Do not assume existing components work operationally.
+2. Work, when available: inspect and prepare offline implementation for missing or defective independent capabilities. Start with the aggregate cap and its fee/pending/partial-fill cases if ownership and integration dependencies permit. Verify reuse before coding. Do not create conflicting branches or duplicate existing assignments. Produce actual plain-text outputs and independent evidence; no broker order or runtime changes.
+3. Codex, when allowance returns and authorized: verify local repository and environment, preserve uncommitted work, reconcile relevant branches, and verify read-only paper account connectivity and separation. Then integrate accepted components and execute targeted and applicable regression tests on Windows, including offline execution lifecycle, latency measurement and bank accounting. No real orders, live funds, deployment or automatic restart. Account/market data checks remain subject to existing permissions; unavailable fresh session evidence remains RED.
+4. Chat/PM: independently review evidence, resolve discrepancies and prepare the next authorized market-session demonstration. Do not declare actual broker execution GREEN without confirmed fills. The owner suspension, supervised paper-order release requirements and current spending rules remain in force.
+First deliverable: a verified capability/reuse register and the first independently demonstrable Phase 1 capability, not another speculative architecture. No new automation or scheduled operational restart is authorized by this plan.
+
 ## Status
-Design record only. No dates, new work packages, code changes, spending, trading authority, or release decision. Implementation status and readiness are not established by this document.
+Design and next-session planning record. No code changes, spending, trading authority, release decision or new worker assignment is made by this document. Implementation status and readiness require evidence.
