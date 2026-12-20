@@ -15,6 +15,10 @@ These instructions supplement existing approved project rules, including docs/MI
 11. Stop only when assigned work is complete, authorization is required, or no productive approved work remains.
 12. Maintain a concise handoff containing completed work, test results, unresolved issues and the next executable task.
 
+## Mandatory reuse-before-development rule — owner approved
+Before authorizing or writing new code for any capability, investigate existing solutions in this order: (1) complete working systems, including BOAZ when accessible and permitted; (2) established open-source projects; (3) supported SDKs and libraries; (4) existing MIDAS code; (5) custom development only as a last resort. Consider complete reusable components before extracting individual pieces. The search order is not an obligation to adopt a larger system when a smaller supported component is a better fit. Evaluate compatibility, demonstrated functionality, safety, maintenance, licensing/permission, integration effort, and total cost. No new spending or weakening of approved restrictions.
+For each assignment, record the requirement, candidates examined, reuse/configure/adapt/build decision and concise supporting evidence. If an existing solution meets the requirement, reuse it; if adaptation is needed, make the smallest justified change. Custom development requires documented evidence that available options cannot adequately satisfy the requirement, and PM acceptance before assignment. Do not repeat a completed search unless requirements or evidence change. Apply this rule to every phase and all AI workers (Chat, Work, Codex and any future worker), including broker connectivity, order handling, mathematics, storage and monitoring. Concentrate original development on requirements that existing solutions cannot meet. The burden of justification is on rebuilding, not reusing. This rule does not authorize implementation or restart during the owner-directed suspension.
+
 ## Resource allocation
 
 - ChatGPT: planning, coordination and acceptance criteria.
