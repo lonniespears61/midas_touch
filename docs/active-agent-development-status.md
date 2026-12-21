@@ -1,3 +1,5 @@
+> Historical engineering record, not a current assignment or status list. For current pending work use [OpenIssues.md](../OpenIssues.md) on main.
+
 # Carnac, Joe and Ben paper replay — December 2, 2026
 
 A local command now runs the existing Carnac forecast, Jones trend, Joe decisions and order intents, Warren risk check, Felix position/order validation, Barry simulated fills and Ben financial audit together. Ben validates the linked evaluation records and grades direction with Pi. The path uses deterministic Python and requires neither broker connectivity nor model inference.

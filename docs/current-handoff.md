@@ -1,3 +1,5 @@
+> Historical engineering record, not a current assignment or status list. For current pending work use [OpenIssues.md](../OpenIssues.md) on main.
+
 # Current handoff, December 4, 2026
 
 PR #15 merged the paper lifecycle into main. PRs #12–14 are closed. Use the [whole-system review brief](claude-review-handoff.md) for source entry points, independent review questions and test commands. The read-only monitor is separate from the event-processing cycle. An unresolved order, quote freshness, verified fill/close and unattended deployment remain open. Continue to keep placement disabled.
