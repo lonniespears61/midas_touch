@@ -37,6 +37,18 @@ Never spend premium AI usage on work that ordinary code or a validated local mod
 
 Local Codex owns complex implementation, local tests, Webull integration and Ollama. Hourly automation owns independent GitHub improvements, CI, documentation and review. GitHub issues are the shared queue. Before editing, inspect open PRs, issue comments, branches and latest commits. Record worker, issue, branch, file scope and starting commit in an issue comment; use ownership labels where available. Do not edit another worker's active scope. Use separate branches, fetch and check upstream changes before push or merge, never force push, and release ownership with a handoff comment when finished. Comments and labels are advisory, not atomic locks: if ownership is ambiguous or competing claims appear, stop editing that scope and choose independent work. Local Codex has priority on PR #18 and #19 implementation; automation may review CI and report findings but must not modify those branches while Codex owns them. No automatic takeover of abandoned claims without verified handoff. Preserve all existing safety rules.
 
+## Single integrated product and branch lifecycle
+
+Owner-approved December 21, 2026. The following applies to ChatGPT, Codex, scheduled automation and all other contributors.
+
+- `main` is the single authoritative integrated version of MIDAS. All workstreams converge into that product; no permanent separate probability, mechanical-engine or data-collection product branches.
+- Start each assignment from the current `main` baseline. Use short-lived development branches or separate worktrees only where needed to isolate active changes, concurrent workers or unverified functionality. Preserve unfinished work and coordinate ownership before touching shared files.
+- Integrate each independently usable increment promptly once applicable tests, acceptance criteria, current-main compatibility and review requirements pass. Do not accumulate unrelated completed work on a long-lived branch. A ready increment should not wait for completion of its entire workstream.
+- At each handoff, identify which work is ready to integrate, which remains unverified, and the specific reason any branch must remain open. Review outstanding branches and pull requests, resolve overlapping changes with their owners, and prioritize consolidation rather than creating duplicate implementations.
+- After merging, verify the integrated capability on `main`, synchronize local checkouts and dependent workstreams, and retire the temporary branch only after confirming all required changes are preserved. Never delete unmerged work, overwrite another worker's changes or force-push.
+- The independent Webull data collector and shared probability engine must ultimately run from `main`. The collector requires verified authenticated read-only capture and applicable regression checks before integration. The existing research branch is temporary, not a second production baseline.
+- Integration does not authorize trading, restart the suspended trading runtime, weaken safety controls, spend funds, or imply deployment or operational readiness. Preserve all existing acceptance and authorization requirements.
+
 ## Mandatory GitHub interaction protocol
 
 - Target exactly `lonniespears61/midas_touch`; default branch is `main`. Specify the intended ref and path. Never use unrestricted public search to locate this private repository.
