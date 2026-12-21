@@ -87,9 +87,8 @@ class RollingTally:
         if target != reference + timedelta(minutes=key.horizon_minutes) or not reference <= decision < target <= available <= now:
             raise ValueError('Outcome not mature and available at decision clock')
         self._check_clock(now)
-        value = _return(return_bp)
-        direction = 0 if value > 0 else 1 if value < 0 else 2
-        contribution = (direction, abs(value))
+        contribution = outcome_contribution(return_bp)
+        direction = contribution[0]
         bucket = self._by_session.get(session)
         if bucket is None:
             bucket = self._by_session[session] = {}
@@ -107,11 +106,7 @@ class RollingTally:
         return True
 
     def estimate(self):
-        n = sum(self._counts)
-        labels = ('up', 'down', 'unchanged')
-        return dict(status='exploratory' if n else 'insufficient_data', n=n,
-                    probabilities=dict(zip(labels, (c/n if n else None for c in self._counts))),
-                    mean_abs_bp=float(sum(self._magnitudes)/n) if n else None)
+        return estimate_counts(self._counts, self._magnitudes)
 
 
     def _check_clock(self, now):
@@ -163,3 +158,18 @@ def score_forecast(forecast, return_bp):
                 brier=None if p is None else sum((x - int(i == direction)) ** 2 for i, x in enumerate(p)),
                 magnitude_error_bp=None if forecast.mean_abs_bp is None else
                 abs(forecast.mean_abs_bp - float(abs(value))))
+
+
+def outcome_contribution(return_bp):
+    """Shared three-way outcome classification and magnitude."""
+    value = _return(return_bp)
+    return (0 if value > 0 else 1 if value < 0 else 2, abs(value))
+
+
+def estimate_counts(counts, magnitudes):
+    """Shared estimator for in-memory and durable rolling tallies."""
+    n = sum(counts)
+    labels = ('up', 'down', 'unchanged')
+    return dict(status='exploratory' if n else 'insufficient_data', n=n,
+                probabilities=dict(zip(labels, (c/n if n else None for c in counts))),
+                mean_abs_bp=float(sum(magnitudes)/n) if n else None)
