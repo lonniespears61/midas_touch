@@ -49,6 +49,10 @@ Owner-approved December 21, 2026. The following applies to ChatGPT, Codex, sched
 - The independent Webull data collector and shared probability engine must ultimately run from `main`. The collector requires verified authenticated read-only capture and applicable regression checks before integration. The existing research branch is temporary, not a second production baseline.
 - Integration does not authorize trading, restart the suspended trading runtime, weaken safety controls, spend funds, or imply deployment or operational readiness. Preserve all existing acceptance and authorization requirements.
 
+## Analytical market-data architecture
+
+Follow the owner-approved unified analytical market data milestone in [the master project plan](docs/MASTER_PROJECT_PLAN.md). Parquet plus DuckDB is the target for historical and newly collected market data; relational transaction/control journals remain separate. Treat existing collector SQLite as staging. Do not interrupt collection, prematurely migrate/delete raw data, bypass retention or open reserved outcomes. Begin the storage milestone after stable verified local collection, in parallel with independent mechanical-engine development, and complete it before relying on unified data in integrated replay or operational learning. No spending or trading authorization implied.
+
 ## Mandatory GitHub interaction protocol
 
 - Target exactly `lonniespears61/midas_touch`; default branch is `main`. Specify the intended ref and path. Never use unrestricted public search to locate this private repository.
