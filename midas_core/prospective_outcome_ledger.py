@@ -73,7 +73,7 @@ class ProspectiveLedger:
     The default clock is actual UTC; inject a clock only for controlled tests.
     All mutations and the monotonic processing clock are atomic. A consumer
     reads outcome events by sequence, maintaining its own durable checkpoint.
-    This increment does not yet persist the rolling learning model itself.
+    PersistentLearning stores rolling statistics and its cursor in this same database.
     """
     def __init__(self, path, *, provenance, clock=None):
         if provenance not in ('forward_observation', 'synthetic'):
@@ -128,6 +128,12 @@ class ProspectiveLedger:
         return now
 
     def record_forecast(self, forecast, reference):
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            return self._record_forecast(forecast, reference, now=self._now())
+
+    def _record_forecast(self, forecast, reference, *, now):
+        """Caller holds the ledger transaction."""
         if not isinstance(forecast, Forecast) or not isinstance(forecast.key, LearningKey):
             raise ValueError('Expected Pi forecast')
         if not isinstance(reference, Observation):
@@ -155,19 +161,16 @@ class ProspectiveLedger:
                        n=f.n, probabilities=p, mean_abs_bp=m, reference=reference.record())
         identity = sha256(_json([asdict(k),f.session,_iso(target)]).encode()).hexdigest()
         encoded = _json(payload)
-        with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            now = self._now()
-            prior = self.db.execute('SELECT payload FROM forecasts WHERE id=?',
-                                    (identity,)).fetchone()
-            if prior:
-                if prior[0] != encoded:
-                    raise ValueError('Conflicting forecast; original is immutable')
-                return identity
-            if not decision <= now < target:
-                raise ValueError('Forecast must be committed before target time')
-            self.db.execute('INSERT INTO forecasts VALUES (?,?,?,?,?,?)',
-                            (identity, _json(_market(k)), f.session, _iso(target), _iso(now), encoded))
+        prior = self.db.execute('SELECT payload FROM forecasts WHERE id=?',
+                                (identity,)).fetchone()
+        if prior:
+            if prior[0] != encoded:
+                raise ValueError('Conflicting forecast; original is immutable')
+            return identity
+        if not decision <= now < target:
+            raise ValueError('Forecast must be committed before target time')
+        self.db.execute('INSERT INTO forecasts VALUES (?,?,?,?,?,?)',
+                        (identity, _json(_market(k)), f.session, _iso(target), _iso(now), encoded))
         return identity
 
     def accept(self, observation):
