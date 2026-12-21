@@ -26,7 +26,7 @@ Supply the account key through MIDAS_REPORT_ACCOUNT_KEY only after local
 account identity has been verified; never publish identifiers, credentials or
 raw order records. Omit unavailable inputs; the corresponding section states
 the gap. Use --test-only with synthetic evidence. Never mix fixtures with
-operational sources. The CLI previews only, and does not send anything.
+operational sources. The CLI previews by default. Send only through the existing private operations journal as described below.
 
 The operations caller must provide the verified latest supported equity
 session close (offset-aware timestamp for this exchange day), not a fixed
@@ -42,9 +42,25 @@ Reuse the existing private sender and send-once journal:
 for transport compatibility; Jimmy is the owner-facing role. Reject
 synthetic, preview or stale-day reports. Use one existing delivery journal;
 do not automatically retry ambiguous sends or enable duplicate old reports.
-The existing Telegram transport and launch helper are in unmerged operations
-work (e.g. PR #41 and its dependencies). They are not copied or activated
-here, and local delivery/scheduling and coverage verification remain pending.
+The existing Telegram transport and runtime alert module have been consolidated
+unchanged from the operations branch into main. The existing deliver_once helper
+has been extracted to report_delivery.py without changing its send semantics.
+When legacy operations branches are reconciled, import that shared helper
+rather than maintaining a duplicate. No existing critical-alert schedule,
+supervision or order logic is changed.
+
+The local operations caller may run the same preview command with
+`--send --delivery-journal EXISTING_OPERATIONS_DB --expected-close VERIFIED_OFFSET_AWARE_CLOSE`
+after the last verified session. This opens the existing newsboy table in
+read/write mode; it never creates a second database. It refuses a missing or
+incompatible journal, synthetic/preview evidence, or a redundant legacy daily
+or closing report for the date. Reuse the existing environment variables
+MIDAS_TELEGRAM_BOT_TOKEN and MIDAS_TELEGRAM_CHAT_ID. No credential or account
+value belongs in Git, arguments, logs or the report. Disable duplicate legacy
+daily-report scheduling before enabling Jimmy. Existing 'sending' or
+'unconfirmed' claims require local reconciliation, not automatic resend.
+Verify scheduled identity, actual receipt and one-send behavior locally.
+The actual Windows schedule, live credentials and delivery remain unverified.
 Preserve immediate critical alerts independently of report delivery.
 
 PR #34's legacy paper-specific report is superseded for the observation-only

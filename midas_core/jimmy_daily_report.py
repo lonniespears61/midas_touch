@@ -207,15 +207,29 @@ def main():
     parser.add_argument('--expected-close',type=datetime.fromisoformat,
                         help='Verified latest supported close, with UTC offset; omit for preview')
     parser.add_argument('--test-only',action='store_true')
+    parser.add_argument('--send',action='store_true',help='Send once via the existing private operations journal')
+    parser.add_argument('--delivery-journal',type=Path)
     args=parser.parse_args()
+    if args.send and (args.test_only or args.delivery_journal is None or args.expected_close is None):
+        parser.error('Send requires existing delivery journal, verified close and operational evidence')
     now=datetime.now(timezone.utc)
     result=build(now.astimezone(ET).date(),learning_ledger=args.ledger,
                  cronkite_journal=args.cronkite_journal,barry_journal=args.barry_journal,
                  account_key=os.environ.get('MIDAS_REPORT_ACCOUNT_KEY'),
                  expected_close=args.expected_close,now=now,
                  provenance='synthetic' if args.test_only else 'forward_observation')
+    if args.send:
+        from midas_core.report_delivery import send_current
+        try:
+            state=send_current(result,args.delivery_journal,now)
+        except (OSError,sqlite3.Error,ValueError):
+            print('Report delivery unavailable; verify local configuration.')
+            return 1
+        print(state)
+        return 0 if state=='sent' else 1
     print(result['report'])
+    return 0
 
 
 if __name__=='__main__':
-    main()
+    raise SystemExit(main())
