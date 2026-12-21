@@ -8,6 +8,9 @@ Consistent cumulative net profit after all costs. Treat this as a new plan, not 
 Provide the online tools, broker connectivity, market data and order lifecycle needed to trade stocks and options expiring today (0DTE) or the next trading day (1DTE), and monitor held positions. Execute authorized buy/sell/hold instructions independently of the source of the decision. Verify positions, order status, fills, available funds, data freshness, risk and costs. Webull PaperTrade remains the only authorized execution environment; instrument expansion is a design goal, not permission to trade beyond current approved scope.
 Keep essential failure detection, safe handling of missing/invalid data and existing required notifications; reuse existing monitoring where practical. Limit new monitoring development on the first pass. Comprehensive operational monitoring and recovery are later live-readiness work, not grounds for weakening existing safeguards.
 
+### Mandatory paper/live mode switch — owner requirement
+Use one trading engine and the same order, risk, position and accounting interfaces for paper and live trading. Changing from paper to live must be a controlled configuration change, not a source-code rewrite, new strategy implementation or separate trading engine. Default to PAPER; missing, invalid or inconsistent mode/account settings must prevent order submission. Separate broker environments, credentials, verified account identities, order journals and balances; never fall back from paper to live. Live mode remains disabled until readiness checks and explicit owner authorization are satisfied. Mode changes require no unresolved orders or open exposure requiring management; reconcile and verify the target account before enabling execution. Include the active mode in human-readable output. Test paper/live routing, accidental cross-account prevention and the switch without submitting real orders. Candidate engine selection must verify this capability; a simulator is not broker-confirmed paper trading. No live activation is authorized by this requirement.
+
 ## 2. Probability engine — mathematics first
 Two distinct inputs:
 - Historical and current known market transactions and price history: derive mathematical patterns and baseline probabilities first, without requiring news or conventional trading assumptions.
@@ -53,7 +56,7 @@ Each item requires a minimal implementation or verified reuse, an acceptance exa
 | 1.02 | Retrieve current equity and buying power |
 | 1.03 | Retrieve holdings |
 | 1.04 | Retrieve outstanding orders |
-| 1.05 | Verify paper/live separation |
+| 1.05 | Verify controlled paper/live configuration switch and account separation |
 | 1.06 | Retrieve real-time stock prices |
 | 1.07 | Identify 0DTE contracts |
 | 1.08 | Identify 1DTE contracts |
