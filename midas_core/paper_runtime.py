@@ -6,7 +6,24 @@ from midas_core.order_status import classify_order_status
 from midas_core.position_schedule import schedule_position_reviews
 
 
-def run_cycle(queue, broker, read_positions, handlers, now, *, observe_positions=None):
+def run_cycle(queue, broker, read_positions, handlers, now, *, observe_positions=None, alert_sender=None):
+    from midas_core.runtime_alerts import RuntimeAlerts
+    alerts = RuntimeAlerts(queue.db)
+    try:
+        result = _run_cycle(queue, broker, read_positions, handlers, now,
+                            observe_positions=observe_positions)
+    except Exception:
+        alerts.record("runtime_exception")
+        if alert_sender is not None:
+            alerts.deliver(alert_sender)
+        raise
+    alerts.record(result["status"])
+    if alert_sender is not None:
+        alerts.deliver(alert_sender)
+    return result
+
+
+def _run_cycle(queue, broker, read_positions, handlers, now, *, observe_positions=None):
     """Fail closed before processing if any submission status is uncertain.
 
     read_positions must return a current, account-scoped paper snapshot.
