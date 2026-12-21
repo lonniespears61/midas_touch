@@ -63,4 +63,45 @@ class RollingTallyTests(unittest.TestCase):
         self.assertAlmostEqual(self.model.estimate()['mean_abs_bp'], (18+18+19+19)/6)
 
 
+    def test_abstention_learns_and_duplicate_is_not_scored(self):
+        f = self.model.forecast(session=10, reference_at=T, decision_at=T)
+        args = dict(key=KEY, session=10, target_at=f.target_at,
+                    available_at=f.target_at, as_of=f.target_at, return_bp=3)
+        self.assertIsNone(f.probabilities)
+        self.assertEqual(self.model.learn(f, **args)['status'], 'abstained')
+        self.assertEqual(self.model.learn(f, **args)['status'], 'duplicate')
+        self.assertEqual(self.model.estimate()['n'], 1)
+
+    def test_competing_methods_score_same_outcome_before_learning(self):
+        models = [self.model, RollingTally(replace(KEY, method='other.v1', window_sessions=5))]
+        forecasts = []
+        for model, value in zip(models, (2, -2)):
+            model.advance(10)
+            model.observe(key=model.key, session=10, reference_at=T, decision_at=T,
+                          target_at=T+timedelta(minutes=1), available_at=T+timedelta(minutes=1),
+                          as_of=T+timedelta(minutes=1), return_bp=value)
+            forecasts.append(model.forecast(session=10, reference_at=T+timedelta(minutes=1),
+                                            decision_at=T+timedelta(minutes=1)))
+        scores = [model.learn(f, key=model.key, session=10, target_at=f.target_at,
+                             available_at=f.target_at, as_of=f.target_at, return_bp=-4)
+                  for model, f in zip(models, forecasts)]
+        self.assertEqual([x['brier'] for x in scores], [2, 0])
+        self.assertEqual([x['magnitude_error_bp'] for x in scores], [2, 2])
+        self.assertEqual(forecasts[0].probabilities, (1, 0, 0))
+        self.assertEqual(models[0].estimate()['probabilities']['down'], .5)
+
+    def test_outcome_alignment_and_no_lookahead(self):
+        f = self.model.forecast(session=10, reference_at=T, decision_at=T)
+        args = dict(key=KEY, session=10, target_at=f.target_at,
+                    available_at=f.target_at, as_of=f.target_at, return_bp=1)
+        for changes in (dict(key=replace(KEY, method='wrong')), dict(target_at=T), dict(as_of=T)):
+            with self.assertRaises(ValueError): self.model.learn(f, **(args | changes))
+        self.assertEqual(self.model.estimate()['n'], 0)
+        self.model.learn(f, **args)
+        with self.assertRaises(ValueError):
+            self.model.forecast(session=10, reference_at=T, decision_at=T)
+        with self.assertRaises(ValueError): self.record(10, -1, 2)
+        self.assertEqual(self.model.estimate()['n'], 1)
+
+
 if __name__ == '__main__': unittest.main()

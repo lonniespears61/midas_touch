@@ -2,7 +2,8 @@
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from math import isfinite
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,29 @@ class LearningKey:
             raise ValueError('Positive horizon and learning window required')
 
 
+@dataclass(frozen=True)
+class Forecast:
+    """Snapshot before the target occurs. Caller preserves it unchanged."""
+    key: LearningKey
+    session: int
+    reference_at: datetime
+    decision_at: datetime
+    target_at: datetime
+    n: int
+    probabilities: tuple | None  # up, down, unchanged
+    mean_abs_bp: float | None
+
+
+def _return(value):
+    try:
+        value = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError('Invalid outcome') from exc
+    if not value.is_finite() or not isfinite(float(value)):
+        raise ValueError('Nonfinite outcome')
+    return value
+
+
 def _utc(value):
     if not isinstance(value, datetime) or value.utcoffset() is None:
         raise ValueError('Offset-aware timestamp required')
@@ -40,6 +64,7 @@ class RollingTally:
     def __init__(self, key):
         self.key = key
         self._session = None
+        self._as_of = None
         self._buckets = deque()
         self._by_session = {}
         self._counts = [0, 0, 0]
@@ -61,9 +86,8 @@ class RollingTally:
         reference, decision, target, available, now = map(_utc, (reference_at, decision_at, target_at, available_at, as_of))
         if target != reference + timedelta(minutes=key.horizon_minutes) or not reference <= decision < target <= available <= now:
             raise ValueError('Outcome not mature and available at decision clock')
-        value = Decimal(str(return_bp))
-        if not value.is_finite():
-            raise ValueError('Nonfinite outcome')
+        self._check_clock(now)
+        value = _return(return_bp)
         direction = 0 if value > 0 else 1 if value < 0 else 2
         contribution = (direction, abs(value))
         bucket = self._by_session.get(session)
@@ -74,10 +98,12 @@ class RollingTally:
         if target in bucket:
             if bucket[target] != contribution:
                 raise ValueError('Conflicting outcome; reconcile before learning')
+            self._as_of = now
             return False
         bucket[target] = contribution
         self._counts[direction] += 1
         self._magnitudes[direction] += contribution[1]
+        self._as_of = now
         return True
 
     def estimate(self):
@@ -86,3 +112,42 @@ class RollingTally:
         return dict(status='exploratory' if n else 'insufficient_data', n=n,
                     probabilities=dict(zip(labels, (c/n if n else None for c in self._counts))),
                     mean_abs_bp=float(sum(self._magnitudes)/n) if n else None)
+
+
+    def _check_clock(self, now):
+        if self._as_of is not None and now < self._as_of:
+            raise ValueError('Knowledge clock cannot move backward')
+
+    def forecast(self, *, session, reference_at, decision_at):
+        """Freeze the current probabilities before learning the target outcome."""
+        reference, decision = map(_utc, (reference_at, decision_at))
+        target = reference + timedelta(minutes=self.key.horizon_minutes)
+        if type(session) is not int or session != self._session or not reference <= decision < target:
+            raise ValueError('Forecast must be for the current session and a future target')
+        self._check_clock(decision)
+        e = self.estimate()
+        self._as_of = decision
+        return Forecast(self.key, session, reference, decision, target, e['n'],
+                        tuple(e['probabilities'].values()) if e['n'] else None,
+                        e['mean_abs_bp'])
+
+    def learn(self, forecast, *, key, session, target_at, available_at, as_of, return_bp):
+        """Score an original forecast and update once, even after an abstention.
+
+        Caller supplies the preserved forecast and verified matching outcome.
+        Scores are diagnostics, not a trading decision or a method promotion.
+        """
+        if not isinstance(forecast, Forecast) or key != self.key or key != forecast.key or session != forecast.session or _utc(target_at) != forecast.target_at:
+            raise ValueError('Outcome does not match forecast identity')
+        v = _return(return_bp)
+        direction = 0 if v > 0 else 1 if v < 0 else 2
+        p = forecast.probabilities
+        brier = None if p is None else sum((x - int(i == direction)) ** 2 for i, x in enumerate(p))
+        magnitude_error = None if forecast.mean_abs_bp is None else abs(forecast.mean_abs_bp - float(abs(v)))
+        added = self.observe(key=key, session=session, reference_at=forecast.reference_at,
+                             decision_at=forecast.decision_at, target_at=target_at,
+                             available_at=available_at, as_of=as_of, return_bp=v)
+        return dict(status=('scored' if p is not None else 'abstained') if added else 'duplicate',
+                    method=key.method, window_sessions=key.window_sessions, horizon_minutes=key.horizon_minutes,
+                    direction=('up', 'down', 'unchanged')[direction],
+                    brier=brier if added else None, magnitude_error_bp=magnitude_error if added else None)
