@@ -1,13 +1,24 @@
-# 07 News Boy — Notifications
+# 07 Jimmy — Owner communication (formerly News Boy)
 
-Status: agreed design / folder scaffold, not a deployed agent.
+Status: integrated daily report structure; local transport and deployment
+verification pending.
 
 ## Responsibilities
-Deliver urgent failures and manual-execution instructions when Barry cannot execute. Deliver summary at 6 PM Eastern only on trading-activity days. Convey operational pauses/resumptions.
+
+One concise end-of-day review after the last verified supported trading
+session, even without trades:
+
+- Cronkite: subjects/news actually found and reported that might have affected
+  the market, with attribution and uncertainty.
+- Ben: evidence-supported learning and next-session recommendation.
+- Barry: actual actions only; distinguish missing evidence from verified inactivity.
+
+Immediate critical failure notifications remain separate and mandatory.
+Reuse the existing private Telegram transport and durable send-once mechanism.
+Do not wait for the daily review to report a critical failure.
 
 ## Boundaries
-Does not decide trades or report an unconfirmed fill as complete. Manual outcomes return to Joe. These schedules are design requirements, not deployed automations.
 
-## Name origin
-Traditional newspaper delivery boy. Confirmed by Lonnie on December 7, 2026.
-
+No trade decisions, order authority, inferred fills or fabricated findings.
+No automatic trading restart. See
+[Jimmy daily reporting](../../docs/JIMMY_DAILY_REPORT.md).
