@@ -22,6 +22,7 @@ from midas_core.prospective_outcome_ledger import Observation, ProspectiveLedger
 from midas_core.pythagoras import utc
 from midas_core.session_calendar import ET, session_hours
 from midas_core.equity_learning_sessions import equity_windows, window_for_close
+from midas_core.ben_news_learning import NewsEvidence
 from contextlib import ExitStack
 import re
 
@@ -116,7 +117,7 @@ class MarketLearningBridge:
     """
     def __init__(self, source, ledger, *, verified_feed, price_basis, bar_time,
                  candidates=DEFAULT_CANDIDATES, instrument='SPY', category='US_ETF',
-                 session_policy=None):
+                 session_policy=None, news=None):
         if not isinstance(ledger,ProspectiveLedger):
             raise ValueError('Expected prospective ledger')
         if (not isinstance(verified_feed,str) or not verified_feed.strip() or
@@ -137,6 +138,9 @@ class MarketLearningBridge:
         if session_policy is not None and not isinstance(session_policy,dict):
             raise ValueError('Invalid verified session policy')
         self.instrument,self.category,self.policy=instrument,category,session_policy
+        self.news=news
+        if news is not None and news.ledger is not ledger:
+            raise ValueError('News research must share this learning ledger')
         self.ledger=ledger
         self.learning=PersistentLearning(ledger)
         self.feed,self.basis,self.bar_time=verified_feed,price_basis,bar_time
@@ -288,6 +292,8 @@ class MarketLearningBridge:
         now=utc(self.ledger.clock())
         session=current_session(now)
         self._remember_windows(now.astimezone(ET).date())
+        news_scheduled=self.news.prepare(self.instrument,self.feed,self.basis,self.policy,now) if self.news else 0
+        news_completed=0
         cursor=self.ledger.db.execute(
             'SELECT received_cursor FROM market_learning_streams WHERE category=? AND instrument=?',
             (self.category,self.instrument)).fetchone()[0]
@@ -310,6 +316,8 @@ class MarketLearningBridge:
                 for day in {o.event_at.astimezone(ET).date() for o in latest.values()}:
                     self._remember_windows(day)
                 graded+=self._accept_targets(latest)
+                if self.news:
+                    news_completed+=self.news.observe(latest,utc(self.ledger.clock()))
             else:
                 # Failed collection is not an observation.
                 latest={}
@@ -330,6 +338,7 @@ class MarketLearningBridge:
                     rejected_bars=rejected,failed_captures=failures,graded=graded,
                     learned=learned['learned'],expired=learned['expired'],
                     learning_backlog=learned['more'],issued=issued,warmup=warmup,
+                    news_scheduled=news_scheduled,news_completed=news_completed,
                     order_authorized=False)
 
 
@@ -344,6 +353,9 @@ def main():
     parser.add_argument('--candidate',action='append',help='lookback,window_sessions,horizon_minutes')
     parser.add_argument('--market-config',type=Path,
                         help='Verified collector equity inventory and supported session policy JSON')
+    parser.add_argument('--verified-news-journal',type=Path,
+                        help='Existing authorized Cronkite SQLite observation journal, verified locally')
+    parser.add_argument('--news-horizon',type=int,default=15)
     parser.add_argument('--run',action='store_true',help='Foreground read-only local polling; no broker calls')
     args=parser.parse_args()
     candidates=tuple(tuple(map(int,c.split(','))) for c in args.candidate) if args.candidate else DEFAULT_CANDIDATES
@@ -351,8 +363,16 @@ def main():
         parser.error('Collector and learning databases must be separate')
     with ProspectiveLedger(args.ledger,provenance='forward_observation') as ledger:
         with ExitStack() as stack:
+            news=stack.enter_context(NewsEvidence(args.verified_news_journal,ledger,horizon=args.news_horizon)) if args.verified_news_journal else None
             streams={}
+            last_prune=None
             while True:
+                if news:
+                    now=utc(ledger.clock())
+                    if last_prune!=now.date():
+                        news.prune(now)
+                        last_prune=now.date()
+                    news.ingest(now)
                 if args.market_config:
                     config=json.loads(args.market_config.read_text(encoding='utf-8'))
                     markets=config['markets']
@@ -374,7 +394,7 @@ def main():
                     streams[identity]=stack.enter_context(MarketLearningBridge(
                         args.collector,ledger,verified_feed=args.verified_feed,
                         price_basis=args.price_basis,bar_time=args.bar_time,candidates=candidates,
-                        instrument=identity[1],category=identity[0],session_policy=policy))
+                        instrument=identity[1],category=identity[0],session_policy=policy,news=news))
                 # Retain previously admitted streams during this run so late
                 # endpoints remain gradeable even after scanner disqualification.
                 for stream in streams.values():

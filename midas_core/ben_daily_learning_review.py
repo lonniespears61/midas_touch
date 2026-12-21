@@ -12,6 +12,7 @@ import re
 import sqlite3
 
 from midas_core.market_learning_bridge import _ordinals
+from midas_core.ben_news_learning import daily_news_summary
 from midas_core.prospective_outcome_ledger import _iso
 from midas_core.pythagoras import utc
 from midas_core.session_calendar import ET, session_hours
@@ -155,6 +156,7 @@ def review(path, day, *, as_of=None, clock=None):
         if provenance not in ('forward_observation','synthetic'):
             raise ValueError('Unknown evidence provenance')
         coverage,comparisons,prior,session_coverage,latest_close=_summary(db,day,cutoff,provenance)
+        news=daily_news_summary(db,day,cutoff)
     finally:
         db.close()
     status='session_in_progress' if _iso(cutoff)<latest_close else 'end_of_recorded_sessions'
@@ -186,12 +188,19 @@ def review(path, day, *, as_of=None, clock=None):
                      f"({c['matched']} matched endpoints; lower is better, descriptive only).")
     if coverage['scored'] and not comparisons:
         lines.append('No matched scored baseline/candidate comparison yet.')
+    if news is not None:
+        lines.append(f"News research: {news['completed']} matched story/instrument windows, {news['pending']} unresolved; "
+                     f"{news['up']} up, {news['down']} down, {news['unchanged']} unchanged. Descriptive only; no causal impact established.")
+        if news['prior_completed']:
+            lines.append(f"{news['prior_completed']} earlier-day news windows evaluated today.")
+    else:
+        lines.append('News research evidence unavailable.')
     lines.append('Next session: '+next_step)
     if provenance=='synthetic':
         lines.insert(0,'TEST ONLY — SYNTHETIC EVIDENCE')
     return dict(day=day.isoformat(),as_of=_iso(cutoff),provenance=provenance,status=status,
                 coverage=coverage,session_coverage=session_coverage,comparisons=comparisons,prior_session_grades_received_today=prior,
-                lesson=lesson,next_session=next_step,report='\n'.join(lines),
+                lesson=lesson,next_session=next_step,news_research=news,report='\n'.join(lines),
                 rule_changes_applied=False,profit_evaluated=False)
 
 
