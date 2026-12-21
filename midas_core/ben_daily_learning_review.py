@@ -49,19 +49,33 @@ def _summary(db, day, cutoff, provenance):
     coverage=dict(issued=0,scored=0,abstained=0,awaiting_target=0,awaiting_data=0,delayed=0)
     groups=defaultdict(lambda:defaultdict(dict))
     actual=defaultdict(dict)
+    session_coverage=defaultdict(lambda:dict(issued=0,scored=0,abstained=0,awaiting_target=0,awaiting_data=0,delayed=0))
+    has_windows=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='learning_session_windows'").fetchone()
     for ident,target,encoded,outcome in rows:
         saved=json.loads(encoded)
         key=saved['key']
-        if (saved['session']!=ordinal or saved['target_at']!=target or
-                key['session_kind']!='regular' or
-                not _iso(start)<=saved['reference_at']<target<=_iso(close)):
+        kind=key['session_kind']
+        if kind=='regular':
+            bounds=(_iso(start),_iso(close))
+        elif kind in ('premarket','afterhours') and has_windows:
+            market=json.dumps([key[k] for k in ('instrument','feed','price_basis','session_kind')],
+                              sort_keys=True,separators=(',',':'))
+            bounds=db.execute('SELECT start_at,end_at FROM learning_session_windows WHERE market=? AND session=?',
+                              (market,ordinal)).fetchone()
+        else:
+            bounds=None
+        if (saved['session']!=ordinal or saved['target_at']!=target or not bounds or
+                not bounds[0]<=saved['reference_at']<target<=bounds[1]):
             raise ValueError('Forecast outside supported session')
         group=tuple(key[k] for k in ('instrument','feed','price_basis','session_kind',
                                      'horizon_minutes','window_sessions'))
         method=_method(key)
         coverage['issued']+=1
+        session_coverage[kind]['issued']+=1
         if outcome is None:
-            coverage['awaiting_target' if target>stamp else 'awaiting_data']+=1
+            state='awaiting_target' if target>stamp else 'awaiting_data'
+            coverage[state]+=1
+            session_coverage[kind][state]+=1
             continue
         row=json.loads(outcome)
         obs=row['target_observation']
@@ -71,7 +85,10 @@ def _summary(db, day, cutoff, provenance):
                 not target<=obs['available_at']<=row['evaluated_at']<=stamp):
             raise ValueError('Outcome lineage, timestamp or provenance mismatch')
         coverage[row['status']]+=1
-        coverage['delayed']+=int(obs['available_at']>target)
+        session_coverage[kind][row['status']]+=1
+        delayed=int(obs['available_at']>target)
+        coverage['delayed']+=delayed
+        session_coverage[kind]['delayed']+=delayed
         endpoint=(saved['reference_at'],target,saved['reference']['price'],obs['price'])
         previous=actual[group].setdefault(endpoint,row['direction'])
         if previous!=row['direction']:
@@ -108,11 +125,16 @@ def _summary(db, day, cutoff, provenance):
         SELECT COUNT(*) FROM outcomes o JOIN forecasts f ON f.id=o.forecast_id
         WHERE f.session<? AND o.evaluated_at>=? AND o.evaluated_at<=?
         """,(ordinal,_iso(midnight),stamp)).fetchone()[0]
-    return coverage,comparisons,prior
+    latest_close=_iso(close)
+    if has_windows:
+        latest=db.execute('SELECT MAX(end_at) FROM learning_session_windows WHERE session=?',(ordinal,)).fetchone()[0]
+        if latest:
+            latest_close=max(latest_close,latest)
+    return coverage,comparisons,prior,dict(session_coverage),latest_close
 
 
 def review(path, day, *, as_of=None, clock=None):
-    """Point-in-time, read-only review of one eligible regular session.
+    """Point-in-time, read-only review of one verified exchange date across recorded sessions.
 
     Historical review cutoffs must not include later arrivals. Production uses
     the actual clock; clock injection is only for controlled tests.
@@ -132,10 +154,10 @@ def review(path, day, *, as_of=None, clock=None):
         provenance=metadata[0] if metadata else None
         if provenance not in ('forward_observation','synthetic'):
             raise ValueError('Unknown evidence provenance')
-        coverage,comparisons,prior=_summary(db,day,cutoff,provenance)
+        coverage,comparisons,prior,session_coverage,latest_close=_summary(db,day,cutoff,provenance)
     finally:
         db.close()
-    status='session_in_progress' if cutoff<utc(session_hours(day)[1]) else 'end_of_session'
+    status='session_in_progress' if _iso(cutoff)<latest_close else 'end_of_recorded_sessions'
     if not coverage['issued']:
         lesson='No prospective forecasts recorded; no directional lesson established.'
         next_step='Verify continuous capture and prospective prediction at the next eligible session.'
@@ -148,6 +170,8 @@ def review(path, day, *, as_of=None, clock=None):
                 "Observed results are not independent proof of predictive advantage.")
         next_step='Continue the same exploratory candidates and evaluate matched outcomes on new sessions; no strategy change established.'
     lines=['Ben — What did we learn?',lesson]
+    if session_coverage:
+        lines.append('Forecast coverage: '+', '.join(f"{k} {v['issued']}" for k,v in sorted(session_coverage.items()))+'.')
     if coverage['awaiting_data'] or coverage['awaiting_target']:
         lines.append(f"Unresolved: {coverage['awaiting_data']} due but missing, {coverage['awaiting_target']} not yet due.")
     if coverage['delayed']:
@@ -157,7 +181,7 @@ def review(path, day, *, as_of=None, clock=None):
     # Prefer coverage, not the best score, when selecting concise review examples.
     for c in sorted(comparisons,key=lambda v:(-v['matched'],v['instrument'],v['candidate']))[:2]:
         candidate=c['candidate'].split(';')[0]
-        lines.append(f"{c['instrument']} {c['horizon_minutes']}m {candidate}: matched Brier "
+        lines.append(f"{c['instrument']} {c['session_kind']} {c['horizon_minutes']}m {candidate}: matched Brier "
                      f"{c['candidate_brier']:.3f} vs pooled {c['baseline_brier']:.3f} "
                      f"({c['matched']} matched endpoints; lower is better, descriptive only).")
     if coverage['scored'] and not comparisons:
@@ -166,7 +190,7 @@ def review(path, day, *, as_of=None, clock=None):
     if provenance=='synthetic':
         lines.insert(0,'TEST ONLY — SYNTHETIC EVIDENCE')
     return dict(day=day.isoformat(),as_of=_iso(cutoff),provenance=provenance,status=status,
-                coverage=coverage,comparisons=comparisons,prior_session_grades_received_today=prior,
+                coverage=coverage,session_coverage=session_coverage,comparisons=comparisons,prior_session_grades_received_today=prior,
                 lesson=lesson,next_session=next_step,report='\n'.join(lines),
                 rule_changes_applied=False,profit_evaluated=False)
 

@@ -1,6 +1,6 @@
 """Read-only collector-to-Pi/Ben observation bridge; no provider or order calls.
 
-Initial adapter consumes the existing Webull evidence captures journal's SPY
+Read the existing Webull evidence captures journal's authorized equity
 minute-history rows. Feed identity, bar clock convention and price basis must
 be independently verified before using forward_observation provenance.
 """
@@ -21,6 +21,9 @@ from midas_core.probability_replay import HORIZONS
 from midas_core.prospective_outcome_ledger import Observation, ProspectiveLedger, _iso, _json
 from midas_core.pythagoras import utc
 from midas_core.session_calendar import ET, session_hours
+from midas_core.equity_learning_sessions import equity_windows, window_for_close
+from contextlib import ExitStack
+import re
 
 MINUTE = timedelta(minutes=1)
 DEFAULT_CANDIDATES = ((0,5,15),(1,5,15))
@@ -66,7 +69,7 @@ def _number(value):
     return result
 
 
-def _bars(payload, received, feed, basis, bar_time):
+def _bars(payload, received, feed, basis, bar_time, *, instrument='SPY', policy=None):
     """Normalize completed RTH closes, keeping the actual history receipt."""
     if not isinstance(payload,dict) or not isinstance(payload.get('bars'),list):
         raise ValueError('Unknown collector history shape')
@@ -82,10 +85,8 @@ def _bars(payload, received, feed, basis, bar_time):
             if end > received:
                 # The provider may include an unfinished current bar.
                 continue
-            bounds = session_hours(end.astimezone(ET).date())
-            if not bounds or not utc(bounds[0]) < end <= utc(bounds[1]):
-                continue
-            if row.get('trading_sessions') not in (None,'RTH'):
+            kind = window_for_close(end,row.get('trading_sessions'),policy)
+            if kind is None:
                 continue
             o,h,l,c,v = (_number(row[f]) for f in ('open','high','low','close','volume'))
             if not 0 < l <= min(o,c) <= max(o,c) <= h or v < 0:
@@ -93,8 +94,8 @@ def _bars(payload, received, feed, basis, bar_time):
             ordinal = _ordinals()[end.astimezone(ET).date()]
             # Canonical numeric representation and stable logical observation ID.
             price = format(c.normalize(),'f')
-            ident = sha256(_json(['SPY',feed,basis,'regular',ordinal,_iso(end)]).encode()).hexdigest()
-            obs = Observation('SPY',feed,basis,'regular',ordinal,end,received,price,ident)
+            ident = sha256(_json([instrument,feed,basis,kind,ordinal,_iso(end)]).encode()).hexdigest()
+            obs = Observation(instrument,feed,basis,kind,ordinal,end,received,price,ident)
         except (KeyError,TypeError,ValueError,InvalidOperation,OverflowError,OSError):
             rejected += 1
             continue
@@ -108,13 +109,14 @@ def _bars(payload, received, feed, basis, bar_time):
 class MarketLearningBridge:
     """Read existing collector rows by receipt cursor; never modify the source.
 
-    Initial scope: SPY regular-session completed closes; all late valid targets
+    Scope: configured equity completed closes in verified sessions; all late valid targets
     remain gradeable. Issue only a current-session reference completed within
     the last minute, never retrospectively fill a missed forecast. The source
     contract is one chronologically committed history capture per receipt key.
     """
     def __init__(self, source, ledger, *, verified_feed, price_basis, bar_time,
-                 candidates=DEFAULT_CANDIDATES):
+                 candidates=DEFAULT_CANDIDATES, instrument='SPY', category='US_ETF',
+                 session_policy=None):
         if not isinstance(ledger,ProspectiveLedger):
             raise ValueError('Expected prospective ledger')
         if (not isinstance(verified_feed,str) or not verified_feed.strip() or
@@ -127,6 +129,14 @@ class MarketLearningBridge:
                    not 0<=c[0]<=60 or not 1<=c[1]<=90 or c[2] not in HORIZONS
                    for c in self.candidates)):
             raise ValueError('Invalid bounded exploratory candidate set')
+        if (category not in ('US_ETF','US_STOCK') or not isinstance(instrument,str) or
+                not re.fullmatch(r'[A-Z][A-Z0-9.\-]{0,14}',instrument)):
+            raise ValueError('Expected verified in-scope US equity identity')
+        if instrument=='SPY' and category!='US_ETF':
+            raise ValueError('SPY category must remain US_ETF')
+        if session_policy is not None and not isinstance(session_policy,dict):
+            raise ValueError('Invalid verified session policy')
+        self.instrument,self.category,self.policy=instrument,category,session_policy
         self.ledger=ledger
         self.learning=PersistentLearning(ledger)
         self.feed,self.basis,self.bar_time=verified_feed,price_basis,bar_time
@@ -142,17 +152,35 @@ class MarketLearningBridge:
                 raise ValueError('Collector journal schema not supported')
             self.config=_json(dict(source=str(source),feed=verified_feed,basis=price_basis,
                                    bar_time=bar_time))
-            self.ledger.db.execute("""
-                CREATE TABLE IF NOT EXISTS market_learning_bridge (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-                    configuration TEXT NOT NULL, received_cursor TEXT NOT NULL)
+            self.ledger.db.executescript("""
+                CREATE TABLE IF NOT EXISTS market_learning_streams (
+                    category TEXT NOT NULL, instrument TEXT NOT NULL UNIQUE,
+                    configuration TEXT NOT NULL, received_cursor TEXT NOT NULL,
+                    PRIMARY KEY(category,instrument));
+                CREATE TABLE IF NOT EXISTS learning_session_windows (
+                    market TEXT NOT NULL, session INTEGER NOT NULL,
+                    start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+                    PRIMARY KEY(market,session));
                 """)
             with self.ledger.db:
                 self.ledger.db.execute('BEGIN IMMEDIATE')
-                self.ledger.db.execute('INSERT OR IGNORE INTO market_learning_bridge VALUES(1,?,?)',
-                                       (self.config,''))
-                saved=self.ledger.db.execute('SELECT configuration FROM market_learning_bridge').fetchone()[0]
-                if saved!=self.config:
+                legacy=''
+                if instrument=='SPY' and self.ledger.db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_learning_bridge'"
+                ).fetchone():
+                    saved=self.ledger.db.execute(
+                        'SELECT configuration,received_cursor FROM market_learning_bridge WHERE singleton=1'
+                    ).fetchone()
+                    if saved:
+                        if saved[0]!=self.config:
+                            raise ValueError('Collector identity changed; explicit reconciliation required')
+                        legacy=saved[1]
+                self.ledger.db.execute('INSERT OR IGNORE INTO market_learning_streams VALUES(?,?,?,?)',
+                                       (category,instrument,self.config,legacy))
+                saved=self.ledger.db.execute(
+                    'SELECT configuration FROM market_learning_streams WHERE category=? AND instrument=?',
+                    (category,instrument)).fetchone()
+                if saved is None or saved[0]!=self.config:
                     raise ValueError('Collector identity changed; explicit reconciliation required')
         except BaseException:
             self.source.close()
@@ -164,15 +192,41 @@ class MarketLearningBridge:
     def __exit__(self,*exc):
         self.source.close()
 
+    def _market(self,kind):
+        return _json([self.instrument,self.feed,self.basis,kind])
+
+    def _remember_windows(self,day):
+        windows=equity_windows(day,self.policy)
+        if not windows:
+            return
+        with self.ledger.db:
+            self.ledger.db.execute('BEGIN IMMEDIATE')
+            for kind,(start,end,_) in windows.items():
+                market,ordinal=self._market(kind),_ordinals()[day]
+                pair=(_iso(start),_iso(end))
+                self.ledger.db.execute('INSERT OR IGNORE INTO learning_session_windows VALUES(?,?,?,?)',
+                                       (market,ordinal,*pair))
+                previous=self.ledger.db.execute(
+                    'SELECT start_at,end_at FROM learning_session_windows WHERE market=? AND session=?',
+                    (market,ordinal)).fetchone()
+                if previous!=pair:
+                    raise ValueError('Verified session schedule changed; reconcile before continuing')
+
+    def _set_cursor(self,received):
+        with self.ledger.db:
+            self.ledger.db.execute(
+                'UPDATE market_learning_streams SET received_cursor=? WHERE category=? AND instrument=?',
+                (received,self.category,self.instrument))
+
     def _accept_targets(self,bars):
         # Only touch exact endpoints of already recorded forecasts, including
         # graded endpoints to detect a conflicting correction on redelivery.
         sessions={}
         for obs in bars.values():
-            sessions.setdefault(obs.session,[]).append(obs)
+            sessions.setdefault((obs.session,obs.session_kind),[]).append(obs)
         graded=0
-        market=_json(['SPY',self.feed,self.basis,'regular'])
-        for ordinal,items in sessions.items():
+        for (ordinal,kind),items in sessions.items():
+            market=self._market(kind)
             stamps={_iso(o.event_at):o for o in items}
             targets=self.ledger.db.execute("""
                 SELECT DISTINCT target_at FROM forecasts
@@ -191,13 +245,13 @@ class MarketLearningBridge:
         ref=bars[end]
         if ref.session!=session or not 0<= (now-end).total_seconds()<60:
             return 0,0
-        bounds=session_hours(end.astimezone(ET).date())
+        bounds=equity_windows(end.astimezone(ET).date(),self.policy)[ref.session_kind]
         issued,warmup=0,0
         for lookback,window,horizon in self.candidates:
             if end+horizon*MINUTE>utc(bounds[1]):
                 continue
             previous=[bars.get(end-i*MINUTE) for i in range(max(1,lookback),-1,-1)]
-            if any(o is None or o.session!=session for o in previous):
+            if any(o is None or o.session!=session or o.session_kind!=ref.session_kind for o in previous):
                 warmup+=1
                 continue
             pattern='pooled'
@@ -205,14 +259,14 @@ class MarketLearningBridge:
                 prices=[Decimal(o.price) for o in previous]
                 pattern=''.join('U' if b>a else 'D' if b<a else 'F'
                                 for a,b in zip(prices,prices[1:]))
-            key=LearningKey('SPY',self.feed,self.basis,'regular',
+            key=LearningKey(self.instrument,self.feed,self.basis,ref.session_kind,
                             f'lookback={lookback};window={window};session_gap.v1:{pattern}',
                             horizon,window)
             # A subsequent history response can repeat this completed close
             # with a later receipt. Do not replace the original forecast.
             existing=self.ledger.db.execute("""
                 SELECT payload FROM forecasts WHERE market=? AND session=? AND target_at=?
-                """,(_json(['SPY',self.feed,self.basis,'regular']),session,_iso(end+horizon*MINUTE)))
+                """,(self._market(ref.session_kind),session,_iso(end+horizon*MINUTE)))
             matches=[json.loads(row[0]) for row in existing]
             match=next((f for f in matches if f['key']==asdict(key)),None)
             if match:
@@ -233,12 +287,15 @@ class MarketLearningBridge:
             raise ValueError('Invalid collector batch limit')
         now=utc(self.ledger.clock())
         session=current_session(now)
-        cursor=self.ledger.db.execute('SELECT received_cursor FROM market_learning_bridge').fetchone()[0]
+        self._remember_windows(now.astimezone(ET).date())
+        cursor=self.ledger.db.execute(
+            'SELECT received_cursor FROM market_learning_streams WHERE category=? AND instrument=?',
+            (self.category,self.instrument)).fetchone()[0]
         captures=self.source.execute("""
             SELECT received,status,payload FROM captures
-            WHERE received>? AND received<=? AND category='US_ETF' AND symbol='SPY'
+            WHERE received>? AND received<=? AND category=? AND symbol=?
             AND kind='history' ORDER BY received LIMIT ?
-            """,(cursor,_iso(now),limit+1)).fetchall()
+            """,(cursor,_iso(now),self.category,self.instrument,limit+1)).fetchall()
         backlog=len(captures)>limit
         graded=rejected=failures=0
         latest={}
@@ -247,8 +304,11 @@ class MarketLearningBridge:
             if _iso(receipt)!=received or receipt>now:
                 raise ValueError('Collector receipt clock does not meet source contract')
             if status=='received_unverified':
-                latest,bad=_bars(json.loads(payload),receipt,self.feed,self.basis,self.bar_time)
+                latest,bad=_bars(json.loads(payload),receipt,self.feed,self.basis,self.bar_time,
+                                 instrument=self.instrument,policy=self.policy)
                 rejected+=bad
+                for day in {o.event_at.astimezone(ET).date() for o in latest.values()}:
+                    self._remember_windows(day)
                 graded+=self._accept_targets(latest)
             else:
                 # Failed collection is not an observation.
@@ -258,17 +318,14 @@ class MarketLearningBridge:
             # interruption precedes this commit, duplicate grading is harmless.
             # Keep the final capture replayable until issuance is complete.
             if received!=captures[min(len(captures),limit)-1][0]:
-                with self.ledger.db:
-                    self.ledger.db.execute('UPDATE market_learning_bridge SET received_cursor=? WHERE singleton=1',(received,))
+                self._set_cursor(received)
         learned=self.learning.learn(session)
         issued=warmup=0
         if not backlog and not learned['more']:
             issued,warmup=self._issue(latest,utc(self.ledger.clock()),session)
         if captures and not learned['more']:
-            with self.ledger.db:
-                self.ledger.db.execute('UPDATE market_learning_bridge SET received_cursor=? WHERE singleton=1',
-                                       (captures[min(len(captures),limit)-1][0],))
-        return dict(provenance=self.ledger.provenance,session=session,
+            self._set_cursor(captures[min(len(captures),limit)-1][0])
+        return dict(provenance=self.ledger.provenance,session=session,instrument=self.instrument,
                     captures=min(len(captures),limit),collector_backlog=backlog,
                     rejected_bars=rejected,failed_captures=failures,graded=graded,
                     learned=learned['learned'],expired=learned['expired'],
@@ -285,17 +342,43 @@ def main():
     parser.add_argument('--price-basis',required=True)
     parser.add_argument('--bar-time',choices=('start','end'),required=True)
     parser.add_argument('--candidate',action='append',help='lookback,window_sessions,horizon_minutes')
+    parser.add_argument('--market-config',type=Path,
+                        help='Verified collector equity inventory and supported session policy JSON')
     parser.add_argument('--run',action='store_true',help='Foreground read-only local polling; no broker calls')
     args=parser.parse_args()
     candidates=tuple(tuple(map(int,c.split(','))) for c in args.candidate) if args.candidate else DEFAULT_CANDIDATES
     if args.collector.resolve()==args.ledger.resolve():
         parser.error('Collector and learning databases must be separate')
     with ProspectiveLedger(args.ledger,provenance='forward_observation') as ledger:
-        with MarketLearningBridge(args.collector,ledger,verified_feed=args.verified_feed,
-                                  price_basis=args.price_basis,bar_time=args.bar_time,
-                                  candidates=candidates) as bridge:
+        with ExitStack() as stack:
+            streams={}
             while True:
-                print(json.dumps(bridge.tick()),flush=True)
+                if args.market_config:
+                    config=json.loads(args.market_config.read_text(encoding='utf-8'))
+                    markets=config['markets']
+                    if not isinstance(markets,list) or not 1<=len(markets)<=1000:
+                        raise ValueError('Expected bounded verified in-scope equity inventory')
+                else:
+                    markets=[dict(category='US_ETF',instrument='SPY')]
+                seen=set()
+                for market in markets:
+                    identity=(market['category'],market['instrument'])
+                    if identity in seen:
+                        raise ValueError('Duplicate configured market')
+                    seen.add(identity)
+                    policy=market.get('session_policy')
+                    if identity in streams:
+                        if streams[identity].policy!=policy:
+                            raise ValueError('Session policy changed; reconcile and restart learning only')
+                        continue
+                    streams[identity]=stack.enter_context(MarketLearningBridge(
+                        args.collector,ledger,verified_feed=args.verified_feed,
+                        price_basis=args.price_basis,bar_time=args.bar_time,candidates=candidates,
+                        instrument=identity[1],category=identity[0],session_policy=policy))
+                # Retain previously admitted streams during this run so late
+                # endpoints remain gradeable even after scanner disqualification.
+                for stream in streams.values():
+                    print(json.dumps(stream.tick()),flush=True)
                 if not args.run:
                     break
                 sleep(5)
