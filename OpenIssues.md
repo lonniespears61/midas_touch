@@ -19,6 +19,8 @@ Updated: December 21, 2026
 
 ## Active — Probability and adaptive learning engine
 
+**Active claim:** ChatGPT; existing PR review #48, `research/incremental-learning` at `46a3fb1`; only `midas_core/probability_learning.py` and `tests/test_probability_learning.py`. Verify existing tally, add immutable method-specific prediction snapshot and outcome scoring before incremental update. No production window/reset selection, collector, other Ben PRs, runtime, or spending changes. Required full repository checks remain pending.
+
 
 **Owner:** ChatGPT, independent of Codex collector. **Next action:** verify full regression and integrate the isolated incremental outcome tally ([PR review](https://github.com/lonniespears61/midas_touch/pull/48)); targeted tests passed, full repository checks not verified. Then connect the tally to the existing Pi prediction and Ben outcome interfaces, with candidate-method comparisons and durable recovery. No fixed learning window or reset adopted. Preserve the other research work and Codex's collector scope.
 - [ ] Implement [rolling pattern and adaptive learning architecture](docs/MASTER_PROJECT_PLAN.md#rolling-pattern-and-adaptive-learning-architecture): first valid movement; configurable bounded lookbacks/horizons/learning sessions, integrate the tested incremental counts/expiry kernel, explicit boundary/gap handling, candidate reset evaluation, deterministic replay and restart/deduplication. No repeated whole-history scans. Validate window/reset selection chronologically before adopting production rules.
