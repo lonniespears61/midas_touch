@@ -29,15 +29,13 @@ Updated: December 21, 2026
 
 ## Active — Probability and adaptive learning engine
 
-
-
-
-**Owner:** ChatGPT, independent of Codex collector. **Next action:** extend the integrated offline Pi/Ben replay to evaluate candidate learning methods and reset hypotheses, with verified historical inputs, durable online recovery, calibration and independent evaluation. Connect standardized forecasts to Carnac; preserve existing research, reserved data and Codex collector scope. No production method selected.
-- [ ] Implement [rolling pattern and adaptive learning architecture](docs/MASTER_PROJECT_PLAN.md#rolling-pattern-and-adaptive-learning-architecture): extend verified offline rolling pattern replay to additional features and candidate reset conditions, durable online restart/deduplication and verified multi-instrument data interfaces. No repeated whole-history scans. Validate window/reset selection chronologically before adopting production rules.
-- [ ] Pi/Carnac: standardized probabilities of up/down/unchanged, magnitude, horizon, evidence availability and insufficient-data abstention for each instrument/feed/session, no unvalidated transfer of SPY estimates.
-- [ ] Carnac: translate validated predictions to explicit buy/sell/hold recommendations or abstention without assuming execution authority, profitability or overriding Joe/Warren.
-- [ ] Ben: durable prospective forecasts, observed outcomes, grading (including abstentions and no-trade days), calibration and evidence-linked adaptive estimates; no retrospective leakage or unapproved strategy/risk activation. Reconcile existing Ben implementations/PRs rather than duplicate.
-- [ ] Verify out-of-sample/stress evidence, net costs and compatible interface to mechanical engine. Preserve reserved evaluation data. No new data purchases, orders or premature operational/profit claims. Existing low-float/holdings evidence remains unverified; use available data without delaying independent implementation.
+**Owner:** ChatGPT, independent of Codex collector. **Active claim:** branch `research/prospective-outcome-ledger`, starting main `f5f8370e06b3fdd38dbf2cc5fdce988a801277b8`; scope: shared Pi forecast scoring, new prospective forecast/outcome ledger, related tests and documentation. No collector, order, Cronkite or other worker files. No production method selected.
+**Next action:** preserve immutable forecasts before target time; match delayed valid market outcomes using exact event timestamp and identity, record actual receipt/evaluation time, grade each once across restart, and expose incremental durable outcome evidence for Ben's rolling learning. Reuse Pi's existing calculation and scoring kernels. Missing exact endpoints remain unresolved; later valid outcomes still score, even outside a learning window, but never alter prior forecasts. No API calls or orders.
+- [ ] Complete and verify the prospective evidence ledger increment; required tests and main integration.
+- [ ] Connect the ledger to authorized collector/common analytical read interface and durable rolling-statistics checkpoint/recovery; handle gaps and session boundaries without losing previously issued forecasts. Extend candidate feature/reset research and calibration. No repeated whole-history scans.
+- [ ] Pi issues standardized up/down/unchanged probabilities, magnitude, horizon, sample support and insufficient-data status directly, no new Carnac dependencies; do not transfer between instruments/feeds/session types without evidence.
+- [ ] Ben scores every prediction including below 51%, abstentions and no-trade days; independent validation and daily learning report; reconcile existing Ben implementations/PRs rather than duplicate.
+- [ ] Preserve reserved evaluation data. Verify out-of-sample/stress evidence, net costs and compatible interface to mechanical engine separately. No orders, purchases, or premature profit claims.
 
 ## Queued — Unified analytical market data
 **Owner:** ChatGPT design/acceptance; local execution for migration. **Dependency:** stable verified collector; separate assignment, not part of Codex collector work. Complete before unified-data integrated replay or operational learning.
