@@ -252,8 +252,27 @@ def render(report):
     return "\n".join(lines)
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument("--input",type=Path,required=True); parser.add_argument("--output",type=Path,default=BASE/"runtime")
-    args=parser.parse_args(); report=audit(json.loads(args.input.read_text(encoding="utf-8"))); args.output.mkdir(parents=True,exist_ok=True)
+    parser=argparse.ArgumentParser(description=__doc__)
+    inputs=parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--input",type=Path)
+    inputs.add_argument("--probability-input",type=Path,help="Offline authorized development replay")
+    parser.add_argument("--output",type=Path,default=BASE/"runtime")
+    args=parser.parse_args()
+    if args.probability_input is not None:
+        from midas_core.probability_replay import replay_probability
+        payload=json.loads(args.probability_input.read_text(encoding="utf-8"))
+        args.output.mkdir(parents=True,exist_ok=True)
+        report_path=args.output/"probability_review.json"
+        if report_path.exists():
+            raise FileExistsError("Use a new output directory for each replay")
+        with (args.output/"probability_evidence.jsonl").open("x",encoding="utf-8") as stream:
+            report=replay_probability(payload,evidence=lambda row: stream.write(json.dumps(row,allow_nan=False)+"\n"))
+            stream.write(json.dumps({"event":"complete"})+"\n")
+        with report_path.open("x",encoding="utf-8") as stream:
+            stream.write(json.dumps(report,indent=2,allow_nan=False)+"\n")
+        print(f"Ben probability review: {report_path}")
+        return
+    report=audit(json.loads(args.input.read_text(encoding="utf-8"))); args.output.mkdir(parents=True,exist_ok=True)
     (args.output/"ben_report.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8"); (args.output/"review.md").write_text(render(report)+"\n",encoding="utf-8")
     print(f"Ben report: {args.output/'review.md'}")
 
