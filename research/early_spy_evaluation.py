@@ -20,7 +20,9 @@ START, END = '2025-10-29', '2026-03-18'
 PATTERN = (5, 3, 0)
 
 
-def sessions(directory, *, include_volume=False):
+def sessions(directory, *, include_volume=False, include_ohlcv=False):
+    if include_volume and include_ohlcv:
+        raise ValueError("Select one output format")
     manifest = json.loads((directory / 'manifest.json').read_text())
     metadata_bytes = (directory / 'metadata.json').read_bytes()
     metadata = json.loads(metadata_bytes)
@@ -65,11 +67,13 @@ def sessions(directory, *, include_volume=False):
             assert stamp % 60_000_000_000 == 0 and stamp not in prices
             assert utc_start <= stamp < utc_start + 86_400_000_000_000
             assert 0 < l <= min(o, c) <= max(o, c) <= h and v > 0
-            prices[stamp] = (c, v)
+            prices[stamp] = (c, v, o, h, l)
         slots = range(int(hours['open'].value), int(hours['close'].value), 60_000_000_000)
         assert all(s in prices for s in slots), (name, len(slots), sum(s in prices for s in slots))
         closes = np.array([prices[s][0] / 1e9 for s in slots])
-        if include_volume:
+        if include_ohlcv:
+            result.append((str(day.date()), np.array([[prices[s][i] / 1e9 for i in (2,3,4,0)] + [prices[s][1]] for s in slots])))
+        elif include_volume:
             result.append((str(day.date()), closes, np.array([prices[s][1] for s in slots], dtype=np.int64)))
         else:
             result.append((str(day.date()), closes))
