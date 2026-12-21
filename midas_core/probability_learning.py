@@ -139,15 +139,27 @@ class RollingTally:
         """
         if not isinstance(forecast, Forecast) or key != self.key or key != forecast.key or session != forecast.session or _utc(target_at) != forecast.target_at:
             raise ValueError('Outcome does not match forecast identity')
-        v = _return(return_bp)
-        direction = 0 if v > 0 else 1 if v < 0 else 2
-        p = forecast.probabilities
-        brier = None if p is None else sum((x - int(i == direction)) ** 2 for i, x in enumerate(p))
-        magnitude_error = None if forecast.mean_abs_bp is None else abs(forecast.mean_abs_bp - float(abs(v)))
+        grade = score_forecast(forecast, return_bp)
         added = self.observe(key=key, session=session, reference_at=forecast.reference_at,
                              decision_at=forecast.decision_at, target_at=target_at,
-                             available_at=available_at, as_of=as_of, return_bp=v)
-        return dict(status=('scored' if p is not None else 'abstained') if added else 'duplicate',
-                    method=key.method, window_sessions=key.window_sessions, horizon_minutes=key.horizon_minutes,
-                    direction=('up', 'down', 'unchanged')[direction],
-                    brier=brier if added else None, magnitude_error_bp=magnitude_error if added else None)
+                             available_at=available_at, as_of=as_of, return_bp=return_bp)
+        if not added:
+            grade.update(status='duplicate', brier=None, magnitude_error_bp=None)
+        return grade
+
+
+def score_forecast(forecast, return_bp):
+    """Score frozen probabilities without mutating any learning statistics."""
+    if not isinstance(forecast, Forecast):
+        raise ValueError('Expected preserved forecast')
+    value = _return(return_bp)
+    direction = 0 if value > 0 else 1 if value < 0 else 2
+    p = forecast.probabilities
+    key = forecast.key
+    return dict(status='scored' if p is not None else 'abstained',
+                method=key.method, window_sessions=key.window_sessions,
+                horizon_minutes=key.horizon_minutes,
+                direction=('up', 'down', 'unchanged')[direction],
+                brier=None if p is None else sum((x - int(i == direction)) ** 2 for i, x in enumerate(p)),
+                magnitude_error_bp=None if forecast.mean_abs_bp is None else
+                abs(forecast.mean_abs_bp - float(abs(value))))
