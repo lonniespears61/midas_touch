@@ -43,6 +43,25 @@ The independent collector records raw market observations for the following appr
 
 For every observation retain provider/feed, instrument identity, data type, session, event or bar interval timestamp, actual receipt/availability time, reported delay, and validation/coverage status. Missing fields remain missing. Bid/ask size is top-of-book quantity, not full depth; quote price is not a transaction. Retain actual trade or deeper book records only when supplied by an existing in-scope authorized feed without expanding acquisition. Never synthesize them from snapshots. Derived indicators, Greeks, probability estimates and pattern labels belong to the analytical engine, not collector implementation. Existing [SPY retention policy](spy-market-retention-policy.md) remains binding. Record field-level availability and actual verified coverage; no extra spending, invented records or unapproved endpoints. Apply this requirement to the current collector assignment; unavailable data is explicitly reported, not a reason for broad research or purchases.
 
+## Rolling pattern and adaptive learning architecture
+
+Owner approved December 21, 2026. Build bounded rolling windows, incremental statistics and explicit reset handling into the initial shared probability engine, not as later optimizations.
+
+| Independent window | Initial experimental candidates |
+|---|---|
+| Pattern lookback (completed one-minute movements) | 1, 3, 5, 10, 15, 30, 60 minutes |
+| Prediction horizon | 1, 3, 5, 15, 30, 60 minutes |
+| Rolling learning history | 5, 10, 20, 60, 90 trading sessions |
+
+Candidates are configurable research parameters, not validated trading rules or mandatory waiting periods. Begin at the first valid completed movement; evaluate only lengths supported by available observations. Compare opening, rolling and premarket-context patterns explicitly. No unlimited lookbacks, exhaustive enumeration of theoretical patterns or full archive scans per prediction.
+
+- Bootstrap bounded statistics from authorized historical data chronologically, then maintain incrementally indexed observed patterns, outcome counts (up/down/unchanged), movement magnitudes and sample sizes. Add matured, available outcomes once; expire contributions outside each rolling learning window. Keep forecast time, evidence cutoff and immutable prior forecasts. Distinguish pattern lookback, target horizon and learning window; respect six-calendar-month raw data retention.
+- Reset or invalidate incomplete patterns on data gaps and incompatible instrument/feed/price-basis/session changes. Session boundaries are explicit in the initial implementation. Evaluate openings/closings, price reversals, material volume/volatility changes and news events as candidate predictive resets; measure whether earlier context improves or harms forecasts before adopting any reset rule. Do not discard historical evidence solely because a current pattern resets.
+- Separate exact instrument/contract, source, price basis, session and model version; no automatic transfer of SPY probabilities to other securities or underlying-price probabilities to options. Evaluate contextual features (sequence, magnitude, time of day, volume, quote pressure and news) only for measured incremental value. Conventional trading assumptions are hypotheses, not rules.
+- Pi produces probabilities of all three directions, expected magnitude and horizon, sample support, as-of time, evidence/window/model identity and explicit insufficient-data status. Begin with empirical baselines; use only validated enhancements for recommendations. Carnac updates predictions when material evidence changes, quantifying whether news alters probability, by how much and in which direction based on historical evidence. No unproven confidence boost.
+- Ben grades every mature forecast against actual time-aligned outcomes, including no-trade observations, tracks calibration and error, and incrementally updates eligible evidence. Evaluate competing windows/reset conditions chronologically against baselines, account for sparse/overlapping samples and avoid future leakage; reserve independent evaluation and stress tests. Adapt estimates from eligible observed facts, but do not activate unapproved strategy or risk rule changes. Keep forecast correctness distinct from actual net profitability after costs.
+- Acceptance: demonstrate deterministic chronological bootstrap and online update equivalence, rolling expiry, duplicate/restart recovery, boundary/gap handling, no future data use, bounded per-observation work, and comparable evidence across supported instruments. Quantify computational cost and prediction performance before selecting production windows or predictive resets. Preserve raw observations and audit evidence subject to approved retention, and keep trading suspended.
+
 ## Current execution priorities
 
 See [OpenIssues.md](../OpenIssues.md) on main for all active, queued and deferred assignments, current owner, dependencies and completion criteria. Keep the plan as long-term architecture and policy; do not duplicate the live queue here. No trading restart or order authorization is implied.
