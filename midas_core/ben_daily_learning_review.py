@@ -165,7 +165,7 @@ def review(path, day, *, as_of=None, clock=None):
     lines.append('Next session: '+next_step)
     if provenance=='synthetic':
         lines.insert(0,'TEST ONLY — SYNTHETIC EVIDENCE')
-    return dict(day=day.isoformat(),as_of=stamp,provenance=provenance,status=status,
+    return dict(day=day.isoformat(),as_of=_iso(cutoff),provenance=provenance,status=status,
                 coverage=coverage,comparisons=comparisons,prior_session_grades_received_today=prior,
                 lesson=lesson,next_session=next_step,report='\n'.join(lines),
                 rule_changes_applied=False,profit_evaluated=False)
