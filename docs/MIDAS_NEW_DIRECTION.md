@@ -132,3 +132,25 @@ First deliverable: a verified capability/reuse register and the first independen
 
 ## Status
 Design and next-session planning record. No code changes, spending, trading authority, release decision or new worker assignment is made by this document. Implementation status and readiness require evidence.
+
+## 12. LumiBot Phase 1 gap review — December 20, 2026
+Documentation-based review, not runtime acceptance. Candidate: intact local LumiBot library, Webull adapter. Sources: https://lumibot.lumiwealth.com/brokers.webull.html ; https://lumibot.lumiwealth.com/environment_variables.html ; https://github.com/Lumiwealth/lumibot/blob/dev/llms.txt ; https://lumibot.lumiwealth.com/lifecycle_methods.on_filled_order.html ; https://github.com/Lumiwealth/lumibot . GPL-3.0 obligations apply including any distribution to Quinn. Verify exact package version, dependency licenses and local Windows/Python 3.14 installation before adoption. No hosted subscription or spending approved.
+
+Missing MIDAS-specific integration (18 IDs):
+- 1.11 standard instruction interface: thin adapter, reuse MIDAS schema.
+- 1.12–1.16: reuse Warren for 20% per trade, 30% aggregate (correct missing enforcement), buying power, daily loss, dynamic caps. Include costs, pending orders and partial fills.
+- 1.26: reuse durable order journal/idempotency and reconcile uncertain broker acknowledgments.
+- 1.33–1.41: reuse Felix/BOAZ where suitable for durable fills, all costs, realized P&L, trading bank, daily/monthly results, 50% positive monthly simulated withdrawal, retained profit and broker reconciliation.
+- 1.43–1.44: reuse MIDAS fail-closed safeguards and critical Telegram escalation.
+
+Documented or generic capabilities requiring specific Webull/MIDAS verification (13 IDs):
+- 1.05: configuration-only mode switch and account isolation, no live placement.
+- 1.06–1.10: real-time stock/option quotes, exact same/next trading-day expirations, entitlement and freshness.
+- 1.19–1.22: broker-confirmed entry/exit for exact 0DTE and 1DTE contracts.
+- 1.25: partial-fill handling (developer explicitly identifies qualification gap).
+- 1.30: expiry monitoring and assignment/expiry behavior (developer qualification gap).
+- 1.42: detect connection failure and reconcile after reconnect.
+
+Remaining 13 IDs have documented framework capability, not local acceptance: 1.01–1.04 account/balance/positions/orders; 1.17–1.18 stock entries/exits; 1.23–1.24 broker fill/cancel; 1.27–1.29 holdings/value/unrealized P&L; 1.31–1.32 close and confirm flat. Confirm all against Webull and local environment. Measure existing latency requirements separately. Paper/live safety, operational recovery, account permission and quote freshness are not inferred from documentation. No requirement is declared operationally GREEN.
+
+Decision: proceed to local feasibility verification only upon owner authorization, before writing any missing functionality. Verify library functions and reuse existing MIDAS components; do not treat integration gaps as instructions to rewrite. No trading, implementation, installation or restart authorized by this review.
