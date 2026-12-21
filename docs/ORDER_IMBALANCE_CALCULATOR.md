@@ -1,0 +1,13 @@
+# SPY displayed order imbalance: calculator and entitlement check
+
+Owner-approved objective, issue #11 claim 7903063965. Standalone research component only.
+
+GREEN — measurement: research/order_imbalance.py computes (bid_size-ask_size)/(bid_size+ask_size), using Fraction internally, returning float. This is displayed liquidity imbalance, not the probability of a rise or signed executed order flow. Requires both sizes positive integer shares, positive finite non-crossed prices, exact SPY ETF identity, feed name, explicit zero delay, actual quote-event timestamp <= receipt <= decision. Reject age greater than existing 5-second convention at decision; this is not a calibrated forecast horizon. Locked quotes accepted. Caller must independently authenticate units, feed, entitlement, timestamp semantics and session. No broker or trading I/O.
+
+Eight isolated Linux unit tests passed, rerun using python -B -m unittest -v research.test_order_imbalance. Tested blob hashes e81793bbde531a0f86dd5ce98db15ee4755b2747 (source), da4e4ef1e6772f67cb8874098251983e57313885 (tests). No full repository regression or Windows qualification.
+
+RED — Webull entitlement and empirical probability effect: existing documented stock quote and option entitlement evidence does not establish fresh SPY bid/ask size access. Official provider documentation linked in ORDER_IMBALANCE_INVENTORY.md supports a Level 1 interface; account-specific equity access unverified. This session has no authenticated local broker execution interface and the regular equity market is closed Sunday December 20. No broker call made. No owned underlying historical bid/ask-size dataset located in preceding inventory. No additional purchases or reserve access.
+
+Probability question: a +0.5 imbalance (300 bid shares, 100 ask shares) is not a 75% upward probability. Estimate P(up/down/unchanged | imbalance, forecast horizon, available features) on development outcomes, then compare matched subsequent forecasts against pooled and existing probability models, reporting sample/session coverage and calibration. Illustrative 620 up, 350 down, 30 unchanged per 1,000 comparable observations would imply empirical 62/35/3%; hypothetical only. Do not assign a probability adjustment until validated; unavailable quotes must not be imputed as balanced. No trading rule, order permission or profitability established.
+
+Remaining: authenticated read-only stock quote evidence during a regular session and suitable development history or separately authorized observation-only collection. No Codex, spending, runtime activation or mechanical engine changes.
