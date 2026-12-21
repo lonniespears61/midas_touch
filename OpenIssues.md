@@ -19,6 +19,8 @@ Updated: December 21, 2026
 
 ## Active — Probability and adaptive learning engine
 
+**Active claim:** ChatGPT, temporary branch `research/pi-ben-replay`, starting main `cd6ec53`; `midas_core/probability_replay.py`, `tests/test_probability_replay.py`, `agents/12-ben/ben.py` (separate offline entry point only), and replay documentation. Connect existing Pi endpoint math and incremental learning kernel to Ben's offline comparison of pre-outcome forecasts on matched targets. Use approved development data only; no storage migration, order/runtime, collector or other Ben PR changes.
+
 
 
 **Owner:** ChatGPT, independent of Codex collector. **Next action:** connect the existing incremental learning kernel to Pi's actual predictions and Ben's outcome evidence, then perform chronological comparisons of candidate learning methods using authorized historical data. Preserve original forecasts durably; validate observation identity, maturity, reset/window candidates and replay before selecting production parameters. Preserve other research work and Codex's collector scope.
