@@ -108,6 +108,7 @@ class NewsEvidence:
     def ingest(self,now,*,limit=256):
         """Retain source records, including corrections and repeated coverage."""
         now=utc(now)
+        boundary=_instant(cutoff(now))
         if type(limit) is not int or not 1<=limit<=1000:
             raise ValueError('Invalid news batch size')
         cursor=self.db.execute('SELECT cursor FROM news_evidence_config').fetchone()[0]
@@ -120,6 +121,9 @@ class NewsEvidence:
                 seen=_instant(observed)
                 if seen>now:
                     break
+                if seen<boundary:
+                    cursor=ident
+                    continue
                 item=json.loads(payload)
                 if not all(isinstance(x,str) and x.strip() for x in
                            (story,source,url,fingerprint,item.get('title'))) or item.get('status') not in STATUSES:

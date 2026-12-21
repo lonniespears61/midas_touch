@@ -113,6 +113,14 @@ class NewsTests(unittest.TestCase):
             self.assertEqual(kind,'afterhours')
             self.assertEqual(ref,_iso(self.now+M))
 
+    def test_expired_source_rows_never_copied(self):
+        self.story(seen=datetime(2026,5,1,15,0,tzinfo=timezone.utc))
+        self.story()
+        with self.ledger() as l,NewsEvidence(self.news,l,horizon=1) as n:
+            self.assertEqual(n.ingest(self.now),1)
+            self.assertEqual(l.db.execute('SELECT COUNT(*) FROM news_observations').fetchone()[0],1)
+            self.assertEqual(n.ingest(self.now),0)
+
     def test_source_retention_and_read_only(self):
         self.story()
         with self.ledger() as l,NewsEvidence(self.news,l,horizon=1) as n:
