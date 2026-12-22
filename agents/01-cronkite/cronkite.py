@@ -347,49 +347,7 @@ def continuous_config(base, inventory=None):
             raise ValueError('Invalid verified company aliases')
         symbols.add(symbol)
         config['symbol_aliases'][symbol]=sorted(set(config['symbol_aliases'].get(symbol,[]))|
-                                                 {'
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, default=BASE / 'sources.json')
-    parser.add_argument('--state', type=Path, default=BASE / 'runtime' / 'cronkite.sqlite')
-    parser.add_argument('--output', type=Path, default=BASE / 'runtime')
-    parser.add_argument('--import-json', type=Path, help='Import a JSON list of supplied claims; does not poll feeds')
-    parser.add_argument('--run',action='store_true',help='Continuous read-only-news collection; no exports or trading')
-    parser.add_argument('--market-config',type=Path,help='Verified collector equity inventory JSON; optional news_aliases per market')
-    args = parser.parse_args()
-    if args.run and args.import_json:
-        parser.error('Continuous collection cannot import manual claims')
-    if args.market_config is not None and not args.run:
-        parser.error('Market inventory applies to continuous Ben collection')
-    config = json.loads(args.config.read_text(encoding='utf-8'))
-    args.state.parent.mkdir(parents=True, exist_ok=True)
-    collector = Collector(args.state, config)
-    try:
-        if args.run:
-            last_prune=None
-            while True:
-                now=datetime.now(timezone.utc)
-                if last_prune!=now.date():
-                    collector.prune_poll_history(now)
-                    last_prune=now.date()
-                inventory=json.loads(args.market_config.read_text(encoding='utf-8')) if args.market_config else None
-                continuous_pass(collector,config,inventory=inventory,
-                                emit=lambda result: print(json.dumps(result),flush=True))
-                time.sleep(next_pause(collector))
-        if args.import_json:
-            source = {'id': 'manual', 'name': 'Supplied claim', 'status': 'unverified', 'relevance': 'User-supplied candidate for review'}
-            for item in json.loads(args.import_json.read_text(encoding='utf-8')):
-                collector.ingest(source, item)
-        else:
-            for source in config['sources']:
-                if source.get('enabled', True):
-                    print(json.dumps(collector.poll(source)))
-        print(f'{collector.export(args.output)} observations; review: {args.output / "review.md"}')
-    finally:
-        collector.db.close()
-
-if __name__ == '__main__':
-    main()
-+symbol}|{x.strip() for x in aliases})
+                                                 {chr(36)+symbol}|{x.strip() for x in aliases})
     config['instruments']=sorted(symbols)
     return config
 
@@ -434,11 +392,28 @@ def main():
     parser.add_argument('--state', type=Path, default=BASE / 'runtime' / 'cronkite.sqlite')
     parser.add_argument('--output', type=Path, default=BASE / 'runtime')
     parser.add_argument('--import-json', type=Path, help='Import a JSON list of supplied claims; does not poll feeds')
+    parser.add_argument('--run',action='store_true',help='Continuous read-only-news collection; no exports or trading')
+    parser.add_argument('--market-config',type=Path,help='Verified collector equity inventory JSON; optional news_aliases per market')
     args = parser.parse_args()
+    if args.run and args.import_json:
+        parser.error('Continuous collection cannot import manual claims')
+    if args.market_config is not None and not args.run:
+        parser.error('Market inventory applies to continuous Ben collection')
     config = json.loads(args.config.read_text(encoding='utf-8'))
     args.state.parent.mkdir(parents=True, exist_ok=True)
     collector = Collector(args.state, config)
     try:
+        if args.run:
+            last_prune=None
+            while True:
+                now=datetime.now(timezone.utc)
+                if last_prune!=now.date():
+                    collector.prune_poll_history(now)
+                    last_prune=now.date()
+                inventory=json.loads(args.market_config.read_text(encoding='utf-8')) if args.market_config else None
+                continuous_pass(collector,config,inventory=inventory,
+                                emit=lambda result: print(json.dumps(result),flush=True))
+                time.sleep(next_pause(collector))
         if args.import_json:
             source = {'id': 'manual', 'name': 'Supplied claim', 'status': 'unverified', 'relevance': 'User-supplied candidate for review'}
             for item in json.loads(args.import_json.read_text(encoding='utf-8')):
