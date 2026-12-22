@@ -279,7 +279,7 @@ class Collector:
             r['freshness_status'] = 'fresh' if fresh else ('expired' if fresh is False else 'unknown')
             r['freshness_age_hours'] = round(age, 2) if age is not None else None
             r['freshness_window_hours'] = window
-            if r['destination'] == 'Carnac' and fresh is not True:
+            if r['destination'] in ('Carnac','Ben') and fresh is not True:
                 r['destination'] = 'filtered archive' if fresh is False else 'review queue'
                 r['relevance_status'] = 'filtered' if fresh is False else 'needs relevance review'
                 r['relevance'] = reason + '; ' + r['relevance']

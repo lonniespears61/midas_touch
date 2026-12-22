@@ -13,6 +13,8 @@ jobs:
           python-version: '3.12'
       - name: Compile production Python
         run: python -m compileall -q agents midas_core
+      - name: Run Cronkite tests
+        run: python -m unittest discover -s agents/01-cronkite -p 'test_*.py' -v
       - name: Run Ben tests
         run: python -m unittest discover -s agents/12-ben -p 'test_*.py' -v
       - name: Run system tests

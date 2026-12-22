@@ -86,6 +86,13 @@ class ContinuousTests(unittest.TestCase):
         self.assertEqual(self.c.db.execute("SELECT state,finished FROM poll_history WHERE source='crash'").fetchone(),
                          ('in progress',None))
 
+    def test_alias_does_not_match_longer_ticker_or_company_name(self):
+        from relevance import assess
+        config=continuous_config(self.base,INVENTORY)
+        for title in ('$ABCDE FDA approval','Example Biotechnology FDA approval'):
+            self.assertNotIn('ABCD',assess(title,SOURCE,config)[2])
+        self.assertIn('ABCD',assess('$ABCD FDA approval',SOURCE,config)[2])
+
     def test_inventory_validation_and_wait(self):
         for inventory in ({'markets':[]},{'markets':[{'instrument':'ABCD','category':'OPTION'}]},
                           {'markets':INVENTORY['markets']*2}):

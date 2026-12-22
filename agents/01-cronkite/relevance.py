@@ -2,7 +2,7 @@
 import re
 
 def hits(text, terms):
-    return [t for t in terms if re.search(r'(?<!\\w)' + re.escape(t.casefold()) + r'(?!\\w)', text.casefold())]
+    return [t for t in terms if re.search(r'(?<!\w)' + re.escape(t.casefold()) + r'(?!\w)', text.casefold())]
 
 def assess(text, source, config):
     policy = config['relevance_policy']
