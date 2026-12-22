@@ -79,11 +79,16 @@ class OptionPremiumLearning:
         self.session = current_session(self.start)
         self.learning = PersistentLearning(ledger)
 
+    def _identity(self, basis, event_at):
+        return sha256(_json([self.contract.instrument, self.feed, basis,
+                             self.session, _iso(event_at)]).encode()).hexdigest()
+
     def _check(self, obs):
         if (not isinstance(obs, Observation) or obs.instrument != self.contract.instrument
                 or obs.feed != self.feed or obs.price_basis not in BASES
                 or obs.session_kind != 'regular' or obs.session != self.session
-                or not self.start < utc(obs.event_at) <= self.end):
+                or not self.start < utc(obs.event_at) <= self.end
+                or obs.observation_id != self._identity(obs.price_basis, obs.event_at)):
             raise ValueError('Option observation outside exact market/session identity')
 
     def observation(self, *, basis, event_at, available_at, price):
@@ -94,8 +99,7 @@ class OptionPremiumLearning:
         Do not substitute a stale last price or round provider event timestamps.
         """
         event_at, available_at = utc(event_at), utc(available_at)
-        ident = sha256(_json([self.contract.instrument, self.feed, basis,
-                             self.session, _iso(event_at)]).encode()).hexdigest()
+        ident = self._identity(basis, event_at)
         obs = Observation(self.contract.instrument, self.feed, basis, 'regular',
                           self.session, event_at, available_at, _premium(price), ident)
         self._check(obs)
@@ -178,6 +182,14 @@ class OptionPremiumLearning:
         if now < target or target > self.end or utc(ref.available_at) > now:
             raise ValueError('Path target not mature in verified session')
         points = {start: Decimal(ref.price)}
+        # Reuse the immutable graded endpoint when it was known by the cutoff.
+        # Do not let an alternate caller-supplied price contradict that evidence.
+        outcome = self.ledger.db.execute(
+            'SELECT payload FROM outcomes WHERE forecast_id=? AND evaluated_at<=?',
+            (forecast_id, _iso(now))).fetchone()
+        if outcome:
+            endpoint = json.loads(outcome[0])['target_observation']
+            points[target] = Decimal(endpoint['price'])
         for obs in observations:
             self._check(obs)
             t = utc(obs.event_at)
