@@ -127,38 +127,61 @@ class PersistentLearning:
         """Current committed checkpoint only; no retrospective as-of claim."""
         return self._estimate(key)
 
-    def issue(self, key, reference, *, limit=1000):
-        """Consume available outcomes, then persist Pi's next frozen forecast.
+    def issue_many(self, keys, reference, *, limit=1000):
+        """Freeze a bounded same-market/horizon candidate cohort atomically.
 
-        The same transaction covers learning, clock and issuance. The caller
-        supplies a verified eligible reference and a versioned pattern key.
-        Backlogs defer new forecasts rather than issue with incomplete knowledge.
-        Existing forecasts are returned unchanged on retry. No trading decision.
+        All candidates use one processing clock and one consumed evidence cursor.
+        A retry returns the original cohort. A partial prior cohort cannot be
+        supplemented with a different information cutoff and called comparable.
+        No new market requests, trading authority, or candidate selection.
         """
-        profile = _profile(key)
-        if not isinstance(reference,Observation) or _market(key)!=_market(reference):
-            raise ValueError('Reference and profile mismatch')
+        keys=tuple(keys)
+        if not 1<=len(keys)<=64:
+            raise ValueError('Expected bounded candidate cohort')
+        for key in keys:
+            _profile(key)
+        if (len(set(keys))!=len(keys) or not isinstance(reference,Observation)
+                or any(_market(k)!=_market(reference) or k.horizon_minutes!=keys[0].horizon_minutes
+                       for k in keys)):
+            raise ValueError('Expected distinct same-market, same-horizon profiles')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            now = self.ledger._now()
-            ref = utc(reference.event_at)
+            now=self.ledger._now()
+            ref=utc(reference.event_at)
             if utc(reference.available_at)>now:
                 raise ValueError('Reference not yet available')
-            target=ref+timedelta(minutes=key.horizon_minutes)
-            identity=sha256(_json([asdict(key),reference.session,_iso(target)]).encode()).hexdigest()
-            prior=self.db.execute('SELECT payload FROM forecasts WHERE id=?',(identity,)).fetchone()
-            if prior:
-                saved=json.loads(prior[0])
-                if saved['reference']!=reference.record():
-                    raise ValueError('Reference conflicts with preserved forecast')
-                return dict(status='already_recorded',forecast_id=identity,forecast=_forecast(saved))
+            target=ref+timedelta(minutes=keys[0].horizon_minutes)
+            existing=[]
+            for key in keys:
+                identity=sha256(_json([asdict(key),reference.session,_iso(target)]).encode()).hexdigest()
+                prior=self.db.execute('SELECT payload FROM forecasts WHERE id=?',(identity,)).fetchone()
+                if prior:
+                    saved=json.loads(prior[0])
+                    if saved['reference']!=reference.record():
+                        raise ValueError('Reference conflicts with preserved forecast')
+                    existing.append(dict(forecast_id=identity,forecast=_forecast(saved)))
+            if existing:
+                if len(existing)!=len(keys):
+                    raise ValueError('Partial prior cohort; do not reconstruct historical comparisons')
+                return dict(status='already_recorded',forecasts=existing)
             if now>=target:
                 raise ValueError('Cannot issue after target')
             result=self._consume(reference.session,limit,now)
             if result['more']:
-                return dict(status='catching_up',**result)
-            e=self._estimate(key)
-            f=Forecast(key,reference.session,ref,now,target,e['n'],
-                       tuple(e['probabilities'].values()) if e['n'] else None,e['mean_abs_bp'])
-            ident=self.ledger._record_forecast(f,reference,now=now)
-            return dict(status='issued',forecast_id=ident,forecast=f,**result)
+                return dict(status='catching_up',forecasts=[],**result)
+            forecasts=[]
+            for key in keys:
+                e=self._estimate(key)
+                f=Forecast(key,reference.session,ref,now,target,e['n'],
+                           tuple(e['probabilities'].values()) if e['n'] else None,e['mean_abs_bp'])
+                ident=self.ledger._record_forecast(f,reference,now=now)
+                forecasts.append(dict(forecast_id=ident,forecast=f))
+            return dict(status='issued',forecasts=forecasts,**result)
+
+    def issue(self, key, reference, *, limit=1000):
+        """Preserve the single-profile API using the shared atomic cohort path."""
+        result=self.issue_many((key,),reference,limit=limit)
+        forecasts=result.pop('forecasts')
+        if forecasts:
+            result.update(forecasts[0])
+        return result
