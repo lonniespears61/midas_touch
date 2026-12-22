@@ -47,8 +47,8 @@ available_at fields for each input. Price must be fresh within two minutes,
 public float within one day, and close dated to the previous exchange session.
 Shares outstanding are never substituted for public float. Missing evidence
 rejects eligibility. Existing local scanner code found was historical research,
-not a live eligibility feed. No Financial Modeling Prep credentials were present;
-no subscription or additional provider was acquired.
+not a live eligibility feed. FMP means Follow My Predictions. No subscription
+or additional provider was acquired.
 
 ## Operation
 
@@ -87,3 +87,13 @@ and correction reconciliation remain owned by the learning interface owner.
 
 No main integration or complete-session/forward-learning acceptance is implied
 by these bounded observations. See the pending requirements in OpenIssues.md.
+
+## Historical news registration
+
+The owner's `MIDAS_historical_news_pilot.zip` was verified and extracted to a
+private research directory. All seven expected files are present; archive and
+member SHA-256 digests are registered in the private data inventory. README and
+expanded results agree with the supplied 96 sessions, 37,080 bars, 133 releases,
+and 52 comparisons across 48 dates. Brier scores are 0.466537 market-only and
+0.580111 release-conditioned. No news probability adjustment is justified.
+No scripts ran, acquisition occurred, or prospective evidence was created.
