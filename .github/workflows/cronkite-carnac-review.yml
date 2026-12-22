@@ -20,12 +20,16 @@ jobs:
       - name: Test Carnac
         run: python -m unittest discover -s agents/04-carnac -p "test_*.py" -v
       - name: Collect fresh Cronkite candidates
+        if: github.event_name == 'workflow_dispatch'
         run: python agents/01-cronkite/cronkite.py --state agents/01-cronkite/runtime/combined.sqlite --output agents/01-cronkite/runtime
       - name: Run Carnac on Cronkite output
+        if: github.event_name == 'workflow_dispatch'
         run: python agents/04-carnac/carnac.py --input agents/01-cronkite/runtime/carnac_outbox.jsonl --output agents/04-carnac/runtime
       - name: Show Carnac review
+        if: github.event_name == 'workflow_dispatch'
         run: cat agents/04-carnac/runtime/review.md
       - name: Upload combined review
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: cronkite-carnac-review
