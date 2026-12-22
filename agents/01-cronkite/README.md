@@ -1,6 +1,6 @@
 # 01 Cronkite — standalone review build
 
-Python 3.11+, standard library only. Working feed collector; not a deployed background service.
+Python 3.11+, standard library only. Working feed collector and continuous local mode; deployment is not yet verified.
 
 From the repository root:
 
@@ -19,17 +19,43 @@ Starter RSS/Atom feeds: Federal Reserve releases, BLS CPI, BBC Business, BBC Wor
 
 Bluesky public author-feed collection is connected for the initial bloomberg.com watchlist. X, Truth Social and Reddit are not connected. Supplied claims go through the same relevance rules and can be imported using `--import-json path.json` (list of objects with title, URL, publication time if known, optional excerpt/status/attention/relevance). They default to unverified. Social metrics, corroboration and affected symbols remain unknown unless supplied or matched; source count does not establish independence. Imports do not poll an external service.
 
-Repeated polls use persisted SQLite timestamps; interval is at least 180 seconds per source, including after failed requests and restarts. The program runs once and exits. To run repeatedly later, use the same state database and a scheduler; no scheduler has been installed. Do not run separate databases against the same feed to evade the interval.
+Repeated polls use persisted SQLite timestamps; interval is at least 180 seconds per source, including after failed requests and restarts. The legacy review command runs once and exits. The continuous mode below uses the same durable database. Do not run separate databases against the same feed to evade the interval.
 
 Exact canonical URL or exact title/publication-day groups duplicates. Paraphrases may remain separate and unrelated identical headlines may group: review is necessary. Original observations, corrections and attention changes remain in the local database. Raw XML item hashes and normalized-record hashes are separate. Missing/invalid publication dates stay unknown. Feed errors appear alongside successful sources.
 
 Data files are excluded from git. Full local records are retained for this review stage; automatic deletion/retention remains unimplemented. Sample output in `examples/first_review.md` is a dated capture, never a claim of current monitoring.
 
-## Review gate
+## Continuous collection for Ben and Jimmy
 
-Lonnie reviews Cronkite's actual output before Carnac is built. No next agent is authorized by this implementation. Agent boundaries: Cronkite sends only toward Carnac; no reverse path or Jones/Sherlock link.
+    python -B agents/01-cronkite/cronkite.py --state PRIVATE_NEWS_DB --run --market-config VERIFIED_EQUITY_INVENTORY.json
 
-Name: Walter Cronkite.
+The inventory is the same verified equity identity list used by the learning
+bridge (optional per-market news_aliases are independently verified company
+names). The existing configured feed list and per-source minimum interval
+are unchanged. Only due sources make requests. The process runs independently
+of the equity trading schedule and does not rewrite full history exports each
+poll. Ben and Jimmy read the same journal directly; new continuous candidates
+are routed to Ben, with no operational Carnac dependency. Legacy one-shot
+review exports remain available for historical compatibility, not a second
+active news path. A newly matched symbol preserves a new observation at its
+actual discovery time, never backdates a claim.
+
+Each real poll writes a durable attempted/finished/state/result record;
+interrupted attempts remain explicit, and a failed feed does not stop other
+feeds. Poll history is bounded to six calendar months. The source observations
+are append-only for now, so existing consumer cursors remain valid. Full
+original-news retention, backup cleanup and licensing enforcement still
+require reconciliation. No assumption of complete coverage, no new source,
+no paid API, no new market-data requests.
+
+The existing Operations supervisor must consume source health immediately,
+notify Lonnie on connection or critical failure, and supervise process
+restart. This increment exposes actual results and durable poll history,
+but does not install a Windows task, send notifications or verify real feeds.
+Run one continuous instance against the existing authorized journal. Do not
+run the legacy collection workflow in parallel against the same sources as a
+routine production feed. Live CI collections are explicitly manual only;
+deterministic regression tests remain automatic.
 
 ## Social coverage limits
 

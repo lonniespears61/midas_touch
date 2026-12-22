@@ -1,5 +1,7 @@
 """Cronkite: standalone news collection and review. Python 3.11+, standard library."""
 import argparse
+import calendar
+from copy import deepcopy
 import hashlib
 import html
 import json
@@ -128,6 +130,10 @@ class Collector:
           identity TEXT, fingerprint TEXT, observed_at TEXT, payload TEXT);
         CREATE INDEX IF NOT EXISTS obs_source_identity ON observations(source, identity, id);
         CREATE INDEX IF NOT EXISTS obs_identity ON observations(identity);
+        CREATE TABLE IF NOT EXISTS poll_history(source TEXT NOT NULL,
+          attempted REAL NOT NULL, finished REAL, state TEXT NOT NULL,
+          result TEXT, PRIMARY KEY(source,attempted));
+        CREATE INDEX IF NOT EXISTS poll_history_time ON poll_history(attempted);
         ''')
 
     def reserve(self, source, now=None):
@@ -139,6 +145,8 @@ class Collector:
             if row and now - row[0] < interval:
                 return False
             self.db.execute('INSERT OR REPLACE INTO polls VALUES(?,?,?)', (source['id'], now, 'in progress'))
+            self.db.execute('INSERT INTO poll_history(source,attempted,state) VALUES(?,?,?)',
+                            (source['id'],now,'in progress'))
         return True
 
     def ingest(self, source, item):
@@ -167,8 +175,11 @@ class Collector:
                 'SELECT payload FROM observations WHERE source=? AND identity=? ORDER BY id DESC LIMIT 1',
                 (source['id'], item['url'])).fetchone()
             prior = json.loads(previous[0]) if previous else None
-            if prior and observation_fingerprint(prior) == fingerprint:
+            if (prior and observation_fingerprint(prior) == fingerprint and
+                    set(prior.get('affected_symbols',[])) == set(item['affected_symbols'])):
                 return False
+            # A newly verified alias can reveal an existing article's relevance.
+            # Preserve the new actual observation time, not a backdated discovery.
             # Attention can change without the publisher revising the story.
             same_text = prior and all(prior.get(k) == item.get(k) for k in
                                       ('title', 'excerpt', 'linked_article', 'status'))
@@ -189,7 +200,8 @@ class Collector:
             eligible = item['relevance_status'] == 'candidate'
             item['source_name'] = source['name']
             item['source_url'] = source.get('url')
-            item['destination'] = 'Carnac' if eligible else ('filtered archive' if item['relevance_status'] == 'filtered' else 'review queue')
+            destination=self.config.get('handoff_destination','Carnac')
+            item['destination'] = destination if eligible else ('filtered archive' if item['relevance_status'] == 'filtered' else 'review queue')
             # Stable URL keeps corrections together. Exact same title/date can group syndication.
             old = self.db.execute('SELECT story FROM observations WHERE identity=? LIMIT 1', (item['url'],)).fetchone()
             key = (item['title'].casefold() + '|' + item['published_at'][:10]) if item['published_at'] else item['url']
@@ -202,6 +214,7 @@ class Collector:
     def poll(self, source, fetch=None):
         if not self.reserve(source):
             return {'source': source['name'], 'state': 'not due', 'new': 0}
+        attempted=self.db.execute('SELECT attempted FROM polls WHERE source=?',(source['id'],)).fetchone()[0]
         try:
             if fetch is None:
                 req = urllib.request.Request(source['url'], headers={
@@ -222,10 +235,26 @@ class Collector:
                     invalid += 1
             result = {'source': source['name'], 'state': 'ok' if not invalid else 'partial', 'new': count, 'invalid': invalid}
         except Exception as error:
-            result = {'source': source['name'], 'state': 'error', 'new': 0, 'error': str(error)}
+            result = {'source': source['name'], 'state': 'error', 'new': 0, 'error': type(error).__name__}
         with self.db:
-            self.db.execute('UPDATE polls SET result=? WHERE source=?', (json.dumps(result), source['id']))
+            encoded=json.dumps(result)
+            self.db.execute('UPDATE polls SET result=? WHERE source=? AND attempted=?',
+                            (encoded,source['id'],attempted))
+            self.db.execute('UPDATE poll_history SET finished=?,state=?,result=? WHERE source=? AND attempted=?',
+                            (time.time(),result['state'],encoded,source['id'],attempted))
         return result
+
+    def prune_poll_history(self, now):
+        """Bound added poll metadata; original news observations stay append-only."""
+        if now.utcoffset() is None:
+            raise ValueError('Expected aware retention clock')
+        now=now.astimezone(timezone.utc)
+        year,month=divmod(now.year*12+now.month-1-6,12)
+        month+=1
+        boundary=now.replace(year=year,month=month,
+                             day=min(now.day,calendar.monthrange(year,month)[1]))
+        with self.db:
+            self.db.execute('DELETE FROM poll_history WHERE attempted<?',(boundary.timestamp(),))
 
     def export(self, directory):
         directory = Path(directory)
@@ -250,7 +279,7 @@ class Collector:
             r['freshness_status'] = 'fresh' if fresh else ('expired' if fresh is False else 'unknown')
             r['freshness_age_hours'] = round(age, 2) if age is not None else None
             r['freshness_window_hours'] = window
-            if r['destination'] == 'Carnac' and fresh is not True:
+            if r['destination'] in ('Carnac','Ben') and fresh is not True:
                 r['destination'] = 'filtered archive' if fresh is False else 'review queue'
                 r['relevance_status'] = 'filtered' if fresh is False else 'needs relevance review'
                 r['relevance'] = reason + '; ' + r['relevance']
@@ -287,17 +316,104 @@ class Collector:
         (directory / 'review.md').write_text('\n'.join(lines), encoding='utf-8')
         return len(records)
 
+def continuous_config(base, inventory=None):
+    """Reuse the collector's verified equity inventory and explicit aliases.
+
+    No company names are inferred from bare tickers; cashtags are explicit.
+    The caller verifies identities and keeps admitted candidates across days.
+    Source URLs and polling policy are unchanged.
+    """
+    config=deepcopy(base)
+    config['handoff_destination']='Ben'
+    if inventory is None:
+        return config
+    markets=inventory.get('markets') if isinstance(inventory,dict) else None
+    if not isinstance(markets,list) or not 1<=len(markets)<=1000:
+        raise ValueError('Expected bounded verified collector equity inventory')
+    symbols=set(config['instruments'])
+    seen=set()
+    for market in markets:
+        if not isinstance(market,dict):
+            raise ValueError('Invalid market identity')
+        symbol=market.get('instrument')
+        if (market.get('category') not in ('US_STOCK','US_ETF') or
+                not isinstance(symbol,str) or not re.fullmatch(r'[A-Z][A-Z0-9.\-]{0,14}',symbol)
+                or symbol in seen):
+            raise ValueError('Invalid or duplicate verified equity identity')
+        seen.add(symbol)
+        aliases=market.get('news_aliases',[])
+        if (not isinstance(aliases,list) or len(aliases)>32 or
+                any(not isinstance(x,str) or not 2<=len(x.strip())<=120 for x in aliases)):
+            raise ValueError('Invalid verified company aliases')
+        symbols.add(symbol)
+        config['symbol_aliases'][symbol]=sorted(set(config['symbol_aliases'].get(symbol,[]))|
+                                                 {chr(36)+symbol}|{x.strip() for x in aliases})
+    config['instruments']=sorted(symbols)
+    return config
+
+
+def continuous_pass(collector,base,*,inventory=None,fetch=None,emit=None):
+    """One bounded sweep; retain persisted rate limits and emit real attempts.
+
+    A failed source does not prevent collection from the other enabled feeds.
+    The supervisor consumes actual result/health evidence independently.
+    No history exports or network requests for a source that is not due.
+    """
+    collector.config=continuous_config(base,inventory)
+    results=[]
+    for source in collector.config['sources']:
+        if not source.get('enabled',True):
+            continue
+        result=collector.poll(source,fetch)
+        if result['state']=='not due':
+            continue
+        results.append(result)
+        if emit is not None:
+            emit(result)
+    return results
+
+
+def next_pause(collector, *, now=None):
+    """Wake for the next due source or inventory refresh, whichever is first."""
+    now=time.time() if now is None else now
+    waits=[]
+    for source in collector.config['sources']:
+        if not source.get('enabled',True):
+            continue
+        row=collector.db.execute('SELECT attempted FROM polls WHERE source=?',(source['id'],)).fetchone()
+        interval=max(180,int(source.get('interval_seconds',180)))
+        waits.append(max(0,row[0]+interval-now) if row else 0)
+    return max(1,min(30,min(waits,default=30)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=BASE / 'sources.json')
     parser.add_argument('--state', type=Path, default=BASE / 'runtime' / 'cronkite.sqlite')
     parser.add_argument('--output', type=Path, default=BASE / 'runtime')
     parser.add_argument('--import-json', type=Path, help='Import a JSON list of supplied claims; does not poll feeds')
+    parser.add_argument('--run',action='store_true',help='Continuous read-only-news collection; no exports or trading')
+    parser.add_argument('--market-config',type=Path,help='Verified collector equity inventory JSON; optional news_aliases per market')
     args = parser.parse_args()
+    if args.run and args.import_json:
+        parser.error('Continuous collection cannot import manual claims')
+    if args.market_config is not None and not args.run:
+        parser.error('Market inventory applies to continuous Ben collection')
     config = json.loads(args.config.read_text(encoding='utf-8'))
     args.state.parent.mkdir(parents=True, exist_ok=True)
     collector = Collector(args.state, config)
     try:
+        if args.run:
+            last_prune=None
+            while True:
+                now=datetime.now(timezone.utc)
+                if last_prune!=now.date():
+                    collector.prune_poll_history(now)
+                    last_prune=now.date()
+                inventory=json.loads(args.market_config.read_text(encoding='utf-8')) if args.market_config else None
+                continuous_pass(collector,config,inventory=inventory,
+                                emit=lambda result: print(json.dumps(result),flush=True))
+                time.sleep(next_pause(collector))
         if args.import_json:
             source = {'id': 'manual', 'name': 'Supplied claim', 'status': 'unverified', 'relevance': 'User-supplied candidate for review'}
             for item in json.loads(args.import_json.read_text(encoding='utf-8')):
