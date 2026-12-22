@@ -24,10 +24,13 @@ jobs:
       - name: Run Cronkite tests
         run: python -m unittest -v
       - name: Run fresh live collection
+        if: github.event_name == 'workflow_dispatch'
         run: python cronkite.py --state runtime/test-run.sqlite --output runtime
       - name: Show review in job log
+        if: github.event_name == 'workflow_dispatch'
         run: cat runtime/review.md
       - name: Upload Cronkite report
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: cronkite-live-review
