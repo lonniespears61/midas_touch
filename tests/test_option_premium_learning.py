@@ -105,15 +105,17 @@ class OptionPremiumTests(unittest.TestCase):
             self.assertEqual(p['endpoint_change'],'0.1')
             gap = a.path(ident,[points[0],points[2],points[3]],as_of=self.now)
             self.assertFalse(gap['complete'])
-            self.assertEqual(gap['missing_minutes'],[2,5])
-            self.assertEqual(gap['reversal_minutes'],[])
-            self.assertIsNone(gap['endpoint_change'])
+            self.assertEqual(gap['missing_minutes'],[2])
+            self.assertEqual(gap['endpoint_change'],'0.1')
+            self.assertEqual(gap['reversal_minutes'],[5])
             with self.assertRaises(ValueError):
                 a.path(ident,points,as_of=T+5*M)
             with self.assertRaises(ValueError):
                 a.path(ident,[points[0],self.point(a,1,'1.4')],as_of=self.now)
             with self.assertRaises(ValueError):
                 a.path(ident,[self.point(a,1,'1.2','option_bid')],as_of=self.now)
+            with self.assertRaises(ValueError):
+                a.path(ident,[self.point(a,5,'9')],as_of=self.now)
 
     def test_held_contract_admission_and_expiry(self):
         held = OptionContract('ABC261231P00010000','ABC',date(2026,12,31),'10','put')
