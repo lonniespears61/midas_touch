@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
@@ -19,7 +20,7 @@ class BridgeTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.source=Path(self.folder.name)/'source.sqlite3'
         self.dest=Path(self.folder.name)/'learn.sqlite3'
-        with sqlite3.connect(self.source) as db:
+        with closing(sqlite3.connect(self.source)) as db, db:
             db.execute('CREATE TABLE captures (received TEXT,category TEXT,symbol TEXT,kind TEXT,status TEXT,payload TEXT,PRIMARY KEY(received,category,symbol,kind))')
         self.now=T
 
@@ -27,7 +28,7 @@ class BridgeTests(unittest.TestCase):
         received=T+minute*M
         bars=[dict(time=(T+(end-1)*M).isoformat(),open=str(p),high=str(p),low=str(p),
                    close=str(p),volume=100,trading_sessions='RTH') for end,p in rows]
-        with sqlite3.connect(self.source) as db:
+        with closing(sqlite3.connect(self.source)) as db, db:
             db.execute('INSERT INTO captures VALUES (?,?,?,?,?,?)',
                        (_iso(received),'US_ETF','SPY','history',status,json.dumps({'bars':bars})))
 
@@ -88,7 +89,7 @@ class BridgeTests(unittest.TestCase):
     def test_early_close_target_not_crossed(self):
         close=datetime(2026,11,27,18,0,tzinfo=timezone.utc)
         self.now=close-M
-        with sqlite3.connect(self.source) as db:
+        with closing(sqlite3.connect(self.source)) as db, db:
             bars=[dict(time=(close-i*M).isoformat(),open=100,high=100,low=100,close=100,
                        volume=1,trading_sessions='RTH') for i in (3,2)]
             db.execute('INSERT INTO captures VALUES (?,?,?,?,?,?)',

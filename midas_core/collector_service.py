@@ -19,6 +19,8 @@ from midas_core.option_quotes import quote_status
 from midas_core.recovery_lock import exclusive_operation
 from midas_core.session_calendar import ET, session_hours
 from midas_core.telegram_alerts import TelegramAlerts
+from midas_core.collector_inventory import publish, read as read_inventory, active_markets
+from midas_core.equity_learning_sessions import equity_windows
 
 FEED = 'webull.openapi.sandbox.market-data.v3'
 BASIS = 'unadjusted_trade_price'
@@ -60,9 +62,11 @@ def session(now):
 def eligible(row, now):
     """Evidence adapter, not a substitute for a dated public-float source."""
     try:
-        if session(now)!='premarket' or not valid_symbol(row['symbol'],'US_STOCK'):
+        if not valid_symbol(row['symbol'],'US_STOCK'):
             return False
         previous=now.astimezone(ET).date()-timedelta(days=1)
+        today=session_hours(now.astimezone(ET).date())
+        if today and now>=today[1]:previous=now.astimezone(ET).date()
         while session_hours(previous) is None:
             previous-=timedelta(days=1)
         for field in ('price','previous_close','public_float'):
@@ -278,8 +282,15 @@ def rotated(store,name,symbols,maximum):
     return items
 
 
-def collect_once(store,private_path,targets_path=None,provider_factory=Provider,allow_closed=False):
+def collect_once(store,private_path,targets_path=None,provider_factory=Provider,allow_closed=False,market_config=None):
     now=utcnow(); mode=session(now)
+    inventory=read_inventory(market_config) if market_config else None
+    if inventory:
+        active=active_markets(inventory,now)
+        if active:
+            modes=[kind for m in active for kind,(start,end,_) in equity_windows(now.astimezone(ET).date(),m.get('session_policy')).items() if start<=now<end]
+            mode='regular' if 'regular' in modes else modes[0] if modes else 'finalizing'
+        else:mode='closed'
     store.prune_all(now)
     if mode=='closed' and not allow_closed: return dict(status='outside_collection_session',order_authorized=False)
     minute=store.begin(now)
@@ -288,9 +299,13 @@ def collect_once(store,private_path,targets_path=None,provider_factory=Provider,
     try:
         provider=provider_factory(Budget(store))
         targets={('US_ETF','SPY')}
+        if inventory:
+            targets.update((m['category'],m['instrument']) for m in active_markets(inventory,now))
         rows=provider.holdings()
         held,unknown=targets_from_positions(rows,_contract_id)
         targets.update(held)
+        if market_config:
+            inventory=publish(market_config,[dict(category=c,instrument=s,session_policy=None,origin='verified_holding') for c,s in held],now)
         # Store quantities separately; never retain account IDs or balance data.
         with closing(sqlite3.connect(private_path)) as db,db:
             db.execute('PRAGMA secure_delete=ON')
@@ -313,19 +328,26 @@ def collect_once(store,private_path,targets_path=None,provider_factory=Provider,
             if not isinstance(incoming,list) or len(incoming)>200:raise ValueError('Unbounded eligibility inventory')
             accepted=[r for r in incoming if eligible(r,now)]
             targets.update(('US_STOCK',r['symbol']) for r in accepted)
+            if market_config:
+                inventory=publish(market_config,[dict(category='US_STOCK',instrument=r['symbol'],
+                    session_policy=r.get('verified_session_policy'),news_aliases=r.get('verified_news_aliases',[]),
+                    origin='qualified_FMP',eligibility=r) for r in accepted],now)
             store.record(utcnow(),'US_STOCK','PREMARKET','eligibility','evaluated',
                          dict(accepted=accepted,rejected=len(incoming)-len(accepted)))
             report['eligible_candidates']=len(accepted)
         else:report['eligibility_gap']='dated_public_float_and_prior_close_evidence_unavailable'
-        if mode=='premarket':
+        if mode in ('premarket','regular','afterhours'):
             try:
                 ranking=provider.call('premarket discovery',provider.screener.list_gainers_losers,
-                    rank_type='PRE_MARKET',category='US_STOCK',sort_by='CHANGE_RATIO',direction='DESC')
+                    rank_type={'premarket':'PRE_MARKET','regular':'DAY_1','afterhours':'AFTER_MARKET'}[mode],category='US_STOCK',sort_by='CHANGE_RATIO',direction='DESC')
                 if not isinstance(ranking,list):raise ValueError('Scanner response')
                 store.record(utcnow(),'US_STOCK','PREMARKET','discovery','eligibility_unverified',
                     {'provider':FEED,'rows':[{k:r.get(k) for k in ('symbol','instrument_id','price','pre_close','last_trade_time','change_ratio')} for r in ranking[:200]],
                      'missing':['public_float','public_float_asof','previous_close_date','input_availability']})
             except Exception as exc:report['errors'].append('scanner_'+type(exc).__name__)
+        if inventory and not allow_closed:
+            supported={(m['category'],m['instrument']) for m in active_markets(inventory,now)}
+            targets={item for item in targets if item in supported or item[0]=='US_OPTION' and mode in ('regular','finalizing')}
         for category in ('US_ETF','US_STOCK','US_OPTION'):
             universe=sorted(s for c,s in targets if c==category)
             # Fair rotation within the existing request allowance, with explicit gaps.
@@ -336,7 +358,7 @@ def collect_once(store,private_path,targets_path=None,provider_factory=Provider,
             for batch in batches(selected):
                 try:
                     method=provider.options.get_option_snapshot if category=='US_OPTION' else provider.market.get_snapshot
-                    kwargs={'extend_hour_required':True} if mode=='premarket' and category!='US_OPTION' else {}
+                    kwargs={'extend_hour_required':True} if mode in ('premarket','afterhours') and category!='US_OPTION' else {}
                     raw=provider.call('snapshot',method,','.join(batch),category,**kwargs)
                     if not isinstance(raw,list):raise ValueError('Snapshot response')
                     seen=set()
@@ -363,7 +385,8 @@ def collect_once(store,private_path,targets_path=None,provider_factory=Provider,
             for batch in batches(selected):
                 try:
                     method=provider.options.get_option_history_bars if category=='US_OPTION' else provider.market.get_batch_history_bar
-                    raw=provider.call('minute history',method,batch,category,'M1',count='200')
+                    kwargs={'trading_sessions':['PRE','RTH','ATH']} if category!='US_OPTION' else {}
+                    raw=provider.call('minute history',method,batch,category,'M1',count='200',**kwargs)
                     groups=raw.get('result') if isinstance(raw,dict) else raw
                     if not isinstance(groups,list):raise ValueError('History envelope')
                     seen=set()
@@ -384,19 +407,31 @@ def collect_once(store,private_path,targets_path=None,provider_factory=Provider,
     return report
 
 
-def learning_tick(database,ledger):
+def learning_tick(database,ledger,market_config=None,news_journal=None):
     from midas_core.market_learning_bridge import MarketLearningBridge
     from midas_core.prospective_outcome_ledger import ProspectiveLedger
-    with ProspectiveLedger(ledger,provenance='forward_observation') as book:
-        with MarketLearningBridge(database,book,verified_feed=FEED,price_basis=BASIS,bar_time='start',
-                                  candidates=((0,5,1),(1,5,1))) as bridge:
-            return bridge.tick()
+    from midas_core.ben_news_learning import NewsEvidence
+    from contextlib import ExitStack
+    with ProspectiveLedger(ledger,provenance='forward_observation') as book, ExitStack() as stack:
+        news=stack.enter_context(NewsEvidence(news_journal,book)) if news_journal else None
+        if news:
+            news.prune(utcnow());news.ingest(utcnow())
+        markets=read_inventory(market_config)['markets'] if market_config else [dict(category='US_ETF',instrument='SPY')]
+        results=[]
+        for market in markets:
+            with MarketLearningBridge(database,book,verified_feed=FEED,price_basis=BASIS,bar_time='start',
+                    candidates=((0,5,1),(1,5,1)),instrument=market['instrument'],category=market['category'],
+                    session_policy=market.get('session_policy'),news=news) as bridge:
+                results.append(bridge.tick())
+        return results
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory',type=Path,default=Path('C:/Dev/midas_data'))
     parser.add_argument('--targets',type=Path)
+    parser.add_argument('--market-config',type=Path)
+    parser.add_argument('--verified-news-journal',type=Path)
     parser.add_argument('--learn',action='store_true',help='Run integrated SPY bridge after committed collection')
     parser.add_argument('--alert-test',action='store_true')
     parser.add_argument('--probe',action='store_true',help='One authorized read-only diagnostic outside session; never implies fresh quotes')
@@ -414,9 +449,9 @@ def main():
                     report={'alert_delivered':alert(store,'collector_notification_test')}
                 elif store.get('paused',False):report={'status':'planned_pause'}
                 else:
-                    report=collect_once(store,args.directory/'collector-private.sqlite3',args.targets,allow_closed=args.probe)
+                    report=collect_once(store,args.directory/'collector-private.sqlite3',args.targets,allow_closed=args.probe,market_config=args.market_config)
                     if args.learn:
-                        try:report['learning']=learning_tick(database,args.directory/'spy-learning.sqlite3')
+                        try:report['learning']=learning_tick(database,args.directory/'spy-learning.sqlite3',args.market_config,args.verified_news_journal)
                         except Exception as exc:
                             report['learning_error']=type(exc).__name__
                             report['learning_alert_delivered']=alert(store,'learning_bridge_failure')

@@ -10,6 +10,7 @@ from midas_core.collector_service import Store, Budget, eligible, session, alert
 from midas_core.recovery_lock import exclusive_operation
 from midas_core.market_learning_bridge import MarketLearningBridge
 from midas_core.prospective_outcome_ledger import ProspectiveLedger
+from midas_core.collector_inventory import publish,active_markets,final_close,read
 
 NOW=datetime(2026,12,21,15,0,5,tzinfo=timezone.utc)
 
@@ -103,6 +104,33 @@ class CollectorServiceTests(unittest.TestCase):
                 self.assertEqual(report['captures'],1)
                 with self.assertRaises(sqlite3.OperationalError):bridge.source.execute('DELETE FROM captures')
                 self.assertEqual(bridge.tick()['captures'],0)
+
+    def test_inventory_retains_candidate_and_independent_sessions(self):
+        path=Path(self.tmp.name)/'inventory.json'
+        spy=dict(category='US_ETF',instrument='SPY',session_policy={'premarket_open':'04:00','premarket_codes':[None,'PRE'],
+                 'afterhours_close':'20:00','afterhours_codes':[None,'ATH']})
+        candidate=dict(category='US_STOCK',instrument='ABC',session_policy=None)
+        publish(path,[spy,candidate],NOW)
+        publish(path,[spy],NOW+timedelta(days=1))
+        data=read(path)
+        self.assertEqual(len(data['markets']),2)
+        self.assertEqual([m['instrument'] for m in active_markets(data,NOW.replace(hour=11))],['SPY'])
+        self.assertEqual(final_close(data,NOW.date()).hour,1)
+        early=datetime(2026,11,27,19,tzinfo=timezone.utc)
+        self.assertEqual(active_markets(data,early),[])
+
+    def test_interruption_gap_tracking(self):
+        self.store.begin(NOW)
+        self.store.begin(NOW+timedelta(minutes=3))
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM collection_gaps').fetchone()[0],2)
+        self.assertEqual(self.store.db.execute('SELECT status FROM collector_cycles ORDER BY minute LIMIT 1').fetchone()[0],'interrupted')
+
+    def test_afterhours_uses_latest_completed_regular_close(self):
+        row,now=self.candidate();now=now.replace(hour=22)
+        for k in ('price_at','public_float_asof','price_available_at','previous_close_available_at','public_float_available_at'):row[k]=now.isoformat()
+        self.assertFalse(eligible(row,now))
+        row['previous_close_date']='2026-12-21'
+        self.assertTrue(eligible(row,now))
 
 
 if __name__=='__main__':unittest.main()
