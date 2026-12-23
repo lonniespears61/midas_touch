@@ -28,6 +28,9 @@ import re
 
 MINUTE = timedelta(minutes=1)
 DEFAULT_CANDIDATES = ((0,5,15),(1,5,15))
+# Owner-approved research windows; opt in after local resource/coverage verification.
+ADAPTIVE_CANDIDATES = tuple((lookback,window,15) for window in (5,10,20,60,90)
+                            for lookback in (0,1))
 
 
 @lru_cache(maxsize=1)
@@ -251,6 +254,7 @@ class MarketLearningBridge:
             return 0,0
         bounds=equity_windows(end.astimezone(ET).date(),self.policy)[ref.session_kind]
         issued,warmup=0,0
+        cohorts={}
         for lookback,window,horizon in self.candidates:
             if end+horizon*MINUTE>utc(bounds[1]):
                 continue
@@ -266,22 +270,25 @@ class MarketLearningBridge:
             key=LearningKey(self.instrument,self.feed,self.basis,ref.session_kind,
                             f'lookback={lookback};window={window};session_gap.v1:{pattern}',
                             horizon,window)
-            # A subsequent history response can repeat this completed close
-            # with a later receipt. Do not replace the original forecast.
+            cohorts.setdefault(horizon,[]).append(key)
+        for horizon,keys in cohorts.items():
+            # One evidence cursor and decision clock per comparable horizon.
             existing=self.ledger.db.execute("""
                 SELECT payload FROM forecasts WHERE market=? AND session=? AND target_at=?
                 """,(self._market(ref.session_kind),session,_iso(end+horizon*MINUTE)))
-            matches=[json.loads(row[0]) for row in existing]
-            match=next((f for f in matches if f['key']==asdict(key)),None)
-            if match:
-                if match['reference']['price']!=ref.price:
-                    raise ValueError('Collector reference correction; reconcile')
+            matches={_json(f['key']):f for f in (json.loads(row[0]) for row in existing)}
+            found=[matches[_json(asdict(k))] for k in keys if _json(asdict(k)) in matches]
+            if any(f['reference']['price']!=ref.price for f in found):
+                raise ValueError('Collector reference correction; reconcile')
+            if found:
+                # Never supplement an earlier cohort with later information,
+                # even when a repeated capture now supplies missing context.
                 continue
             if utc(self.ledger.clock())>=end+horizon*MINUTE:
                 continue
-            result=self.learning.issue(key,ref)
+            result=self.learning.issue_many(keys,ref)
             if result['status']=='issued':
-                issued+=1
+                issued+=len(result['forecasts'])
             elif result['status']=='catching_up':
                 break
         return issued,warmup
@@ -350,7 +357,10 @@ def main():
                         help='Independently verified actual data source and version; sandbox is not automatically market data')
     parser.add_argument('--price-basis',required=True)
     parser.add_argument('--bar-time',choices=('start','end'),required=True)
-    parser.add_argument('--candidate',action='append',help='lookback,window_sessions,horizon_minutes')
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument('--candidate',action='append',help='lookback,window_sessions,horizon_minutes')
+    group.add_argument('--adaptive-candidates',action='store_true',
+                       help='Compare pooled and one-move profiles at 5/10/20/60/90 sessions')
     parser.add_argument('--market-config',type=Path,
                         help='Verified collector equity inventory and supported session policy JSON')
     parser.add_argument('--verified-news-journal',type=Path,
@@ -358,7 +368,9 @@ def main():
     parser.add_argument('--news-horizon',type=int,default=15)
     parser.add_argument('--run',action='store_true',help='Foreground read-only local polling; no broker calls')
     args=parser.parse_args()
-    candidates=tuple(tuple(map(int,c.split(','))) for c in args.candidate) if args.candidate else DEFAULT_CANDIDATES
+    candidates=(ADAPTIVE_CANDIDATES if args.adaptive_candidates else
+                tuple(tuple(map(int,c.split(','))) for c in args.candidate) if args.candidate
+                else DEFAULT_CANDIDATES)
     if args.collector.resolve()==args.ledger.resolve():
         parser.error('Collector and learning databases must be separate')
     with ProspectiveLedger(args.ledger,provenance='forward_observation') as ledger:
