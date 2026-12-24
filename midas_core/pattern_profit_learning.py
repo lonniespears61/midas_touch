@@ -1,0 +1,454 @@
+"""Durable conditional entry/exit profit learning in the existing Pi/Ben ledger.
+
+Variable-duration prospective quote experiments, not simulated broker orders.
+One open episode per exact market and pattern; one hold sample per episode
+and conditional profile. All input scopes/feature derivations are independently
+verified by the caller. Unknown news coverage is not a no-event observation.
+"""
+from dataclasses import dataclass
+from datetime import datetime,timedelta
+from decimal import Decimal
+import json
+from types import SimpleNamespace
+
+from midas_core.trade_opportunity import VerifiedQuote,CostEstimate,FRESH,_id
+from midas_core.trade_pattern_research import Pattern,movement,MAX_PATTERN
+from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso,_json
+from midas_core.probability_learning import outcome_contribution
+from midas_core.market_learning_bridge import current_session
+from midas_core.market_archive import cutoff
+from midas_core.pythagoras import utc
+
+VERSION="conditional-pattern-profit.v1"
+MAX_PROFILES=64
+MAX_HISTORY=MAX_PATTERN+1
+MAX_SAMPLES=10000
+LABELS=("profit","loss","flat")
+
+
+def _label(x):
+    return isinstance(x,str) and 0<len(x.strip())<=128
+
+
+def _market(q):
+    return _json([q.contract.instrument,q.feed,q.session_kind,
+                  _iso(q.session_start),_iso(q.session_end)])
+
+
+def _instant(x):
+    return utc(datetime.fromisoformat(x))
+
+
+def _prices(record):
+    return SimpleNamespace(bid=Decimal(record["bid"]),ask=Decimal(record["ask"]))
+
+
+def _net(episode, bid):
+    return (Decimal(bid)-Decimal(episode["entry"]["ask"]))*episode["factor"]-Decimal(episode["costs"]["estimated_total"])
+
+
+def _distribution(values):
+    counts=[0,0,0]
+    total=Decimal(0)
+    for value in values:
+        direction,_=outcome_contribution(value)
+        counts[direction]+=1
+        total+=Decimal(value)
+    n=len(values)
+    return dict(counts=dict(zip(LABELS,counts)),
+                probabilities={label:str(Decimal(c)/n) if n else None
+                               for label,c in zip(LABELS,counts)},
+                expected_net=str(total/n) if n else None)
+
+
+@dataclass(frozen=True)
+class Conditions:
+    """Verified point-in-time market feature state, not unverified weights.
+
+    The adapter owns verification of feature meaning and completeness, e.g.
+    a frozen magnitude/volume/spread classification. Evidence IDs establish
+    lineage; only version and categorical labels define the learning profile.
+    """
+    version:str
+    labels:tuple
+    evidence_ids:tuple
+    reference_id:str
+    available_at:datetime
+
+    def record(self,reference,now):
+        if (not _label(self.version) or self.reference_id!=reference.evidence_id
+                or not isinstance(self.labels,tuple) or not 1<=len(self.labels)<=16
+                or any(not isinstance(x,tuple) or len(x)!=2 or not all(_label(v) for v in x)
+                       for x in self.labels)
+                or len({k for k,v in self.labels})!=len(self.labels)
+                or not isinstance(self.evidence_ids,tuple) or not 1<=len(self.evidence_ids)<=256
+                or any(not _label(x) for x in self.evidence_ids)
+                or len(set(self.evidence_ids))!=len(self.evidence_ids)
+                or not reference.available_at<=utc(self.available_at)<=now):
+            raise ValueError("Incomplete or future market context")
+        return dict(version=self.version,labels=dict(self.labels),evidence_ids=list(self.evidence_ids),
+                    reference_id=self.reference_id,available_at=_iso(self.available_at))
+
+
+class PatternProfitLearning:
+    """Use the current learning database and monotonic clock, not a new archive.
+
+    Each pattern forecast is frozen before subsequent observations. The
+    ordered authorized quote consumer must deliver all eligible observations
+    or explicitly resolve a gap; this class cannot authenticate completeness.
+    No historical forecast backfill, candidate ranking or strategy promotion.
+    """
+    def __init__(self,ledger):
+        if not isinstance(ledger,ProspectiveLedger):
+            raise ValueError("Existing prospective ledger required")
+        self.ledger,self.db=ledger,ledger.db
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS pattern_episodes(
+                id TEXT PRIMARY KEY, market TEXT NOT NULL, pattern TEXT NOT NULL,
+                session INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+                status TEXT NOT NULL,payload TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS pattern_active
+                ON pattern_episodes(market,pattern,status);
+            CREATE INDEX IF NOT EXISTS pattern_retention ON pattern_episodes(recorded_at);
+            CREATE TABLE IF NOT EXISTS pattern_forecasts(
+                id TEXT PRIMARY KEY,episode_id TEXT NOT NULL REFERENCES pattern_episodes(id) ON DELETE CASCADE,
+                profile TEXT NOT NULL,session INTEGER NOT NULL,recorded_at TEXT NOT NULL,
+                payload TEXT NOT NULL,UNIQUE(episode_id,profile));
+            CREATE INDEX IF NOT EXISTS pattern_profile ON pattern_forecasts(profile,session,recorded_at);
+            CREATE TABLE IF NOT EXISTS pattern_grades(
+                forecast_id TEXT PRIMARY KEY REFERENCES pattern_forecasts(id) ON DELETE CASCADE,
+                evaluated_at TEXT NOT NULL,payload TEXT NOT NULL);
+        """)
+
+    def _quote(self,q):
+        if not isinstance(q,VerifiedQuote) or q.provenance!=self.ledger.provenance:
+            raise ValueError("Verified quote must match ledger provenance")
+
+    def _news(self,context,reference,start,now):
+        # Same existing Cronkite ingested evidence semantics as matched news
+        # experiment; coverage itself is established by the external verifier.
+        if context is None:
+            return None
+        if not isinstance(context,dict) or not all(k in context for k in
+                ("scope","coverage_id","start","through","available_at","event_ids")):
+            raise ValueError("Incomplete verified news coverage")
+        if not _label(context["scope"]) or not _label(context["coverage_id"]):
+            raise ValueError("News coverage identity required")
+        begin,through,available=map(utc,(context["start"],context["through"],context["available_at"]))
+        ids=context["event_ids"]
+        if (not begin<=start<reference.event_at<=through<=available<=now
+                or not isinstance(ids,(list,tuple)) or len(ids)>256
+                or any(type(x) is not int or x<1 for x in ids) or len(set(ids))!=len(ids)):
+            raise ValueError("News coverage incomplete or not yet available")
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_observations'").fetchone():
+            raise ValueError("No ingested Cronkite evidence")
+        instrument=getattr(reference.contract,"underlying",reference.contract.provider_id)
+        rows=self.db.execute("""SELECT id,version,payload FROM news_observations
+            WHERE seen_at>? AND seen_at<=? AND ingested_at<=? ORDER BY id LIMIT ?""",
+            (_iso(start),_iso(through),_iso(now),MAX_SAMPLES+1)).fetchall()
+        if len(rows)>MAX_SAMPLES:
+            raise ValueError("Unbounded news context")
+        versions={}
+        for ident,version,encoded in rows:
+            item=json.loads(encoded)
+            if (item.get("source")!="manual" and item.get("clock_consistent") is True
+                    and item.get("relevance_status")=="candidate" and item.get("freshness")=="fresh"
+                    and (instrument in item.get("affected_symbols",[]) or
+                         instrument=="SPY" and instrument in item.get("scope",[]))):
+                versions.setdefault(version,ident)
+        if sorted(ids)!=sorted(versions.values()):
+            raise ValueError("News context omits or misidentifies known relevant versions")
+        return dict(scope=context["scope"],coverage_id=context["coverage_id"],
+                    start=_iso(begin),through=_iso(through),available_at=_iso(available),
+                    event_ids=sorted(ids),state="event" if ids else "covered_no_event")
+
+    def _context(self,reference,start,conditions,news,now):
+        if conditions is not None and not isinstance(conditions,Conditions):
+            raise ValueError("Verified Conditions required")
+        market=conditions.record(reference,now) if conditions else dict(version="quote-pattern-only.v1",labels={})
+        return dict(market=market,news=self._news(news,reference,start,now))
+
+    def _estimate(self,profile,session,window,minimum,now):
+        rows=self.db.execute("""SELECT f.episode_id,g.payload FROM pattern_forecasts f
+            LEFT JOIN pattern_grades g ON g.forecast_id=f.id AND g.evaluated_at<=?
+            WHERE f.profile=? AND f.session BETWEEN ? AND ? AND f.recorded_at<=?
+            ORDER BY f.recorded_at,f.id LIMIT ?""",
+            (_iso(now),profile,session-window+1,session,_iso(now),MAX_SAMPLES+1)).fetchall()
+        if len(rows)>MAX_SAMPLES:
+            return dict(status="bounded_support_exceeded",probabilities=None,expected_net=None,
+                        hold_comparison=None)
+        nets=[]; increments=[]; unknown=0; pending=0
+        for _,encoded in rows:
+            if encoded is None:
+                pending+=1
+                continue
+            grade=json.loads(encoded)
+            if grade["status"]!="resolved":
+                unknown+=1
+                continue
+            nets.append(grade["net"])
+            if grade["incremental_net"] is not None:
+                increments.append(grade["incremental_net"])
+        result=dict(status="exploratory" if len(nets)>=minimum and not unknown else
+                    ("unresolved_evidence" if unknown else "insufficient_evidence"),
+                    resolved=len(nets),unresolved=unknown,pending=pending,
+                    probabilities=None,expected_net=None,hold_comparison=None,
+                    closed_only=_distribution(nets))
+        # Pending outcomes have not matured; unknown terminal paths cannot
+        # silently vanish from the empirical probability/expectancy estimate.
+        if result["status"]=="exploratory":
+            stats=_distribution(nets)
+            result.update(probabilities=stats["probabilities"],expected_net=stats["expected_net"])
+            if len(increments)==len(nets):
+                delta=_distribution(increments)
+                result["hold_comparison"]=dict(probability_improves=delta["probabilities"]["profit"],
+                    probability_worsens=delta["probabilities"]["loss"],probability_unchanged=delta["probabilities"]["flat"],
+                    expected_incremental_net=delta["expected_net"])
+        return result
+
+    def _freeze(self,ident,episode,reference,context,stage,now):
+        feature=context["market"]
+        base=dict(version=VERSION,instrument=reference.contract.instrument,feed=reference.feed,
+                  session_kind=reference.session_kind,pattern=episode["pattern"],
+                  costs=episode["costs"],gap_seconds=episode["gap_seconds"],
+                  cutoff_offset_seconds=episode["cutoff_offset_seconds"],
+                  window=episode["window"],minimum=episode["minimum"],
+                  stage=stage,market=dict(version=feature["version"],labels=feature["labels"]))
+        exit_now=None
+        if stage=="hold":
+            exit_now=_net(episode,reference.bid)
+            base.update(exit_progress=episode["progress"],
+                        exit_now_state="profit" if exit_now>0 else "loss" if exit_now<0 else "flat")
+        variants=[dict(base,comparison="market_all")]
+        news=context["news"]
+        if news is not None:
+            variants.extend((dict(base,comparison="matched_market",news_scope=news["scope"]),
+                             dict(base,comparison="market_plus_news",news_scope=news["scope"],news_state=news["state"])))
+        result=[]
+        for variant in variants:
+            profile=_json(variant)
+            fid=_id([ident,variant])
+            old=self.db.execute("SELECT payload FROM pattern_forecasts WHERE id=?",(fid,)).fetchone()
+            if old:
+                # Count one checkpoint per episode/profile, not every tick.
+                result.append(json.loads(old[0]))
+                continue
+            estimate=self._estimate(profile,episode["session"],episode["window"],episode["minimum"],now)
+            saved=dict(forecast_id=fid,episode_id=ident,profile=variant,reference=reference.record(),
+                       recorded_at=_iso(now),context=context,estimate=estimate,
+                       exit_now_net=None if exit_now is None else str(exit_now),
+                       order_authorized=False,actual_fills=False)
+            self.db.execute("INSERT INTO pattern_forecasts VALUES(?,?,?,?,?,?)",
+                            (fid,ident,profile,episode["session"],_iso(now),_json(saved)))
+            result.append(saved)
+        return result
+
+    def issue(self,history,pattern,*,costs,max_gap,exit_cutoff,window_sessions,min_support,
+              conditions=None,news=None):
+        """Issue a candidate-specific entry forecast, even with no probability.
+
+        Research-only modeled entry at observed ask. No actual order, fill or
+        strategy selection. A single episode cannot overlap another of the same
+        exact instrument/session/entry-exit candidate.
+        """
+        if (not isinstance(pattern,Pattern) or not isinstance(costs,CostEstimate)
+                or not isinstance(history,(list,tuple)) or len(history)!=len(pattern.entry)+1
+                or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
+                or type(window_sessions) is not int or not 1<=window_sessions<=90
+                or type(min_support) is not int or not 1<=min_support<=MAX_SAMPLES):
+            raise ValueError("Bounded candidate and learning policy required")
+        for q in history:
+            self._quote(q)
+        q=history[-1]; market=_market(q)
+        if (any(_market(x)!=market for x in history)
+                or len({x.evidence_id for x in history})!=len(history)):
+            raise ValueError("Mixed or duplicate entry evidence")
+        if any(not a.available_at<b.event_at or b.event_at-a.event_at>max_gap for a,b in zip(history,history[1:])):
+            raise ValueError("Entry sequence has a gap or nonchronological quote")
+        if "".join(movement(a,b) for a,b in zip(history,history[1:]))!=pattern.entry:
+            raise ValueError("Entry pattern not observed")
+        cutoff_at=utc(exit_cutoff)
+        if not q.available_at<cutoff_at<=q.session_end:
+            raise ValueError("Verified exit cutoff required")
+        ident=_id([VERSION,market,pattern.name,_iso(q.event_at)])
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            now=self.ledger._now()
+            old=self.db.execute("SELECT payload,status FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
+            if old:
+                prior=json.loads(old[0])
+                if (prior["entry_history"]!=[x.record() for x in history] or prior["costs"]!=costs.record()
+                        or prior["gap_seconds"]!=max_gap.total_seconds() or prior["cutoff"]!=_iso(cutoff_at)
+                        or prior["window"]!=window_sessions or prior["minimum"]!=min_support):
+                    raise ValueError("Conflicting entry retry; original immutable")
+                return dict(status="already_recorded",episode_id=ident,order_authorized=False)
+            if not q.available_at<=now<=q.event_at+FRESH or now>=cutoff_at:
+                raise ValueError("Cannot issue stale or retrospective entry")
+            if min(q.bid_size,q.ask_size)<costs.quantity:
+                return dict(status="insufficient_entry_size",order_authorized=False)
+            if self.db.execute("SELECT 1 FROM pattern_episodes WHERE market=? AND pattern=? AND status IN ('open','unresolved')",
+                               (market,pattern.name)).fetchone():
+                return dict(status="prior_episode_open_or_unresolved",order_authorized=False)
+            # Exclude a new entry using pre-close movement from an earlier episode.
+            prior=self.db.execute("SELECT payload FROM pattern_episodes WHERE market=? AND pattern=? AND status='resolved' ORDER BY recorded_at DESC LIMIT 1",
+                                  (market,pattern.name)).fetchone()
+            if prior and history[0].event_at<_instant(json.loads(prior[0])["last"]["event_at"]):
+                return dict(status="overlapping_entry_sequence",order_authorized=False)
+            context=self._context(q,history[0].event_at,conditions,news,now)
+            episode=dict(pattern=pattern.name,exit_pattern=pattern.exit,entry=q.record(),
+                         entry_history=[x.record() for x in history],last=q.record(),progress="",
+                         session=current_session(q.event_at),factor=q.contract.multiplier*costs.quantity,
+                         cutoff=_iso(cutoff_at),cutoff_offset_seconds=(q.session_end-cutoff_at).total_seconds(),
+                         gap_seconds=max_gap.total_seconds(),costs=costs.record(),window=window_sessions,
+                         minimum=min_support,recorded_at=_iso(now),observations=0)
+            self.db.execute("INSERT INTO pattern_episodes VALUES(?,?,?,?,?,?,?)",
+                            (ident,market,pattern.name,episode["session"],_iso(now),"open",_json(episode)))
+            forecasts=self._freeze(ident,episode,q,context,"entry",now)
+            return dict(status="issued",episode_id=ident,forecasts=forecasts,order_authorized=False)
+
+    def hold(self,ident,reference,*,conditions=None,news=None):
+        """Freeze hold-versus-exit-now comparison at an observed open episode.
+
+        One checkpoint per conditional profile per episode. Same-condition
+        repeats return the original forecast; distinct observed conditions
+        can create new checkpoints. Compare future rule exit to immediate bid.
+        """
+        self._quote(reference)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            now=self.ledger._now()
+            row=self.db.execute("SELECT market,status,payload FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
+            if not row or row[0]!=_market(reference) or row[1]!="open":
+                raise ValueError("Expected matching open research episode")
+            ep=json.loads(row[2])
+            if (reference.record()!=ep["last"] or ep["observations"]<1
+                    or not reference.available_at<=now<=reference.event_at+FRESH
+                    or now>=_instant(ep["cutoff"])):
+                raise ValueError("Hold forecast requires latest fresh continuation")
+            if reference.bid_size<ep["costs"]["quantity"]:
+                return dict(status="exit_now_size_unverified",order_authorized=False)
+            context=self._context(reference,_instant(ep["entry"]["event_at"]),conditions,news,now)
+            count=self.db.execute("SELECT count(*) FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchone()[0]
+            if count>MAX_PROFILES-3:
+                return dict(status="bounded_checkpoint_limit",order_authorized=False)
+            return dict(status="hold_comparison",episode_id=ident,
+                        forecasts=self._freeze(ident,ep,reference,context,"hold",now),order_authorized=False)
+
+    def _finish(self,ident,ep,now,status,reason,exit_quote=None):
+        net=_net(ep,exit_quote.bid) if status=="resolved" else None
+        exit_record=exit_quote.record() if exit_quote else None
+        ep["terminal"]=dict(status=status,reason=reason,exit=exit_record,
+                            net=None if net is None else str(net),evaluated_at=_iso(now))
+        self.db.execute("UPDATE pattern_episodes SET status=?,payload=? WHERE id=?",
+                        (status,_json(ep),ident))
+        for fid,encoded in self.db.execute("SELECT id,payload FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchall():
+            f=json.loads(encoded); valid=status=="resolved" and exit_quote.event_at>_instant(f["recorded_at"])
+            observed=net if valid else None
+            delta=observed-Decimal(f["exit_now_net"]) if valid and f["exit_now_net"] is not None else None
+            probs=f["estimate"]["probabilities"]
+            brier=None
+            if valid and probs is not None:
+                label=LABELS[outcome_contribution(observed)[0]]
+                brier=str(sum((Decimal(p)-int(k==label))**2 for k,p in probs.items()))
+            comparison=f["estimate"]["hold_comparison"]
+            hold_brier=None
+            if delta is not None and comparison is not None:
+                p=Decimal(comparison["probability_improves"])
+                hold_brier=str((p-int(delta>0))**2)
+            grade=dict(status="resolved" if valid else "unresolved",
+                       reason=reason if not valid else "first_exit_pattern",
+                       net=None if observed is None else str(observed),
+                       incremental_net=None if delta is None else str(delta),
+                       brier=brier,hold_improvement_brier=hold_brier,
+                       holding_seconds=(exit_quote.available_at-_instant(ep["entry"]["available_at"])).total_seconds() if valid else None,
+                       exit=exit_record,actual_fills=False,order_authorized=False)
+            self.db.execute("INSERT INTO pattern_grades VALUES(?,?,?)",(fid,_iso(now),_json(grade)))
+
+    def observe(self,q):
+        """Consume next verified quote, including after abstentions.
+
+        Caller supplies the full ordered eligible stream; no future or
+        retrospective issuance. Late receipts may grade a frozen forecast.
+        """
+        self._quote(q)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            now=self.ledger._now()
+            if q.available_at>now:
+                raise ValueError("Future quote")
+            result=[]
+            rows=self.db.execute("SELECT id,payload FROM pattern_episodes WHERE market=? AND status='open' ORDER BY id LIMIT ?",
+                                 (_market(q),MAX_PROFILES+1)).fetchall()
+            if len(rows)>MAX_PROFILES:
+                raise ValueError("Unbounded active candidate set")
+            for ident,encoded in rows:
+                ep=json.loads(encoded); prev=ep["last"]
+                if q.record()==prev:
+                    continue
+                if q.event_at<=_instant(prev["event_at"]) or q.available_at<=_instant(prev["available_at"]):
+                    raise ValueError("Conflicting or out-of-order quote; reconcile stream")
+                reason=None
+                if q.event_at<=_instant(ep["recorded_at"]):
+                    reason="precommit_observation"
+                elif q.available_at>=_instant(ep["cutoff"]):
+                    reason="exit_cutoff_reached"
+                elif (q.event_at<=_instant(prev["available_at"]) or
+                      (q.event_at-_instant(prev["event_at"])).total_seconds()>ep["gap_seconds"]):
+                    reason="gap_while_open"
+                if reason:
+                    self._finish(ident,ep,now,"unresolved",reason)
+                    result.append(dict(episode_id=ident,status="unresolved",reason=reason))
+                    continue
+                ep["progress"]=(ep["progress"]+movement(_prices(prev),q))[-MAX_PATTERN:]
+                ep["last"]=q.record()
+                ep["observations"]+=1
+                if ep["progress"].endswith(ep["exit_pattern"]):
+                    if q.bid_size<ep["costs"]["quantity"]:
+                        self._finish(ident,ep,now,"unresolved","insufficient_exit_size",q)
+                        result.append(dict(episode_id=ident,status="unresolved",reason="insufficient_exit_size"))
+                    else:
+                        self._finish(ident,ep,now,"resolved","first_exit_pattern",q)
+                        result.append(dict(episode_id=ident,status="resolved"))
+                else:
+                    self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
+                    result.append(dict(episode_id=ident,status="open"))
+            return result
+
+    def expire(self,ident,*,coverage_id,through):
+        """Close a research outcome as unknown after verified stream coverage.
+        Not an execution or a claim that a real position was closed.
+        """
+        if not _label(coverage_id):
+            raise ValueError("Verified stream coverage reference required")
+        through=utc(through)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            now=self.ledger._now()
+            row=self.db.execute("SELECT status,payload FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
+            if not row:
+                raise ValueError("Unknown episode")
+            if row[0]!="open":
+                return row[0]
+            ep=json.loads(row[1])
+            if not _instant(ep["cutoff"])<=through<=now:
+                raise ValueError("Expiry not yet covered")
+            ep["coverage_end"]=dict(id=coverage_id,through=_iso(through))
+            self._finish(ident,ep,now,"unresolved","no_observed_exit_before_cutoff")
+            return "unresolved"
+
+    def report(self,ident):
+        row=self.db.execute("SELECT status,payload FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
+        if not row:
+            raise ValueError("Unknown episode")
+        forecasts=[dict(forecast=json.loads(f),grade=json.loads(g) if g else None)
+                   for f,g in self.db.execute("""SELECT f.payload,g.payload FROM pattern_forecasts f
+                      LEFT JOIN pattern_grades g ON g.forecast_id=f.id WHERE f.episode_id=? ORDER BY f.recorded_at,f.id""",(ident,))]
+        return dict(episode_id=ident,status=row[0],episode=json.loads(row[1]),forecasts=forecasts,
+                    independent_validation=False,method_selected=False,actual_fills=False,order_authorized=False)
+
+    def prune(self):
+        """Use existing six-calendar-month retention; never modify raw source."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            now=self.ledger._now()
+            return self.db.execute("DELETE FROM pattern_episodes WHERE recorded_at<?",(cutoff(now),)).rowcount
