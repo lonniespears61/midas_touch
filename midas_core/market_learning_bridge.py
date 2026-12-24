@@ -366,6 +366,8 @@ def main():
     parser.add_argument('--verified-news-journal',type=Path,
                         help='Existing authorized Cronkite SQLite observation journal, verified locally')
     parser.add_argument('--news-horizon',type=int,default=15)
+    parser.add_argument('--pattern-config',type=Path,
+                        help='Explicit independently verified observation-only pattern session manifest')
     parser.add_argument('--run',action='store_true',help='Foreground read-only local polling; no broker calls')
     args=parser.parse_args()
     candidates=(ADAPTIVE_CANDIDATES if args.adaptive_candidates else
@@ -378,6 +380,11 @@ def main():
             news=stack.enter_context(NewsEvidence(args.verified_news_journal,ledger,horizon=args.news_horizon)) if args.verified_news_journal else None
             streams={}
             last_prune=None
+            pattern_service=None
+            if args.pattern_config is not None:
+                # Lazy import avoids the existing session-clock dependency cycle.
+                from midas_core.pattern_learning_service import PatternLearningService
+                pattern_service=PatternLearningService(ledger,args.collector,args.pattern_config)
             while True:
                 if news:
                     now=utc(ledger.clock())
@@ -385,6 +392,11 @@ def main():
                         news.prune(now)
                         last_prune=now.date()
                     news.ingest(now)
+                if pattern_service is not None:
+                    # No verified source-coverage or feature classifier is
+                    # installed implicitly. Existing news ingestion continues;
+                    # until the coverage adapter is verified, learn market-only.
+                    print(json.dumps(pattern_service.tick()),flush=True)
                 if args.market_config:
                     config=json.loads(args.market_config.read_text(encoding='utf-8'))
                     markets=config['markets']
