@@ -1,5 +1,6 @@
 """Paper-entry suspension ledger; closing existing positions remains permitted."""
 import sqlite3
+from contextlib import closing
 from datetime import timedelta
 from midas_core.session_calendar import ET, session_hours
 
@@ -7,7 +8,7 @@ class AnomalySuspension:
     def __init__(self, database_path, *, verify_owner=None):
         self.database_path = database_path
         self.verify_owner = verify_owner
-        with sqlite3.connect(database_path) as db:
+        with closing(sqlite3.connect(database_path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS warren_anomalies (event_id TEXT PRIMARY KEY, observed TEXT NOT NULL, through_day TEXT NOT NULL, manual INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS warren_releases (event_id TEXT PRIMARY KEY, authorization TEXT NOT NULL, released TEXT NOT NULL)")
 
@@ -23,7 +24,7 @@ class AnomalySuspension:
         if not isinstance(event_id, str) or not event_id.strip() or type(pattern_identified) is not bool:
             raise ValueError("Valid anomaly identity and pattern evidence required")
         day = self._day(now)
-        with sqlite3.connect(self.database_path) as db:
+        with closing(sqlite3.connect(self.database_path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM warren_anomalies WHERE event_id=?", (event_id,)).fetchone():
                 return
@@ -43,7 +44,7 @@ class AnomalySuspension:
             raise ValueError("Recorded owner authorization required")
         if self.verify_owner is None or self.verify_owner(event_id, authorization) is not True:
             raise PermissionError("Authenticated owner authorization required")
-        with sqlite3.connect(self.database_path) as db:
+        with closing(sqlite3.connect(self.database_path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             latest = db.execute("SELECT rowid,event_id FROM warren_anomalies ORDER BY rowid DESC LIMIT 1").fetchone()
             if latest is None or latest[1] != event_id:
@@ -57,7 +58,7 @@ class AnomalySuspension:
 
     def entry_block_reason(self, now):
         day = self._day(now).isoformat()
-        with sqlite3.connect(self.database_path) as db:
+        with closing(sqlite3.connect(self.database_path)) as db, db:
             if db.execute("SELECT 1 FROM warren_anomalies a WHERE manual=1 AND NOT EXISTS (SELECT 1 FROM warren_releases r WHERE r.event_id=a.event_id)").fetchone():
                 return "manual_anomaly_authorization_required"
             if db.execute("SELECT 1 FROM warren_anomalies WHERE through_day>=? AND rowid > COALESCE((SELECT MAX(through_row) FROM warren_resets),0)", (day,)).fetchone():
