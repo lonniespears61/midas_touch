@@ -167,8 +167,8 @@ class PatternProfitLearning:
         begin,through,available=map(utc,(context["start"],context["through"],context["available_at"]))
         ids=context["event_ids"]
         if (not begin<=start<reference.event_at<=through<=available<=now
-                or not isinstance(ids,(list,tuple)) or len(ids)>256
-                or any(type(x) is not int or x<1 for x in ids) or len(set(ids))!=len(ids)):
+                or (ids is not None and (not isinstance(ids,(list,tuple)) or len(ids)>256
+                    or any(type(x) is not int or x<1 for x in ids) or len(set(ids))!=len(ids)))):
             raise ValueError("News coverage incomplete or not yet available")
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_observations'").fetchone():
             raise ValueError("No ingested Cronkite evidence")
@@ -186,7 +186,12 @@ class PatternProfitLearning:
                     and (instrument in item.get("affected_symbols",[]) or
                          instrument=="SPY" and instrument in item.get("scope",[]))):
                 versions.setdefault(version,ident)
-        if sorted(ids)!=sorted(versions.values()):
+        # A trusted coverage adapter may request canonical IDs directly
+        # from the existing ingested journal. None is not unknown coverage:
+        # the explicit scope, interval and availability checks above apply.
+        if ids is None:
+            ids=sorted(versions.values())
+        if len(ids)>256 or sorted(ids)!=sorted(versions.values()):
             raise ValueError("News context omits or misidentifies known relevant versions")
         return dict(scope=context["scope"],coverage_id=context["coverage_id"],
                     start=_iso(begin),through=_iso(through),available_at=_iso(available),
