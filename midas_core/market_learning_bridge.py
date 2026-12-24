@@ -242,7 +242,7 @@ class MarketLearningBridge:
                 """,(market,ordinal,min(stamps),max(stamps))).fetchall()
             for (target,) in targets:
                 if target in stamps:
-                    graded+=len(self.ledger.accept(stamps[target]))
+                    graded+=len(self.ledger.accept(stamps[target],keep_first_on_price_revision=True))
         return graded
 
     def _issue(self,bars,now,session):
@@ -324,7 +324,7 @@ class MarketLearningBridge:
                     self._remember_windows(day)
                 graded+=self._accept_targets(latest)
                 if self.news:
-                    news_completed+=self.news.observe(latest,utc(self.ledger.clock()))
+                    news_completed+=self.news.observe(latest,utc(self.ledger.clock()),keep_first_on_price_revision=True)
             else:
                 # Failed collection is not an observation.
                 latest={}
