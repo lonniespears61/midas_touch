@@ -2,6 +2,7 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 
@@ -21,9 +22,9 @@ class NewsTests(unittest.TestCase):
         self.market=Path(self.tmp.name)/'market.sqlite3'
         self.dest=Path(self.tmp.name)/'learn.sqlite3'
         self.now=T
-        with sqlite3.connect(self.news) as db:
+        with closing(sqlite3.connect(self.news)) as db, db:
             db.execute('CREATE TABLE observations(id INTEGER PRIMARY KEY,story TEXT,source TEXT,identity TEXT,fingerprint TEXT,observed_at TEXT,payload TEXT)')
-        with sqlite3.connect(self.market) as db:
+        with closing(sqlite3.connect(self.market)) as db, db:
             db.execute('CREATE TABLE captures(received TEXT,category TEXT,symbol TEXT,kind TEXT,status TEXT,payload TEXT,PRIMARY KEY(received,category,symbol,kind))')
 
     def story(self,*,seen=None,title='Example release',status='reported',source='fixture',story='A',**changes):
@@ -32,13 +33,13 @@ class NewsTests(unittest.TestCase):
                   freshness_status='fresh',affected_symbols=['SPY'],scope=['SPY'],
                   published_at=_iso(seen-M))
         item.update(changes)
-        with sqlite3.connect(self.news) as db:
+        with closing(sqlite3.connect(self.news)) as db, db:
             db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
                 (story,source,'https://example.invalid/article','fixture-hash',_iso(seen),json.dumps(item)))
 
     def capture(self,rows):
         bars=[dict(time=(at-M).isoformat(),open=p,high=p,low=p,close=p,volume=1,trading_sessions='RTH') for at,p in rows]
-        with sqlite3.connect(self.market) as db:
+        with closing(sqlite3.connect(self.market)) as db, db:
             db.execute('INSERT INTO captures VALUES(?,?,?,?,?,?)',(_iso(self.now),'US_ETF','SPY','history',
                         'received_unverified',json.dumps({'bars':bars})))
 
