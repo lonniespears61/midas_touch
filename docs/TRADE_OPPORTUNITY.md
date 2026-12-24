@@ -207,6 +207,69 @@ Exact same-day contract support may remain sparse; do not fabricate support
 or use reserved outcomes. Ben/Jimmy reporting integration and reconciliation
 of actual paper fills remain separate acceptance work.
 
+## Connected prospective learning cycle
+
+`midas_core.pattern_learning_cycle.PatternLearningCycle` connects the
+existing collector's indexed snapshot captures to the integrated
+PatternProfitLearning implementation in the existing ProspectiveLedger.
+It is a bounded tick interface for the existing continuous observation
+service, not a new collector, scheduled task or trading runtime.
+
+The deployment owner supplies one independently verified SnapshotScope,
+session kind/start, verified exit cutoff, explicit candidate pattern list,
+quantity and costs, observation continuity bound, learning window and minimum
+support. Configuration is immutable for that instrument/session stream.
+No defaults select a production strategy. The caller schedules ticks only
+for authorized development/forward research scopes. The cycle reads the
+collector in read-only SQLite mode with its market cursor index and requires
+append-only unique receipt keys committed in receipt order. This upstream
+assumption, data-source identity and actual units must be confirmed locally.
+
+Each bounded tick consumes the next stored receipts, normalizes them using
+the existing quote verifier, and records a durable evidence disposition in
+the same ledger transaction as the receipt cursor, pattern history,
+forecasts and grades. It grades earlier open research episodes using
+successive eligible quotes, then issues entry forecasts for matching
+candidate patterns and hold checkpoints for still-open episodes only at the
+fresh final eligible capture, with no backlog beyond the batch. Catch-up,
+stale quotes, missing patterns and insufficient size do not create
+retrospective forecasts. Repeated events cannot multiply samples; conflicting,
+out-of-order or ineligible captures interrupt affected research paths as
+unresolved, not as presumed closed trades. Later eligible observations
+continue through the stream. A session ending with an open path is recorded
+as unresolved without claiming verified coverage. A failed transaction
+cannot advance the cursor past uncommitted learning or grading.
+
+Market feature context can be supplied by the independently verified
+Conditions callback. News context is consumed from the existing ingested
+Cronkite `news_observations` table using a trusted, bounded read-only
+coverage callback for each decision interval. When coverage is verified,
+canonical relevant story-version IDs are derived from the existing evidence
+and a matched market baseline and news-conditioned forecast are frozen
+together. When coverage is unknown, the market path still runs and the gap
+is recorded. No absence of stories is treated as a verified no-event
+interval. Adapter failures roll back the batch for explicit recovery;
+do not substitute guessed coverage or weights. No duplicate news poller
+or news archive. Existing Cronkite ingestion remains responsible for
+all-story dispositions.
+
+The cycle retains per-capture disposition, forecast status and outcome
+references, including no-entry observations, and reuses the six-calendar-month
+prune operation for its own derived state and pattern evidence. The local
+service must schedule pruning, supply real verified scopes and context,
+maintain source-health and single-consumer ownership, and report coverage
+and failures through existing Ben/Jimmy and immediate critical alerts.
+Unknown/unadmitted instruments and other market/news fields must continue
+through their existing learning paths; this scoped snapshot cycle does not
+claim all-data acceptance.
+
+Synthetic end-to-end verification covers actual SQLite schema reads,
+entry/hold/exit feedback, restart, no backfilled issuance, rejection and
+conflict dispositions, canonical news versions, atomic rollback and
+retention. Actual Windows scheduling/deployment, verified source coverage,
+feature derivation, real prospective outcomes and independent performance
+validation remain separate. No order authorization or spending.
+
 ## Integration and evidence still required
 
 - Obtain verified exact instrument quote-pair history from the authorized local common data interface, including current and historical displayed size units, provider event/receipt time, delay and session coverage. Strict same-instrument and same-entry-price matching may be sparse, particularly for 0DTE; report insufficient support, do not invent it. The exact elapsed horizon is not a rounded minute endpoint or arbitrary substituted observation.

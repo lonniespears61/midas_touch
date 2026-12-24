@@ -5,6 +5,7 @@ One open episode per exact market and pattern; one hold sample per episode
 and conditional profile. All input scopes/feature derivations are independently
 verified by the caller. Unknown news coverage is not a no-event observation.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime,timedelta
 from decimal import Decimal
@@ -102,6 +103,7 @@ class PatternProfitLearning:
         if not isinstance(ledger,ProspectiveLedger):
             raise ValueError("Existing prospective ledger required")
         self.ledger,self.db=ledger,ledger.db
+        self._in_cycle=False
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS pattern_episodes(
                 id TEXT PRIMARY KEY, market TEXT NOT NULL, pattern TEXT NOT NULL,
@@ -120,6 +122,34 @@ class PatternProfitLearning:
                 evaluated_at TEXT NOT NULL,payload TEXT NOT NULL);
         """)
 
+    @contextmanager
+    def _transaction(self):
+        if self._in_cycle:
+            if not self.db.in_transaction:
+                raise RuntimeError("Cycle transaction missing")
+            yield
+        else:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                yield
+
+    @contextmanager
+    def atomic_cycle(self):
+        """Commit the consumer cursor, forecasts and grades together.
+
+        A single caller owns this instance; no nested cycle or unrelated
+        transaction is allowed. A failure rolls back the whole batch.
+        """
+        if self._in_cycle or self.db.in_transaction:
+            raise RuntimeError("Unexpected active learning transaction")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self._in_cycle=True
+            try:
+                yield
+            finally:
+                self._in_cycle=False
+
     def _quote(self,q):
         if not isinstance(q,VerifiedQuote) or q.provenance!=self.ledger.provenance:
             raise ValueError("Verified quote must match ledger provenance")
@@ -137,8 +167,8 @@ class PatternProfitLearning:
         begin,through,available=map(utc,(context["start"],context["through"],context["available_at"]))
         ids=context["event_ids"]
         if (not begin<=start<reference.event_at<=through<=available<=now
-                or not isinstance(ids,(list,tuple)) or len(ids)>256
-                or any(type(x) is not int or x<1 for x in ids) or len(set(ids))!=len(ids)):
+                or (ids is not None and (not isinstance(ids,(list,tuple)) or len(ids)>256
+                    or any(type(x) is not int or x<1 for x in ids) or len(set(ids))!=len(ids)))):
             raise ValueError("News coverage incomplete or not yet available")
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_observations'").fetchone():
             raise ValueError("No ingested Cronkite evidence")
@@ -156,7 +186,12 @@ class PatternProfitLearning:
                     and (instrument in item.get("affected_symbols",[]) or
                          instrument=="SPY" and instrument in item.get("scope",[]))):
                 versions.setdefault(version,ident)
-        if sorted(ids)!=sorted(versions.values()):
+        # A trusted coverage adapter may request canonical IDs directly
+        # from the existing ingested journal. None is not unknown coverage:
+        # the explicit scope, interval and availability checks above apply.
+        if ids is None:
+            ids=sorted(versions.values())
+        if len(ids)>256 or sorted(ids)!=sorted(versions.values()):
             raise ValueError("News context omits or misidentifies known relevant versions")
         return dict(scope=context["scope"],coverage_id=context["coverage_id"],
                     start=_iso(begin),through=_iso(through),available_at=_iso(available),
@@ -281,8 +316,7 @@ class PatternProfitLearning:
         if not q.available_at<cutoff_at<=q.session_end:
             raise ValueError("Verified exit cutoff required")
         ident=_id([VERSION,market,pattern.name,_iso(q.event_at)])
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self._transaction():
             now=self.ledger._now()
             old=self.db.execute("SELECT payload,status FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
             if old:
@@ -326,8 +360,7 @@ class PatternProfitLearning:
         can create new checkpoints. Compare future rule exit to immediate bid.
         """
         self._quote(reference)
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self._transaction():
             now=self.ledger._now()
             row=self.db.execute("SELECT market,status,payload FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
             if not row or row[0]!=_market(reference) or row[1]!="open":
@@ -383,8 +416,7 @@ class PatternProfitLearning:
         retrospective issuance. Late receipts may grade a frozen forecast.
         """
         self._quote(q)
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self._transaction():
             now=self.ledger._now()
             if q.available_at>now:
                 raise ValueError("Future quote")
@@ -426,6 +458,25 @@ class PatternProfitLearning:
                     result.append(dict(episode_id=ident,status="open"))
             return result
 
+    def interrupt(self,market,*,reason,evidence_id):
+        """Record uncertainty, not a fabricated exit or verified coverage."""
+        if reason not in ("ineligible_capture","conflicting_capture","out_of_order_capture",
+                          "session_ended_without_verified_exit","unverified_session_capture"):
+            raise ValueError("Explicit interruption reason required")
+        if not _label(evidence_id):
+            raise ValueError("Evidence reference required")
+        with self._transaction():
+            now=self.ledger._now()
+            rows=self.db.execute("SELECT id,payload FROM pattern_episodes WHERE market=? AND status='open' ORDER BY id LIMIT ?",
+                                 (market,MAX_PROFILES+1)).fetchall()
+            if len(rows)>MAX_PROFILES:
+                raise ValueError("Unbounded active candidate set")
+            for ident,encoded in rows:
+                ep=json.loads(encoded)
+                ep["interruption_evidence_id"]=evidence_id
+                self._finish(ident,ep,now,"unresolved",reason)
+            return len(rows)
+
     def expire(self,ident,*,coverage_id,through):
         """Close a research outcome as unknown after verified stream coverage.
         Not an execution or a claim that a real position was closed.
@@ -433,8 +484,7 @@ class PatternProfitLearning:
         if not _label(coverage_id):
             raise ValueError("Verified stream coverage reference required")
         through=utc(through)
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self._transaction():
             now=self.ledger._now()
             row=self.db.execute("SELECT status,payload FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
             if not row:
@@ -460,8 +510,7 @@ class PatternProfitLearning:
 
     def prune(self):
         """Use existing six-calendar-month retention; never modify raw source."""
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with self._transaction():
             now=self.ledger._now()
             boundary=_iso(_instant(cutoff(now)))
             self.db.execute("PRAGMA secure_delete=ON")
