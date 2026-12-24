@@ -6,20 +6,21 @@ approval. The caller supplies independently verified source identity, quote
 semantics, expiry cutoff and costs. Actual paper fills remain a separate
 Ben evaluation input.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field, InitVar
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import re
 
 from midas_core.option_premium_learning import OptionContract
+from midas_core.equity_learning_sessions import equity_windows
 from midas_core.option_quotes import MAX_QUOTE_AGE_MS
 from midas_core.probability_replay import HORIZONS
 from midas_core.prospective_outcome_ledger import _iso, _json
 from midas_core.pythagoras import utc
 from midas_core.session_calendar import ET, session_hours
 
-VERSION = "exact-quote-pair-profit.v1"
+VERSION = "exact-quote-pair-profit.v2"
 MAX_PAIRS = 10000
 FRESH = timedelta(milliseconds=MAX_QUOTE_AGE_MS)
 
@@ -43,9 +44,42 @@ def _nonblank(value):
 
 
 @dataclass(frozen=True)
+class EquityInstrument:
+    """Authorized US equity inventory identity, supplied by verified adapter.
+
+    security_id must identify the same listing/share class across sessions,
+    including corporate-action or symbol changes. A ticker alone is not proof.
+    Admission (including approved premarket criteria) is verified upstream;
+    this research interface neither scans nor grants order authority.
+    """
+    symbol: str
+    category: str
+    security_id: str
+
+    def __post_init__(self):
+        if (not isinstance(self.symbol,str) or
+                not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}",self.symbol) or
+                self.category not in ("US_STOCK","US_ETF") or
+                not _nonblank(self.security_id)):
+            raise ValueError("Exact verified US equity identity required")
+
+    @property
+    def provider_id(self):
+        return self.symbol
+
+    @property
+    def multiplier(self):
+        return 1
+
+    @property
+    def instrument(self):
+        return "equity:" + _json([self.category,self.symbol,self.security_id])
+
+
+@dataclass(frozen=True)
 class VerifiedQuote:
-    """Exact quote event/receipt; sizes in verified contracts, prices in USD."""
-    contract: OptionContract
+    """Exact quote event/receipt; sizes in contracts or shares, prices in USD."""
+    contract: OptionContract | EquityInstrument
     feed: str
     evidence_id: str
     event_at: datetime
@@ -56,22 +90,33 @@ class VerifiedQuote:
     ask_size: int
     delay_minutes: int
     provenance: str
+    session_kind: str = "regular"
+    session_policy: InitVar[dict | None] = None
+    session_start: datetime = field(init=False)
+    session_end: datetime = field(init=False)
 
-    def __post_init__(self):
-        if not isinstance(self.contract, OptionContract):
-            raise ValueError("Exact option contract required")
+    def __post_init__(self, session_policy):
+        if not isinstance(self.contract, (OptionContract, EquityInstrument)):
+            raise ValueError("Exact instrument identity required")
         c = self.contract
         event, receipt = utc(self.event_at), utc(self.available_at)
         day = event.astimezone(ET).date()
-        bounds = session_hours(day)
-        # Match the existing paper executor's same-day standard SPY scope.
-        match = re.fullmatch(r"SPY *(\d{6})([CP])(\d{8})", c.provider_id)
-        if (not match or c.underlying != "SPY" or c.expiration != day or
-                c.multiplier != 100 or match[1] != day.strftime("%y%m%d") or
-                match[2] != ("C" if c.right == "call" else "P") or
-                Decimal(match[3])/1000 != _decimal(c.strike)):
-            raise ValueError("Unverified same-day SPY contract identity")
-        if (not bounds or not utc(bounds[0]) <= event <= utc(bounds[1]) or
+        if isinstance(c, OptionContract):
+            # Preserve the existing same-day standard SPY option scope.
+            match = re.fullmatch(r"SPY *(\d{6})([CP])(\d{8})", c.provider_id)
+            if (not match or c.underlying != "SPY" or c.expiration != day or
+                    c.multiplier != 100 or match[1] != day.strftime("%y%m%d") or
+                    match[2] != ("C" if c.right == "call" else "P") or
+                    Decimal(match[3])/1000 != _decimal(c.strike)):
+                raise ValueError("Unverified same-day SPY contract identity")
+            if self.session_kind != "regular" or session_policy is not None:
+                raise ValueError("Option research requires verified core session")
+            bounds = session_hours(day)
+        else:
+            if self.session_kind not in ("regular","premarket","afterhours"):
+                raise ValueError("Unknown equity session")
+            bounds = equity_windows(day,session_policy).get(self.session_kind)
+        if (not bounds or not utc(bounds[0]) <= event < utc(bounds[1]) or
                 not event <= receipt <= event+FRESH or
                 type(self.delay_minutes) is not int or self.delay_minutes != 0):
             raise ValueError("Quote outside verified session, stale or delayed")
@@ -82,9 +127,20 @@ class VerifiedQuote:
                 not _nonblank(self.feed) or not _nonblank(self.evidence_id) or
                 self.provenance not in ("forward_observation", "synthetic")):
             raise ValueError("Incomplete quote identity, sides, size or provenance")
-        for field, value in (("event_at", event), ("available_at", receipt),
-                             ("bid", bid), ("ask", ask)):
-            object.__setattr__(self, field, value)
+        for name, value in (("event_at", event), ("available_at", receipt),
+                            ("bid", bid), ("ask", ask),
+                            ("session_start",utc(bounds[0])),("session_end",utc(bounds[1]))):
+            object.__setattr__(self, name, value)
+
+    @property
+    def instrument_type(self):
+        if isinstance(self.contract,OptionContract):
+            return "option"
+        return "stock" if self.contract.category=="US_STOCK" else "etf"
+
+    @property
+    def quantity_unit(self):
+        return "contracts" if self.instrument_type=="option" else "shares"
 
     def record(self):
         return dict(contract=self.contract.instrument, feed=self.feed,
@@ -92,7 +148,9 @@ class VerifiedQuote:
                     available_at=_iso(self.available_at), bid=str(self.bid),
                     ask=str(self.ask), bid_size=self.bid_size,
                     ask_size=self.ask_size, delay_minutes=self.delay_minutes,
-                    provenance=self.provenance)
+                    provenance=self.provenance, instrument_type=self.instrument_type,
+                    quantity_unit=self.quantity_unit, session_kind=self.session_kind,
+                    session_start=_iso(self.session_start),session_end=_iso(self.session_end))
 
 
 @dataclass(frozen=True)
@@ -105,6 +163,8 @@ class QuotePair:
             raise ValueError("Verified quote pair required")
         a,b = self.entry,self.exit
         if ((a.contract,a.feed,a.provenance) != (b.contract,b.feed,b.provenance)
+                or (a.session_kind,a.session_start,a.session_end) !=
+                   (b.session_kind,b.session_start,b.session_end)
                 or a.available_at >= b.event_at or a.evidence_id == b.evidence_id):
             raise ValueError("Incompatible or nonchronological quote pair")
 
@@ -160,36 +220,44 @@ def assess(quote, pairs, *, as_of, horizon_minutes, exit_cutoff,
         raise ValueError("Expected bounded verified quote pairs")
     now, cutoff = utc(as_of),utc(exit_cutoff)
     target = quote.event_at+timedelta(minutes=horizon_minutes)
-    end = utc(session_hours(quote.contract.expiration)[1])
+    end = quote.session_end
     if not quote.available_at <= now <= quote.event_at+FRESH:
         raise ValueError("Current quote not fresh and available")
     if not now < cutoff <= end:
         raise ValueError("Verified exit cutoff must be within remaining session")
     factor = Decimal(quote.contract.multiplier*costs.quantity)
     debit = quote.ask*factor
+    option=quote.instrument_type=="option"
     base = dict(version=VERSION, provenance=quote.provenance, paper_only=True,
+                instrument_type=quote.instrument_type, quantity_unit=quote.quantity_unit,
+                instrument_id=quote.contract.provider_id,
+                instrument_identity=quote.contract.instrument,
+                session_kind=quote.session_kind,
                 order_authorized=False, method_selected=False, actual_fills=False,
                 contract_id=quote.contract.provider_id,
                 contract_identity=quote.contract.instrument, feed=quote.feed,
                 as_of=_iso(now), horizon_minutes=horizon_minutes,
-                entry=dict(side="buy_to_open", ask_limit=str(quote.ask),
+                entry=dict(side="buy_to_open" if option else "buy", ask_limit=str(quote.ask),
                            evidence=quote.record(), quantity=costs.quantity),
-                exit=dict(side="sell_to_close", research_target_at=_iso(target),
+                exit=dict(side="sell_to_close" if option else "sell", research_target_at=_iso(target),
                           verified_exit_cutoff=_iso(cutoff),
                           estimated_break_even_bid=str(quote.ask+costs.total/factor)),
                 costs=costs.record(), minimum_support=min_support,
-                maximum_premium_at_risk=str(debit),
-                estimated_full_premium_loss_with_costs=str(debit+costs.total),
+                purchase_exposure=str(debit),
+                estimated_full_purchase_loss_with_costs=str(debit+costs.total),
                 probability_net_profit=None, expected_net_profit=None,
                 average_positive_net=None, average_negative_net=None,
                 worst_observed_net=None, sample_count=0, profitable_count=0,
                 evidence_pairs=[], excluded_overlaps=0)
+    if option:
+        base.update(maximum_premium_at_risk=str(debit),
+                    estimated_full_premium_loss_with_costs=str(debit+costs.total))
     def finish(status):
         base["status"]=status
         base["proposal_id"]=_id(base)
         return base
 
-    if target>cutoff:
+    if target>=cutoff:
         return finish("no_trade_target_beyond_cutoff")
     if min(quote.ask_size,quote.bid_size)<costs.quantity:
         return finish("no_trade_insufficient_displayed_size")
@@ -215,7 +283,8 @@ def assess(quote, pairs, *, as_of, horizon_minutes, exit_cutoff,
                 raise ValueError("Conflicting quote evidence")
             seen[k]=value
             seen_ids[q.evidence_id]=k
-        if (b.event_at-a.event_at==timedelta(minutes=horizon_minutes)
+        if (a.session_kind==quote.session_kind
+                and b.event_at-a.event_at==timedelta(minutes=horizon_minutes)
                 and a.bid==quote.bid and a.ask==quote.ask
                 and a.ask_size>=costs.quantity and b.bid_size>=costs.quantity
                 and b.event_at<=cutoff):

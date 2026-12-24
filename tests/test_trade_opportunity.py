@@ -4,7 +4,7 @@ from decimal import Decimal
 import unittest
 
 from midas_core.option_premium_learning import OptionContract
-from midas_core.trade_opportunity import VerifiedQuote, QuotePair, CostEstimate, assess
+from midas_core.trade_opportunity import VerifiedQuote, QuotePair, CostEstimate, assess, EquityInstrument
 
 T=datetime(2026,12,22,15,0,tzinfo=timezone.utc)
 M=timedelta(minutes=1)
@@ -109,6 +109,103 @@ class OpportunityTests(unittest.TestCase):
         self.assertEqual(result["status"],"no_trade_target_beyond_cutoff")
         result=self.evaluate(self.examples(),costs=CostEstimate("size",6,"0","0","0"))
         self.assertEqual(result["status"],"no_trade_insufficient_displayed_size")
+
+
+
+E=EquityInstrument("ABCD","US_STOCK","fixture-listing-1")
+ETF=EquityInstrument("SPY","US_ETF","fixture-etf-listing")
+
+
+class EquityOpportunityTests(unittest.TestCase):
+    evaluate=OpportunityTests.evaluate
+    examples=OpportunityTests.examples
+
+    def stock_quote(self,minute,bid="2.19",ask="2.20",**changes):
+        fields=dict(contract=E,bid_size=500,ask_size=500)
+        fields.update(changes)
+        return quote(minute,bid,ask,**fields)
+
+    def stock_examples(self,**changes):
+        return [
+            QuotePair(self.stock_quote(0,**changes),self.stock_quote(5,"2.35","2.36",**changes)),
+            QuotePair(self.stock_quote(10,**changes),self.stock_quote(15,"2.10","2.11",**changes)),
+        ]
+
+    def test_stock_share_math_and_common_usd_output(self):
+        result=self.evaluate(self.stock_examples(),quote=self.stock_quote(60),
+                             costs=CostEstimate("fixture-stock",100,"1",".5",".5"))
+        self.assertEqual(result["status"],"research_candidate")
+        self.assertEqual(result["instrument_type"],"stock")
+        self.assertEqual(result["instrument_id"],"ABCD")
+        self.assertEqual(result["quantity_unit"],"shares")
+        self.assertEqual(result["entry"]["side"],"buy")
+        self.assertEqual(result["exit"]["side"],"sell")
+        self.assertEqual(Decimal(result["purchase_exposure"]),220)
+        self.assertEqual(Decimal(result["estimated_full_purchase_loss_with_costs"]),222)
+        self.assertEqual(Decimal(result["expected_net_profit"]),Decimal(".5"))
+        self.assertEqual(Decimal(result["probability_net_profit"]),Decimal(".5"))
+        self.assertEqual(Decimal(result["exit"]["estimated_break_even_bid"]),Decimal("2.22"))
+        self.assertFalse(result["order_authorized"])
+        self.assertFalse(result["actual_fills"])
+        self.assertNotIn("maximum_premium_at_risk",result)
+
+    def test_etf_and_option_have_same_research_units_but_not_interchangeable(self):
+        opt=self.evaluate(self.examples())
+        etf=self.evaluate(self.stock_examples(contract=ETF),
+                          quote=self.stock_quote(60,contract=ETF),
+                          costs=CostEstimate("fixture-etf",100,"1",".5",".5"))
+        self.assertEqual(etf["instrument_type"],"etf")
+        self.assertEqual(opt["instrument_type"],"option")
+        self.assertEqual(opt["quantity_unit"],"contracts")
+        self.assertEqual(etf["expected_net_profit"],opt["expected_net_profit"])
+        for pair in self.examples()+self.stock_examples():
+            with self.assertRaisesRegex(ValueError,"transfer"):
+                self.evaluate([pair],quote=self.stock_quote(60,contract=ETF))
+        with self.assertRaises(ValueError):
+            EquityInstrument("ABCD","US_STOCK","")
+
+    def test_stock_evidence_across_days_requires_same_listing_and_no_lookahead(self):
+        earlier=T-timedelta(days=1)
+        def previous(minute,bid="2.19",ask="2.20"):
+            event=earlier+minute*M
+            return self.stock_quote(minute,bid,ask,event_at=event,
+                                    available_at=event+timedelta(seconds=1),
+                                    evidence_id=f"previous-{minute}")
+        pairs=[QuotePair(previous(0),previous(5,"2.35","2.36"))]+self.stock_examples()[1:]
+        result=self.evaluate(pairs,quote=self.stock_quote(60),
+                             costs=CostEstimate("fixture-stock",100,"1",".5",".5"))
+        self.assertEqual(result["sample_count"],2)
+        other=replace(E,security_id="different-share-class")
+        with self.assertRaisesRegex(ValueError,"transfer"):
+            self.evaluate(pairs,quote=self.stock_quote(60,contract=other))
+
+    def test_extended_hours_require_explicit_verified_policy_and_matching_session(self):
+        policy={"premarket_open":"04:00","premarket_codes":["PRE"]}
+        early=T-timedelta(hours=4)
+        def pre(minute,bid="2.19",ask="2.20",**changes):
+            t=early+minute*M
+            fields=dict(event_at=t,available_at=t+timedelta(seconds=1),
+                        evidence_id=f"pre-{minute}",session_kind="premarket",
+                        session_policy=policy)
+            fields.update(changes)
+            return self.stock_quote(minute,bid,ask,**fields)
+        with self.assertRaises(ValueError):
+            pre(0,session_policy=None)
+        pairs=[QuotePair(pre(0),pre(5,"2.35","2.36")),
+               QuotePair(pre(10),pre(15,"2.10","2.11"))]
+        result=self.evaluate(pairs,quote=pre(60),
+                             as_of=early+60*M+timedelta(seconds=2),
+                             exit_cutoff=early+120*M,
+                             costs=CostEstimate("fixture-stock",100,"1",".5",".5"))
+        self.assertEqual(result["status"],"research_candidate")
+        self.assertEqual(result["session_kind"],"premarket")
+        with self.assertRaises(ValueError):
+            QuotePair(pre(0),self.stock_quote(5))
+        mixed=self.evaluate(pairs+self.stock_examples(),quote=self.stock_quote(60),
+                            costs=CostEstimate("fixture-stock",100,"1",".5",".5"))
+        self.assertEqual(mixed["sample_count"],2)
+        with self.assertRaises(ValueError):
+            pre(0,contract=C)
 
 if __name__=="__main__":
     unittest.main()
