@@ -115,8 +115,11 @@ class ServiceTests(unittest.TestCase):
         for sec,b,a in [(0,"2.20","2.21"),(61,"2.10","2.11"),(120,"2.20","2.21")]:
             self.capture(sec,b,a)
         self.now=T+122*S
-        with patch.object(market_learning_bridge,"ProspectiveLedger",
-                          side_effect=lambda *a,**k:ProspectiveLedger(self.dest,provenance="synthetic",clock=lambda:self.now)):
+        now=self.now
+        class FixtureLedger(ProspectiveLedger):
+            def __init__(self,path,**kwargs):
+                super().__init__(path,provenance="synthetic",clock=lambda:now)
+        with patch.object(market_learning_bridge,"ProspectiveLedger",FixtureLedger):
             for extra,expected in (([],False),(["--pattern-config",str(self.manifest)],True)):
                 out=io.StringIO()
                 with patch("sys.argv",args+extra),redirect_stdout(out):
