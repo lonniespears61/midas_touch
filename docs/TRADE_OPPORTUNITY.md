@@ -134,6 +134,79 @@ and costs. Positive development results alone do not justify selecting a
 strategy or activating paper execution. No claim of discovered profitability
 or independently validated pattern is made by this implementation.
 
+## Conditional probability of profitable entry/exit combinations
+
+Owner clarification December 24: the object of learning is the conditional
+probability of a profitable complete entry-and-exit pattern combination,
+not simply the probability that the next price rises. For an observed open
+research episode, separately estimate the net value of exiting at the current
+bid versus continuing to the first subsequent specified exit pattern.
+
+`midas_core.pattern_profit_learning.PatternProfitLearning` extends the
+existing ProspectiveLedger database, monotonic clock and outcome
+classification; it does not introduce another raw archive or directional
+learner. It requires the same independently verified exact instrument, feed,
+session, actual quote event/receipt times, quote sides and sizes, explicit
+cost model and exit cutoff. A caller must provide ordered, complete eligible
+observations; this module cannot infer missed observations from silence.
+
+A frozen profile includes both entry and exit patterns, exact instrument and
+feed, session kind, cost/quantity and continuity/cutoff policy, bounded
+session window, versioned market feature labels and the stage (entry or
+hold). Optional Conditions records require a quote-aligned availability
+clock and auditable feature evidence identifiers. Feature classifications
+and their completeness must be verified by the authorized adapter. The
+initial implementation learns only within exact instruments; independent
+evidence is required before pooling contracts or security identities.
+
+At a fresh observed entry, Pi freezes the existing support, estimated
+profit/loss/flat probabilities and expected net result from prior mature
+outcomes. Insufficient support produces an abstaining estimate, but the
+research episode is recorded and graded even when no order is placed.
+At a fresh continuation quote, Pi can freeze a separate conditional hold
+forecast including observed exit-pattern progress and the sign of the
+current modeled exit-now net. Its outcome is both the eventual complete
+trade net and the incremental modeled net versus that quote's immediate
+bid exit. No fixed holding period or retrospective selection of the best
+price. The same candidate cannot overlap another open episode of that
+instrument/session, and at most one checkpoint per episode and conditional
+profile enters the sample. Repeated conditions return the original
+checkpoint, not a new independent sample. Changed observed conditions can
+create bounded new checkpoints; continuous runtime refresh remains to be
+integrated.
+
+When independently verified news coverage is supplied, use the existing
+Cronkite ingested news observation/version identities and actual
+availability, including known relevant versions in the covered interval.
+Unknown news coverage yields only the market profile; it is never treated
+as covered-no-event. Covered event/no-event profiles and a simultaneously
+frozen matched-market baseline are separate from the all-market baseline.
+Duplicate story versions contribute once to context. Market-plus-news
+conditional estimates are not arbitrary probability multipliers; matching
+and incremental value still require independent evaluation.
+
+Ben consumes the first eligible subsequent exit signal using observed bid
+and entry ask after costs. A gap, insufficient displayed exit size, or
+verified expiry without an exit is explicitly unresolved, not a flat or
+losing trade invented from missing data. Grade the original frozen estimate
+and update support for future forecasts, including negative outcomes and
+abstentions. Keep expected complete-trade profit separate from expected
+incremental benefit of holding. An unresolved terminal sample suppresses
+the full empirical probability/expectancy; pending and closed-only counts
+remain visible. Frozen probability scores and hold-improvement scores are
+diagnostics, not proof of calibration or optimal exit. Retention uses the
+existing six-calendar-month cutoff; deployment must invoke the pruning
+method and verify storage/backup retention.
+
+No rule is selected, no actual fill is recorded, and no order is authorized.
+Synthetic verification demonstrates the durable feedback arithmetic and
+distinct hold-versus-exit comparison only. Actual Windows quote consumer,
+all-data disposition, verified feature derivation/news coverage, stable
+cohort definition and independent chronological evaluation remain RED.
+Exact same-day contract support may remain sparse; do not fabricate support
+or use reserved outcomes. Ben/Jimmy reporting integration and reconciliation
+of actual paper fills remain separate acceptance work.
+
 ## Integration and evidence still required
 
 - Obtain verified exact instrument quote-pair history from the authorized local common data interface, including current and historical displayed size units, provider event/receipt time, delay and session coverage. Strict same-instrument and same-entry-price matching may be sparse, particularly for 0DTE; report insufficient support, do not invent it. The exact elapsed horizon is not a rounded minute endpoint or arbitrary substituted observation.
