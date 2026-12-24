@@ -74,6 +74,66 @@ The bridge consumes the existing collector schema without altering Codex's
 pending collection work. Durable prospective proposal/outcome persistence
 and independent validation are separate remaining work.
 
+## Pattern-led entrance and exit discovery — owner direction December 24
+
+The fixed-horizon quote comparison above remains a research comparator, not
+the strategy objective. The owner's actual local audit found 3,033 unique
+option quote events with reported zero delay, receipt age at most five
+seconds and positive prices/sizes among 12,000 sampled snapshots, but no
+exact 5/15/30/60-minute pairs. Sparse contract coverage and irregular event
+timestamps must be measured, not concealed by timestamp rounding.
+
+`midas_core.trade_pattern_research` reuses the same verified quote identities,
+receipt clocks, liquidity and explicit round-trip USD cost model. It tests
+observed movement sequences for **both** entry and exit, not a predetermined
+holding duration. The initial symmetric directional_grid contains every
+combination of one- and two-move up/down entry and exit sequences. This
+bounded grid is an exploratory design choice, not a discovered or approved
+production rule. U requires bid and ask both rising, D both falling; F
+indicates unchanged prices and X mixed side changes. Longer or F/X patterns,
+volume, magnitude/acceleration, spread, independently verified imbalance,
+news and other context remain separately evaluated hypotheses; a quote-size
+change is not evidence of buyer/seller intent.
+
+The historical researcher supplies an authorized development-only window in
+one verified instrument/session, verified exit cutoff, explicit quantity and
+cost estimates and a bounded observation-gap limit. Pi recognizes entry
+using only successive observed states known by receipt time, then exits at
+the first subsequent matching exit sequence. Entry is valued at the observed
+ask, exit at observed bid. A missing quote or excessive gap while open, an
+insufficient displayed exit size at the first signal, or the window ending
+without an exit produces an unresolved outcome. Do not assume the position
+closed or continue opening new positions after an unresolved outcome. No
+forced close, hindsight extrema, fabricated quote, overnight transfer or
+fixed holding period. Actual order execution would require separate
+independent risk/expiry/close controls; quote prices are not guaranteed fills.
+
+The result preserves the actual observation identities and event/receipt
+times, estimated after-cost closed outcomes, completed versus unresolved
+episodes, empirical profitable fraction, expectancy, observed adverse
+closed outcomes and measured holding durations. If any episode is unresolved,
+complete-sample profit fraction and expectancy are suppressed; closed-only
+statistics are clearly labeled. Nonoverlap within each candidate does not
+establish independence; comparisons across candidates use overlapping data
+and cannot be added. No strategy is automatically selected or deployed.
+
+`research_captured` uses the same read-only snapshot loader, with a separate
+historical receipt cutoff, so later captures cannot change the earlier
+development window. Known conflicting events prevent inference in that
+window. No collector edits, market API requests, duplicated archive, historical
+forecast issuance or orders. Independently verified local source scope,
+identity, quote units, admission, session coverage and costs remain necessary.
+
+Next evidence task: measure observation continuity and actual support on
+authorized local data, run the bounded candidate grid, and freeze promising
+entry/exit rules and comparison windows **before** independent chronological
+evaluation. Report incomplete/censored paths and sample uncertainty;
+do not open reserved evaluation data for discovery. Ben must learn from
+prospective outcomes and subsequently reconcile actual Webull paper fills
+and costs. Positive development results alone do not justify selecting a
+strategy or activating paper execution. No claim of discovered profitability
+or independently validated pattern is made by this implementation.
+
 ## Integration and evidence still required
 
 - Obtain verified exact instrument quote-pair history from the authorized local common data interface, including current and historical displayed size units, provider event/receipt time, delay and session coverage. Strict same-instrument and same-entry-price matching may be sparse, particularly for 0DTE; report insufficient support, do not invent it. The exact elapsed horizon is not a rounded minute endpoint or arbitrary substituted observation.
