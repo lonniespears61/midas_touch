@@ -1,0 +1,327 @@
+# Pi — profit-oriented trade opportunity research
+
+Owner direction December 23, 2026: research profitable buy/sell opportunities and evaluate the eventual authorized execution using actual Webull paper orders. One-minute collection and the current directional learning experiment remain inputs, not the trading objective. This increment is read-only, not paper operation authorization.
+
+## Research interface
+
+`midas_core.trade_opportunity.assess` accepts an independently verified exact same-day standard SPY option quote or admitted US stock/ETF quote, a bounded collection of verified chronological quote pairs, an explicit candidate holding horizon (supported horizons longer than one minute), broker-verified exit cutoff, versioned round-trip cost estimate, requested quantity and minimum evidence support. The authorized common read interface must supply actual quote event/receipt time, zero delay, positive bid/ask and displayed sizes in contracts for options or shares for stocks/ETFs, exact instrument identity and provenance. Do not infer timestamps or size units, substitute underlying prices, use midpoint as an execution price, or transfer evidence between exact contracts. The five-second freshness limit is reused from the existing order quote guard. The research interface does not independently authenticate the upstream source.
+
+The initial conservative empirical comparison uses earlier quote pairs for the identical instrument, feed, provenance, session kind, elapsed horizon and entry bid/ask, with sufficient displayed entry and exit size. Both observations must have been available before the decision. Duplicate pairs count once and overlapping windows do not count as additional support. Conflicting identities are rejected. No retrospective order or fill is created. The proposed entry ask and exit target are a time-based research candidate, not guaranteed execution or an approved exit rule.
+
+Net estimate for each eligible pair:
+
+    (observed exit bid - observed entry ask) × quantity × verified multiplier
+    - estimated round-trip fees - estimated additional slippage
+    - explicit estimated operating allocation
+
+The spread is already included in the bid/ask difference; do not subtract it again. Actual daily operating cost is reconciled and allocated once in Ben's existing financial reporting, not counted twice. Estimates are not actual fills, charges, or realized net profit.
+
+The assessment returns a deterministic proposal ID, exact instrument, as-of quote evidence, sample pair IDs, quantity, entry ask limit, candidate exit time and verified cutoff, estimated break-even bid, empirical fraction of profitable observations, expected estimated net, average positive/negative net and worst observed net, purchase exposure and estimated full-purchase loss with costs (legacy premium fields remain for options). A positive sample mean is only a research screen. The sample fraction is descriptive, not a calibrated probability, and nonoverlap alone does not establish independence. No method is selected; no authority is granted. A target outside the cutoff, insufficient size/support or nonpositive mean returns explicit no-trade or insufficient-data status. Unknown costs are not assumed to be zero.
+
+## Shared equity and option assessment (v2)
+
+The same assessment and USD cost arithmetic serve admitted stocks, ETFs and same-day SPY options. EquityInstrument requires an independently verified listing/share-class identity and category; the ticker alone is not sufficient. Equities use a multiplier of one and whole-share quantities, options a verified standard multiplier of 100 and contract quantities. No training transfer across listings, instruments or asset types. Prior-session equity observations are eligible only within the same verified session kind; each quote pair stays within one verified session. The provider adapter must establish stable security identity and reconcile corporate actions, raw quote units and current authorized inventory before use.
+
+Premarket and after-hours stock/ETF research requires an explicit provider-verified extended session policy from the existing equity calendar; no implicit extended session or overnight position assumption. Quote targets must precede the supplied verified exit cutoff. Qualifying low-float stock admission remains the existing collector/scanner responsibility (price strictly below $4, float at most one million, at least 20% increase from previous regular close); Pi does not invent eligibility. No equity order authority or extended-hours execution approval is granted by this research change. Existing option execution remains subject to its independent controls.
+
+All assessments expose common instrument type, quantity unit, USD purchase exposure, estimated net profit and empirical profitable fraction. These can be compared as research evidence with support, exposure, horizon and uncertainty visible; they are not an automatic selection or risk-approved order. Stock/ETF sides are buy/sell; options buy-to-open/sell-to-close. No shorts, margin, exercises or broker access added.
+
+## Read-only collector bridge
+
+`midas_core.trade_opportunity_bridge.evaluate` reads the existing indexed
+`captures` journal as documented by the independent collector. It queries one
+authorized category and instrument, snapshot rows only, bounded by actual
+receipt time (maximum seven days and 10,000 rows). It refuses an absent or
+unexpected market cursor index instead of scanning the whole collector.
+There are no provider calls, source writes, duplicate market archives, account
+reads, scheduled tasks or runtime changes.
+
+The trusted caller must provide a separately verified SnapshotScope: exact
+instrument and provider instrument ID; evidence reference for inventory
+admission, listing/contract identity, continuous identity and price basis,
+USD and size units, timestamp and session semantics; earliest valid interval;
+and actual scope verification time. A scope object is not itself independent
+verification. The adapter checks the collector feed, symbol, canonical
+receipt, epoch-millisecond quote timestamp, explicit zero delay, positive
+two-sided prices and whole displayed sizes. Options additionally require
+matching discovery metadata including multiplier, right, strike, expiration,
+underlying and provider instrument ID. Equities require matching provider
+instrument ID and separately verified stable listing identity. Contradictory
+currency fields are rejected; absent currency is eligible only if the
+independent source verification establishes USD. The initial scope is strict;
+older snapshots without the metadata, unknown delay or unverified session
+labels remain gaps, not estimates.
+
+Identical repeated quote events contribute only once; conflicting events are
+excluded and counted, without modifying the original journal. No fallback
+from an invalid latest capture to an older quote. Exact elapsed-horizon
+pairs must remain in the same verified session; no timestamp rounding,
+nearest-quote substitution or assumed liquidity. At issuance the reference
+must still be fresh using the real clock; injected clocks produce synthetic
+results only. No proposal is created from a stale historical quote.
+The adapter returns explicit coverage/rejection counts and an assessment
+when eligible, with source lineage and the existing no-order flag.
+A seven-day bound and strict matching are initial engineering limits,
+not chosen profitable trading rules.
+
+Actual Windows deployment, independent verification of the Webull snapshot
+semantics and inventory scope, and inspection of the stored local fields
+remain required. In particular the collector documentation records unknown
+snapshot delay, missing fields and incomplete rotation coverage; collecting
+a snapshot alone does not establish executable quotes or sufficient pairs.
+No actual opportunity, forward profitability or paper trade is claimed.
+The bridge consumes the existing collector schema without altering Codex's
+pending collection work. Durable prospective proposal/outcome persistence
+and independent validation are separate remaining work.
+
+## Pattern-led entrance and exit discovery — owner direction December 24
+
+The fixed-horizon quote comparison above remains a research comparator, not
+the strategy objective. The owner's actual local audit found 3,033 unique
+option quote events with reported zero delay, receipt age at most five
+seconds and positive prices/sizes among 12,000 sampled snapshots, but no
+exact 5/15/30/60-minute pairs. Sparse contract coverage and irregular event
+timestamps must be measured, not concealed by timestamp rounding.
+
+`midas_core.trade_pattern_research` reuses the same verified quote identities,
+receipt clocks, liquidity and explicit round-trip USD cost model. It tests
+observed movement sequences for **both** entry and exit, not a predetermined
+holding duration. The initial symmetric directional_grid contains every
+combination of one- and two-move up/down entry and exit sequences. This
+bounded grid is an exploratory design choice, not a discovered or approved
+production rule. U requires bid and ask both rising, D both falling; F
+indicates unchanged prices and X mixed side changes. Longer or F/X patterns,
+volume, magnitude/acceleration, spread, independently verified imbalance,
+news and other context remain separately evaluated hypotheses; a quote-size
+change is not evidence of buyer/seller intent.
+
+The historical researcher supplies an authorized development-only window in
+one verified instrument/session, verified exit cutoff, explicit quantity and
+cost estimates and a bounded observation-gap limit. Pi recognizes entry
+using only successive observed states known by receipt time, then exits at
+the first subsequent matching exit sequence. Entry is valued at the observed
+ask, exit at observed bid. A missing quote or excessive gap while open, an
+insufficient displayed exit size at the first signal, or the window ending
+without an exit produces an unresolved outcome. Do not assume the position
+closed or continue opening new positions after an unresolved outcome. No
+forced close, hindsight extrema, fabricated quote, overnight transfer or
+fixed holding period. Actual order execution would require separate
+independent risk/expiry/close controls; quote prices are not guaranteed fills.
+
+The result preserves the actual observation identities and event/receipt
+times, estimated after-cost closed outcomes, completed versus unresolved
+episodes, empirical profitable fraction, expectancy, observed adverse
+closed outcomes and measured holding durations. If any episode is unresolved,
+complete-sample profit fraction and expectancy are suppressed; closed-only
+statistics are clearly labeled. Nonoverlap within each candidate does not
+establish independence; comparisons across candidates use overlapping data
+and cannot be added. No strategy is automatically selected or deployed.
+
+`research_captured` uses the same read-only snapshot loader, with a separate
+historical receipt cutoff, so later captures cannot change the earlier
+development window. Known conflicting events prevent inference in that
+window. No collector edits, market API requests, duplicated archive, historical
+forecast issuance or orders. Independently verified local source scope,
+identity, quote units, admission, session coverage and costs remain necessary.
+
+Next evidence task: measure observation continuity and actual support on
+authorized local data, run the bounded candidate grid, and freeze promising
+entry/exit rules and comparison windows **before** independent chronological
+evaluation. Report incomplete/censored paths and sample uncertainty;
+do not open reserved evaluation data for discovery. Ben must learn from
+prospective outcomes and subsequently reconcile actual Webull paper fills
+and costs. Positive development results alone do not justify selecting a
+strategy or activating paper execution. No claim of discovered profitability
+or independently validated pattern is made by this implementation.
+
+## Conditional probability of profitable entry/exit combinations
+
+Owner clarification December 24: the object of learning is the conditional
+probability of a profitable complete entry-and-exit pattern combination,
+not simply the probability that the next price rises. For an observed open
+research episode, separately estimate the net value of exiting at the current
+bid versus continuing to the first subsequent specified exit pattern.
+
+`midas_core.pattern_profit_learning.PatternProfitLearning` extends the
+existing ProspectiveLedger database, monotonic clock and outcome
+classification; it does not introduce another raw archive or directional
+learner. It requires the same independently verified exact instrument, feed,
+session, actual quote event/receipt times, quote sides and sizes, explicit
+cost model and exit cutoff. A caller must provide ordered, complete eligible
+observations; this module cannot infer missed observations from silence.
+
+A frozen profile includes both entry and exit patterns, exact instrument and
+feed, session kind, cost/quantity and continuity/cutoff policy, bounded
+session window, versioned market feature labels and the stage (entry or
+hold). Optional Conditions records require a quote-aligned availability
+clock and auditable feature evidence identifiers. Feature classifications
+and their completeness must be verified by the authorized adapter. The
+initial implementation learns only within exact instruments; independent
+evidence is required before pooling contracts or security identities.
+
+At a fresh observed entry, Pi freezes the existing support, estimated
+profit/loss/flat probabilities and expected net result from prior mature
+outcomes. Insufficient support produces an abstaining estimate, but the
+research episode is recorded and graded even when no order is placed.
+At a fresh continuation quote, Pi can freeze a separate conditional hold
+forecast including observed exit-pattern progress and the sign of the
+current modeled exit-now net. Its outcome is both the eventual complete
+trade net and the incremental modeled net versus that quote's immediate
+bid exit. No fixed holding period or retrospective selection of the best
+price. The same candidate cannot overlap another open episode of that
+instrument/session, and at most one checkpoint per episode and conditional
+profile enters the sample. Repeated conditions return the original
+checkpoint, not a new independent sample. Changed observed conditions can
+create bounded new checkpoints; continuous runtime refresh remains to be
+integrated.
+
+When independently verified news coverage is supplied, use the existing
+Cronkite ingested news observation/version identities and actual
+availability, including known relevant versions in the covered interval.
+Unknown news coverage yields only the market profile; it is never treated
+as covered-no-event. Covered event/no-event profiles and a simultaneously
+frozen matched-market baseline are separate from the all-market baseline.
+Duplicate story versions contribute once to context. Market-plus-news
+conditional estimates are not arbitrary probability multipliers; matching
+and incremental value still require independent evaluation.
+
+Ben consumes the first eligible subsequent exit signal using observed bid
+and entry ask after costs. A gap, insufficient displayed exit size, or
+verified expiry without an exit is explicitly unresolved, not a flat or
+losing trade invented from missing data. Grade the original frozen estimate
+and update support for future forecasts, including negative outcomes and
+abstentions. Keep expected complete-trade profit separate from expected
+incremental benefit of holding. An unresolved terminal sample suppresses
+the full empirical probability/expectancy; pending and closed-only counts
+remain visible. Frozen probability scores and hold-improvement scores are
+diagnostics, not proof of calibration or optimal exit. Retention uses the
+existing six-calendar-month cutoff; deployment must invoke the pruning
+method and verify storage/backup retention.
+
+No rule is selected, no actual fill is recorded, and no order is authorized.
+Synthetic verification demonstrates the durable feedback arithmetic and
+distinct hold-versus-exit comparison only. Actual Windows quote consumer,
+all-data disposition, verified feature derivation/news coverage, stable
+cohort definition and independent chronological evaluation remain RED.
+Exact same-day contract support may remain sparse; do not fabricate support
+or use reserved outcomes. Ben/Jimmy reporting integration and reconciliation
+of actual paper fills remain separate acceptance work.
+
+## Connected prospective learning cycle
+
+`midas_core.pattern_learning_cycle.PatternLearningCycle` connects the
+existing collector's indexed snapshot captures to the integrated
+PatternProfitLearning implementation in the existing ProspectiveLedger.
+It is a bounded tick interface for the existing continuous observation
+service, not a new collector, scheduled task or trading runtime.
+
+The deployment owner supplies one independently verified SnapshotScope,
+session kind/start, verified exit cutoff, explicit candidate pattern list,
+quantity and costs, observation continuity bound, learning window and minimum
+support. Configuration is immutable for that instrument/session stream.
+No defaults select a production strategy. The caller schedules ticks only
+for authorized development/forward research scopes. The cycle reads the
+collector in read-only SQLite mode with its market cursor index and requires
+append-only unique receipt keys committed in receipt order. This upstream
+assumption, data-source identity and actual units must be confirmed locally.
+
+Each bounded tick consumes the next stored receipts, normalizes them using
+the existing quote verifier, and records a durable evidence disposition in
+the same ledger transaction as the receipt cursor, pattern history,
+forecasts and grades. It grades earlier open research episodes using
+successive eligible quotes, then issues entry forecasts for matching
+candidate patterns and hold checkpoints for still-open episodes only at the
+fresh final eligible capture, with no backlog beyond the batch. Catch-up,
+stale quotes, missing patterns and insufficient size do not create
+retrospective forecasts. Repeated events cannot multiply samples; conflicting,
+out-of-order or ineligible captures interrupt affected research paths as
+unresolved, not as presumed closed trades. Later eligible observations
+continue through the stream. A session ending with an open path is recorded
+as unresolved without claiming verified coverage. A failed transaction
+cannot advance the cursor past uncommitted learning or grading.
+
+Market feature context can be supplied by the independently verified
+Conditions callback. News context is consumed from the existing ingested
+Cronkite `news_observations` table using a trusted, bounded read-only
+coverage callback for each decision interval. When coverage is verified,
+canonical relevant story-version IDs are derived from the existing evidence
+and a matched market baseline and news-conditioned forecast are frozen
+together. When coverage is unknown, the market path still runs and the gap
+is recorded. No absence of stories is treated as a verified no-event
+interval. Adapter failures roll back the batch for explicit recovery;
+do not substitute guessed coverage or weights. No duplicate news poller
+or news archive. Existing Cronkite ingestion remains responsible for
+all-story dispositions.
+
+The cycle retains per-capture disposition, forecast status and outcome
+references, including no-entry observations, and reuses the six-calendar-month
+prune operation for its own derived state and pattern evidence. The local
+service must schedule pruning, supply real verified scopes and context,
+maintain source-health and single-consumer ownership, and report coverage
+and failures through existing Ben/Jimmy and immediate critical alerts.
+Unknown/unadmitted instruments and other market/news fields must continue
+through their existing learning paths; this scoped snapshot cycle does not
+claim all-data acceptance.
+
+Synthetic end-to-end verification covers actual SQLite schema reads,
+entry/hold/exit feedback, restart, no backfilled issuance, rejection and
+conflict dispositions, canonical news versions, atomic rollback and
+retention. Actual Windows scheduling/deployment, verified source coverage,
+feature derivation, real prospective outcomes and independent performance
+validation remain separate. No order authorization or spending.
+
+## Existing continuous service deployment (opt-in)
+
+The existing `market_learning_bridge` command accepts an optional
+`--pattern-config <local manifest path>`. It calls PatternLearningService
+in the same process and existing prospective ledger, after the existing
+Cronkite ingestion step and before the equity-bar learning tick. The
+default command remains unchanged. This is an observation-only integration;
+do not launch a second learner or modify the collector.
+
+The local JSON manifest must have version `pattern-learning-service.v1`,
+mode `observation_only`, and a nonempty `plans` list (maximum 16 explicit
+instrument/session plans per initial bounded deployment). Each plan requires:
+
+- instrument (US_STOCK/US_ETF category, symbol and verified security_id; or
+  US_OPTION category, exact symbol, underlying, expiration, strike, right and
+  multiplier);
+- provider_instrument_id, valid_from, verified_at, verification_id, size_unit;
+- session_kind, start, exit_cutoff and optional verified session_policy;
+- patterns (explicit objects with entry and exit strings);
+- costs (version, quantity, fees, slippage, allocated_operating);
+- max_gap_seconds, window_sessions and min_support.
+
+All timestamp values must be timezone-aware. Do not turn example/test
+identities, costs, gaps or candidate choices into verified production inputs.
+Only admit actual independently verified scopes, with an auditable reference
+to identity, units, source and admission evidence. The manifest is frozen
+during a process; changing or omitting unfinished session plans on restart
+requires reconciliation. Future plans wait for their verified start and
+availability. Completed historical scopes can grade preserved forecasts but
+cannot create historical ones. Same-day option scopes do not roll forward
+automatically to new contracts.
+
+The service invokes the connected cycle with bounded batches and daily
+pruning. The CLI does not implicitly install verified news-coverage or market
+feature callbacks: existing news ingestion continues, while the pattern
+path reports unknown news coverage and learns quote-pattern-only until the
+authorized adapter is available. This is not a verified no-news interval.
+Full market/news feature learning, sustained fresh-tail throughput and
+supervised status reporting remain acceptance requirements.
+
+Deployment owner must preserve local changes and existing schedules, confirm
+source/ledger paths and service ownership, reconcile the current local
+collector worktree, integrate the opt-in flag in the existing supervisor,
+supply verified session manifests, and validate real prospective feedback
+and retention. No additional process, subscription or orders. Synthetic CLI
+and service regression is not evidence of deployment on the owner's PC.
+
+## Integration and evidence still required
+
+- Obtain verified exact instrument quote-pair history from the authorized local common data interface, including current and historical displayed size units, provider event/receipt time, delay and session coverage. Strict same-instrument and same-entry-price matching may be sparse, particularly for 0DTE; report insufficient support, do not invent it. The exact elapsed horizon is not a rounded minute endpoint or arbitrary substituted observation.
+- Freeze candidate criteria and sample boundaries, persist proposals with the existing observation/evaluation lineage and grade independently against subsequent quotes; assess coverage, sensitivity, calibration, out-of-sample and stress performance. Any pooling across instruments or broader feature matching requires an explicitly evaluated and approved method.
+- Connect research output through Joe's existing trusted decision/risk/clerical path only after verification and owner-approved strategy/supervised paper release. Do not pass this dictionary directly to an order executor. Joe must independently verify account, remaining risk, fresh executable quote, approved position sizing, expiry/close policy and all safety gates. The daily loss limit and $10 daily true-net objective are not permission to trade or guaranteed stop-loss execution.
+- Ben must reconcile actual Webull paper fills and expenses using existing order and accounting journals. Report no-trade and rejected opportunities, modeled quote outcomes separately from broker-simulated paper fills, and no live-trading claims. No new broker requests or storage system introduced by this module.
+
+Synthetic regression verifies stock/ETF share sizing, comparable USD estimates, listing isolation, verified extended-session handling, cost math, no profitable label from direction alone, exact identity and provenance, freshness, no future evidence, support and size, nonoverlap and cutoff. Actual deployment, predictive performance and execution readiness remain RED.

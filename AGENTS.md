@@ -33,6 +33,18 @@ The root [OpenIssues.md](OpenIssues.md) on main is the sole authoritative pendin
 
 Never spend premium AI usage on work that ordinary code or a validated local model can reliably accomplish. Evaluate bulk API options before repeated individual requests. No new spending without authorization.
 
+## Conversation continuity and handoff
+
+Owner-approved December 23, 2026. Keep the active management and Codex development conversations clearly identifiable in the MIDAS project whenever the interface supports it.
+
+- Name successive management conversations `MIDAS Management 001`, `MIDAS Management 002`, and so on; name successive local development conversations `MIDAS Codex 001`, `MIDAS Codex 002`, and so on. Number each sequence independently. Keep one current conversation per role rather than creating competing workstreams.
+- Before a conversation becomes too large, preserve completed work and decisions in the appropriate GitHub documentation, commits and PRs; update and verify OpenIssues.md on main with current ownership, pending actions, dependencies and acceptance evidence. Preserve uncommitted local work and record its status without exposing private data or credentials.
+- Prepare a concise successor handoff with the role, exact repository and relevant branch, current assignment and scope, latest verified evidence, unresolved limitations, next action and all applicable safety restrictions. Link to the authoritative repository records instead of copying the entire conversation or creating another work queue.
+- In the successor conversation, read current AGENTS.md and OpenIssues.md, verify repository/branch status and ownership, and confirm the next action before resuming. Do not restart completed work or assume that an older handoff is current.
+- Archive the predecessor only after the successor has been verified and relevant work is preserved. Never delete a conversation to make room. If the interface does not permit the worker to rename, create or archive conversations, give the owner the exact minimal manual steps; do not claim that those actions occurred.
+
+GitHub, not conversation history, is the authoritative project record. A conversation transition never changes task ownership, trading suspension, risk policy, spending authority or the current work priority.
+
 ## Parallel worker coordination
 
 Local Codex owns its assigned mechanical-engine/local implementation and data collection work. ChatGPT owns probability and learning development, coordination and acceptance; authorized automation may perform specifically assigned independent improvements, CI, documentation and review. OpenIssues.md is the shared queue. Before editing, inspect the assigned section, relevant open PRs, branches and commits. Record the worker, task, file scope, branch and starting commit in the assigned section when claiming work; update or release ownership at handoff. Do not edit another worker's active scope. Isolate concurrent changes only as necessary, fetch and check upstream changes before push or merge, and never force push. Queue entries are advisory, not atomic locks; if competing claims appear, stop editing that scope and coordinate with ChatGPT. Historical assignments do not supersede the current entry. No automatic takeover without verified handoff. Preserve all safety rules.

@@ -1,0 +1,207 @@
+from contextlib import closing
+from datetime import datetime,timedelta,timezone
+from decimal import Decimal
+from pathlib import Path
+import json
+import sqlite3
+import tempfile
+import unittest
+
+from midas_core.pattern_learning_cycle import PatternLearningCycle
+from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso,_json
+from midas_core.trade_opportunity import EquityInstrument,CostEstimate
+from midas_core.trade_opportunity_bridge import SnapshotScope,FEED
+from midas_core.trade_pattern_research import Pattern
+
+T=datetime(2026,12,22,15,0,tzinfo=timezone.utc)
+S=timedelta(seconds=1)
+E=EquityInstrument("ABCD","US_STOCK","listing-fixture")
+P=Pattern("DU","D")
+
+
+class CycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.source=Path(self.temp.name)/"collector.sqlite3"
+        self.path=Path(self.temp.name)/"learning.sqlite3"
+        with closing(sqlite3.connect(self.source)) as db,db:
+            db.execute("CREATE TABLE captures(received TEXT,category TEXT,symbol TEXT,kind TEXT,status TEXT,payload TEXT,PRIMARY KEY(received,category,symbol,kind))")
+            db.execute("CREATE INDEX captures_market_cursor ON captures(category,symbol,kind,received)")
+        self.now=T
+        self.open()
+
+    def open(self):
+        self.ledger=ProspectiveLedger(self.path,provenance="synthetic",clock=lambda:self.now)
+        self.addCleanup(self.ledger.db.close)
+        self.scope=SnapshotScope(E,"1001",T,T,"fixture-proof","shares")
+        self.cycle=self.make_cycle()
+
+    def make_cycle(self,**changes):
+        args=dict(session_kind="regular",start=T,exit_cutoff=T+3600*S,
+                  patterns=[P],costs=CostEstimate("fixture",100,"1",".5",".5"),
+                  max_gap=timedelta(minutes=5),window_sessions=5,min_support=1)
+        args.update(changes)
+        return PatternLearningCycle(self.ledger,self.source,self.scope,**args)
+
+    def capture(self,sec,bid,receipt_seconds=1,**changes):
+        t=T+sec*S
+        receipt=_iso(t+receipt_seconds*S)
+        data=dict(symbol=E.symbol,provider=FEED,received_at=receipt,session="regular",
+                  instrument_id=1001,quote_time=int(t.timestamp()*1000),delay_minutes=0,
+                  bid=str(bid),ask=str(Decimal(str(bid))+Decimal(".01")),
+                  bid_size=500,ask_size=500,currency="USD")
+        data.update(changes)
+        with closing(sqlite3.connect(self.source)) as db,db:
+            db.execute("INSERT INTO captures VALUES (?,?,?,?,?,?)",
+                       (receipt,E.category,E.symbol,"snapshot","received_unverified",json.dumps(data)))
+
+    def tick(self,sec,**kwargs):
+        self.now=T+sec*S
+        return self.cycle.tick(**kwargs)
+
+    def entry(self,start=0):
+        for sec,bid in [(0,"2.20"),(61,"2.10"),(120,"2.20")]:
+            self.capture(start+sec,bid)
+
+    def episodes(self):
+        return [r[0] for r in self.ledger.db.execute(
+            "SELECT id FROM pattern_episodes ORDER BY recorded_at")]
+
+    def test_end_to_end_capture_entry_hold_exit_feedback_and_restart(self):
+        self.entry()
+        before=self.source.read_bytes()
+        a=self.tick(122)
+        self.assertEqual(a["forecast_statuses"]["issued"],1)
+        self.assertEqual(a["processed"],3)
+        self.assertEqual(self.source.read_bytes(),before)
+        ident=self.episodes()[0]
+        self.assertEqual(self.cycle.book.report(ident)["forecasts"][0]["forecast"]["estimate"]["status"],
+                         "insufficient_evidence")
+        self.ledger.db.close()
+        self.open()
+        self.assertEqual(self.tick(123)["processed"],0)
+        self.capture(181,"2.40")
+        h=self.tick(183)
+        self.assertEqual(h["forecast_statuses"]["hold_comparison"],1)
+        self.capture(242,"2.35")
+        self.tick(244)
+        r=self.cycle.book.report(ident)
+        self.assertEqual(r["status"],"resolved")
+        grades={f["forecast"]["profile"]["stage"]:f["grade"] for f in r["forecasts"]}
+        self.assertEqual(Decimal(grades["entry"]["net"]),12)
+        self.assertEqual(Decimal(grades["hold"]["incremental_net"]),-5)
+        self.entry(300)
+        self.tick(422)
+        new=self.cycle.book.report(self.episodes()[-1])
+        e=new["forecasts"][0]["forecast"]["estimate"]
+        self.assertEqual(e["resolved"],1)
+        self.assertEqual(Decimal(e["probabilities"]["profit"]),1)
+        self.assertFalse(new["order_authorized"])
+        self.assertEqual(self.ledger.db.execute("SELECT count(*) FROM pattern_cycle_dispositions").fetchone()[0],8)
+
+    def test_catch_up_only_grades_no_retroactive_entry(self):
+        self.entry()
+        self.capture(181,"2.40")
+        a=self.tick(183,limit=2)
+        self.assertEqual(a["status"],"catching_up")
+        self.assertEqual(self.episodes(),[])
+        b=self.tick(200,limit=2)
+        self.assertEqual(b["status"],"observing")
+        self.assertEqual(self.episodes(),[])
+        self.assertEqual(b["forecast_statuses"]["grading_only_no_retroactive_forecast"],2)
+
+    def test_invalid_row_breaks_open_episode_and_later_learning_continues(self):
+        self.entry()
+        self.tick(122)
+        ident=self.episodes()[0]
+        self.capture(181,"2.40",delay_minutes=None)
+        self.capture(242,"2.35")
+        r=self.tick(244)
+        self.assertEqual(r["dispositions"]["unknown_or_nonzero_delay"],1)
+        self.assertEqual(self.cycle.book.report(ident)["status"],"unresolved")
+        grade=self.cycle.book.report(ident)["forecasts"][0]["grade"]
+        self.assertIsNone(grade["net"])
+        self.assertEqual(grade["reason"],"ineligible_capture")
+        self.assertEqual(self.tick(245)["processed"],0)
+
+    def test_verified_news_coverage_derives_existing_canonical_version_ids(self):
+        self.ledger.db.executescript("""CREATE TABLE news_observations(
+            id INTEGER PRIMARY KEY,story TEXT,version TEXT,seen_at TEXT,ingested_at TEXT,payload TEXT)""")
+        payload=_json(dict(source="feed",clock_consistent=True,relevance_status="candidate",
+                           freshness="fresh",affected_symbols=["ABCD"],scope=[]))
+        with self.ledger.db:
+            for ident in (1,2):
+                self.ledger.db.execute("INSERT INTO news_observations VALUES(?,?,?,?,?,?)",
+                    (ident,"story","same_version",_iso(T+50*S),_iso(T+51*S),payload))
+        def coverage(q,start,now):
+            return dict(scope="verified-news-scope",coverage_id="fixture-proof",
+                        start=start,through=q.event_at,available_at=q.available_at)
+        self.entry()
+        r=self.tick(122,news_coverage=coverage)
+        self.assertEqual(r["forecast_statuses"]["issued"],1)
+        forecasts=self.cycle.book.report(self.episodes()[0])["forecasts"]
+        self.assertEqual(len(forecasts),3)
+        for x in forecasts:
+            self.assertEqual(x["forecast"]["context"]["news"]["event_ids"],[1])
+        self.assertEqual({x["forecast"]["profile"]["comparison"] for x in forecasts},
+                         {"market_all","matched_market","market_plus_news"})
+
+    def test_atomic_failure_rolls_back_cursor_and_prior_grades(self):
+        self.entry()
+        self.tick(122)
+        ident=self.episodes()[0]
+        self.capture(181,"2.40")
+        self.capture(242,"2.35")
+        self.entry(300)
+        def fail(*args):
+            raise RuntimeError("context adapter failed")
+        with self.assertRaisesRegex(RuntimeError,"context adapter failed"):
+            self.tick(422,news_coverage=fail)
+        self.assertEqual(self.cycle.book.report(ident)["status"],"open")
+        self.assertEqual(len(self.episodes()),1)
+        self.assertEqual(self.ledger.db.execute("SELECT count(*) FROM pattern_cycle_dispositions").fetchone()[0],3)
+        self.tick(422)
+        self.assertEqual(self.cycle.book.report(ident)["status"],"resolved")
+        self.assertEqual(len(self.episodes()),2)
+
+    def test_duplicate_and_conflicting_events_never_add_a_sample(self):
+        self.entry()
+        self.tick(122)
+        ident=self.episodes()[0]
+        self.capture(120,"2.20",receipt_seconds=3)
+        r=self.tick(124)
+        self.assertEqual(r["dispositions"],{"repeated_quote_event":1})
+        self.capture(120,"2.21",receipt_seconds=4)
+        r=self.tick(125)
+        self.assertEqual(r["dispositions"],{"conflicting_capture":1})
+        self.assertEqual(self.cycle.book.report(ident)["status"],"unresolved")
+
+    def test_session_end_unresolved_does_not_invent_coverage(self):
+        self.entry()
+        self.tick(122)
+        ident=self.episodes()[0]
+        self.now=self.cycle.end+S
+        r=self.cycle.tick()
+        self.assertEqual(r["status"],"session_ended")
+        self.assertEqual(r["unresolved_at_end"],1)
+        self.assertEqual(self.cycle.book.report(ident)["episode"]["terminal"]["reason"],
+                         "session_ended_without_verified_exit")
+        self.assertEqual(self.cycle.tick()["processed"],0)
+
+    def test_same_session_configuration_cannot_be_silently_changed(self):
+        with self.assertRaisesRegex(ValueError,"policy changed"):
+            self.make_cycle(min_support=2)
+
+    def test_retention_prunes_own_rows_not_source(self):
+        self.entry()
+        self.tick(122)
+        before=self.source.read_bytes()
+        self.now=T+timedelta(days=190)
+        r=self.cycle.prune()
+        self.assertEqual(r,dict(dispositions=3,streams=1,episodes=1))
+        self.assertEqual(self.source.read_bytes(),before)
+
+
+if __name__=="__main__":
+    unittest.main()
