@@ -222,9 +222,18 @@ class PatternProfitLearning:
         variants=[dict(base,comparison="market_all")]
         news=context["news"]
         if news is not None:
+            # One matched checkpoint for this base profile in each episode.
+            # Subsequent news states cannot add a selectively timed comparison.
             variants.extend((dict(base,comparison="matched_market",news_scope=news["scope"]),
                              dict(base,comparison="market_plus_news",news_scope=news["scope"],news_state=news["state"])))
         result=[]
+        if news is not None:
+            baseline_id=_id([ident,variants[1]])
+            matched=self.db.execute("SELECT payload FROM pattern_forecasts WHERE id=?",(baseline_id,)).fetchone()
+            if matched and json.loads(matched[0])["reference"]!=reference.record():
+                # The earlier matched cohort remains immutable; do not add a
+                # later news profile against its earlier market-only forecast.
+                variants=variants[:1]
         for variant in variants:
             profile=_json(variant)
             fid=_id([ident,variant])
@@ -356,7 +365,7 @@ class PatternProfitLearning:
                 p=Decimal(comparison["probability_improves"])
                 hold_brier=str((p-int(delta>0))**2)
             grade=dict(status="resolved" if valid else "unresolved",
-                       reason=reason if not valid else "first_exit_pattern",
+                       reason=("exit_not_after_forecast" if status=="resolved" and not valid else reason),
                        net=None if observed is None else str(observed),
                        incremental_net=None if delta is None else str(delta),
                        brier=brier,hold_improvement_brier=hold_brier,
