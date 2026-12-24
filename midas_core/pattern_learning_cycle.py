@@ -162,7 +162,14 @@ class PatternLearningCycle:
             if now>q.event_at+FRESH or now>=self.exit_cutoff:
                 statuses["stale_decision"]+=1
                 break
-            result=self.book.hold(ident,q,**ctx)
+            try:
+                result=self.book.hold(ident,q,**ctx)
+            except ValueError as exc:
+                if str(exc)!="Hold forecast requires latest fresh continuation" or (
+                        self.ledger._now()<=q.event_at+FRESH and self.ledger._now()<self.exit_cutoff):
+                    raise
+                statuses["stale_decision"]+=1
+                break
             statuses[result["status"]]+=1
             if ctx["news"] is None:
                 statuses["news_coverage_unknown"]+=1
@@ -182,9 +189,15 @@ class PatternLearningCycle:
             if now>q.event_at+FRESH or now>=self.exit_cutoff:
                 statuses["stale_decision"]+=1
                 break
-            result=self.book.issue(selected,pattern,costs=self.costs,max_gap=self.max_gap,
-                                   exit_cutoff=self.exit_cutoff,window_sessions=self.window,
-                                   min_support=self.minimum,**ctx)
+            try:
+                result=self.book.issue(selected,pattern,costs=self.costs,max_gap=self.max_gap,
+                                       exit_cutoff=self.exit_cutoff,window_sessions=self.window,
+                                       min_support=self.minimum,**ctx)
+            except ValueError as exc:
+                if str(exc)!="Cannot issue stale or retrospective entry":
+                    raise
+                statuses["stale_decision"]+=1
+                break
             statuses[result["status"]]+=1
             if ctx["news"] is None:
                 statuses["news_coverage_unknown"]+=1
@@ -249,6 +262,7 @@ class PatternLearningCycle:
                             state["history"]=[]
                         state["last"]=q.record()
                         state["history"]=(state["history"]+[q.record()])[-(MAX_PATTERN+1):]
+                        details["quote_evidence_id"]=q.evidence_id
                         details["outcomes"]=self.book.observe(q)
                         disposition="eligible_quote"
                         if (not more and index==len(rows)-1 and
@@ -281,4 +295,12 @@ class PatternLearningCycle:
             self.db.execute("PRAGMA secure_delete=ON")
             dispositions=self.db.execute("DELETE FROM pattern_cycle_dispositions WHERE received<?",(boundary,)).rowcount
             streams=self.db.execute("DELETE FROM pattern_cycle_streams WHERE session_end<?",(boundary,)).rowcount
+            # An intraday stream can straddle the rolling retention boundary.
+            for ident,encoded in self.db.execute("""SELECT id,state FROM pattern_cycle_streams
+                WHERE json_extract(configuration,'$.start')<?""",(boundary,)).fetchall():
+                state=json.loads(encoded)
+                state["history"]=[q for q in state["history"] if q["event_at"]>=boundary]
+                if state["last"] and state["last"]["event_at"]<boundary:
+                    state["last"]=None
+                self.db.execute("UPDATE pattern_cycle_streams SET state=? WHERE id=?",(_json(state),ident))
             return dict(dispositions=dispositions,streams=streams,episodes=self.book.prune())
