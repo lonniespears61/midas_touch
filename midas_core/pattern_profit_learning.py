@@ -230,7 +230,8 @@ class PatternProfitLearning:
         if news is not None:
             baseline_id=_id([ident,variants[1]])
             matched=self.db.execute("SELECT payload FROM pattern_forecasts WHERE id=?",(baseline_id,)).fetchone()
-            if matched and json.loads(matched[0])["reference"]!=reference.record():
+            if matched and (json.loads(matched[0])["reference"]!=reference.record()
+                            or json.loads(matched[0])["context"]!=context):
                 # The earlier matched cohort remains immutable; do not add a
                 # later news profile against its earlier market-only forecast.
                 variants=variants[:1]
@@ -298,6 +299,8 @@ class PatternProfitLearning:
             if self.db.execute("SELECT 1 FROM pattern_episodes WHERE market=? AND pattern=? AND status IN ('open','unresolved')",
                                (market,pattern.name)).fetchone():
                 return dict(status="prior_episode_open_or_unresolved",order_authorized=False)
+            if self.db.execute("SELECT count(*) FROM pattern_episodes WHERE market=? AND status='open'",(market,)).fetchone()[0]>=MAX_PROFILES:
+                return dict(status="bounded_candidate_limit",order_authorized=False)
             # Exclude a new entry using pre-close movement from an earlier episode.
             prior=self.db.execute("SELECT payload FROM pattern_episodes WHERE market=? AND pattern=? AND status='resolved' ORDER BY recorded_at DESC LIMIT 1",
                                   (market,pattern.name)).fetchone()
@@ -460,4 +463,8 @@ class PatternProfitLearning:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             now=self.ledger._now()
-            return self.db.execute("DELETE FROM pattern_episodes WHERE recorded_at<?",(cutoff(now),)).rowcount
+            boundary=_iso(_instant(cutoff(now)))
+            self.db.execute("PRAGMA secure_delete=ON")
+            return self.db.execute("""DELETE FROM pattern_episodes
+                WHERE recorded_at<? OR json_extract(payload,'$.entry_history[0].event_at')<?""",
+                (boundary,boundary)).rowcount
