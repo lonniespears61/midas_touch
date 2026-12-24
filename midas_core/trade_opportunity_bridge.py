@@ -155,7 +155,7 @@ def _same_market_fields(q):
     return (q.bid,q.ask,q.bid_size,q.ask_size,q.session_kind,q.session_start,q.session_end)
 
 
-def read_snapshot_window(source, scope, *, start, as_of, synthetic=False):
+def read_snapshot_window(source, scope, *, start, as_of, synthetic=False, receipt_end=None):
     """Read a bounded historical window; no forecast or order issuance.
 
     The caller independently verifies scope and restricts authorized research
@@ -165,13 +165,16 @@ def read_snapshot_window(source, scope, *, start, as_of, synthetic=False):
     if (not isinstance(scope,SnapshotScope) or type(synthetic) is not bool
             or utc(scope.verified_at)>now or not timedelta(0)<now-utc(start)<=MAX_LOOKBACK):
         raise ValueError("Bounded verified snapshot window required")
+    upper=now if receipt_end is None else utc(receipt_end)
+    if not utc(start)<upper<=now:
+        raise ValueError("Invalid historical receipt boundary")
     start=max(utc(start),utc(scope.valid_from))
     path=Path(source).resolve(strict=True)
     report=dict(instrument=scope.symbol,category=scope.category,
                 verification_id=scope.verification_id,as_of=_iso(now),
                 order_authorized=False,actual_fills=False,method_selected=False,
                 rows=0,eligible_events=0,matched_pairs=0,excluded={},
-                assessment=None,provenance="synthetic" if synthetic else "forward_observation")
+                assessment=None,receipt_end=_iso(upper),provenance="synthetic" if synthetic else "forward_observation")
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=15)) as db:
         db.execute("PRAGMA query_only=ON")
         columns={row[1] for row in db.execute("PRAGMA table_info(captures)")}
@@ -190,7 +193,7 @@ def read_snapshot_window(source, scope, *, start, as_of, synthetic=False):
             WHERE category=? AND symbol=? AND kind='snapshot'
               AND received>=? AND received<=?
             ORDER BY received LIMIT ?""",
-            (scope.category,scope.symbol,_iso(start),_iso(now),MAX_ROWS+1)).fetchall()
+            (scope.category,scope.symbol,_iso(start),_iso(upper),MAX_ROWS+1)).fetchall()
     report["rows"]=len(rows)
     if len(rows)>MAX_ROWS:
         report["status"]="bounded_window_exceeded"
@@ -202,7 +205,7 @@ def read_snapshot_window(source, scope, *, start, as_of, synthetic=False):
     for received,status,raw in rows:
         latest=None
         try:
-            q=_normalize(scope,received,status,raw,now)
+            q=_normalize(scope,received,status,raw,upper)
             if synthetic:
                 # Injected-time verification must never yield forward provenance.
                 from dataclasses import replace
