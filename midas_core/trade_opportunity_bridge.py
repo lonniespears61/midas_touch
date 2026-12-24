@@ -155,31 +155,23 @@ def _same_market_fields(q):
     return (q.bid,q.ask,q.bid_size,q.ask_size,q.session_kind,q.session_start,q.session_end)
 
 
-def evaluate(source, scope, *, costs, horizon_minutes, exit_cutoff,
-             min_support, lookback, clock=None):
-    """One bounded current opportunity assessment and explicit coverage gaps.
+def read_snapshot_window(source, scope, *, start, as_of, synthetic=False):
+    """Read a bounded historical window; no forecast or order issuance.
 
-    No historical forecast issuance: production clock is real UTC; injected
-    clocks are for deterministic verification only. History is restricted to
-    actual receipts known at decision time. The caller must independently
-    approve and verify the scope; no order authorization is ever returned.
+    The caller independently verifies scope and restricts authorized research
+    dates. Both actual event and receipt times are preserved.
     """
-    if (not isinstance(scope,SnapshotScope) or not isinstance(costs,CostEstimate) or
-            type(horizon_minutes) is not int or horizon_minutes not in HORIZONS or
-            horizon_minutes<=1 or type(min_support) is not int or
-            not 1<=min_support<=MAX_PAIRS or
-            not isinstance(lookback,timedelta) or not timedelta(0)<lookback<=MAX_LOOKBACK):
-        raise ValueError("Bounded research scope and explicit policy required")
-    now=utc(clock() if clock is not None else datetime.now(timezone.utc))
-    if utc(scope.verified_at)>now:
-        raise ValueError("Scope verification not yet available")
-    start=max(now-lookback,utc(scope.valid_from))
+    now=utc(as_of)
+    if (not isinstance(scope,SnapshotScope) or type(synthetic) is not bool
+            or utc(scope.verified_at)>now or not timedelta(0)<now-utc(start)<=MAX_LOOKBACK):
+        raise ValueError("Bounded verified snapshot window required")
+    start=max(utc(start),utc(scope.valid_from))
     path=Path(source).resolve(strict=True)
     report=dict(instrument=scope.symbol,category=scope.category,
                 verification_id=scope.verification_id,as_of=_iso(now),
                 order_authorized=False,actual_fills=False,method_selected=False,
                 rows=0,eligible_events=0,matched_pairs=0,excluded={},
-                assessment=None,provenance="synthetic" if clock is not None else "forward_observation")
+                assessment=None,provenance="synthetic" if synthetic else "forward_observation")
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=15)) as db:
         db.execute("PRAGMA query_only=ON")
         columns={row[1] for row in db.execute("PRAGMA table_info(captures)")}
@@ -189,7 +181,7 @@ def evaluate(source, scope, *, costs, horizon_minutes, exit_cutoff,
         indexes={row[1] for row in db.execute("PRAGMA index_list(captures)")}
         if "captures_market_cursor" not in indexes:
             report["status"]="missing_bounded_market_index"
-            return report
+            return report,{},None
         index_columns=[row[2] for row in db.execute("PRAGMA index_info(captures_market_cursor)")]
         if index_columns[:4]!=["category","symbol","kind","received"]:
             raise ValueError("Unexpected market cursor index")
@@ -202,7 +194,7 @@ def evaluate(source, scope, *, costs, horizon_minutes, exit_cutoff,
     report["rows"]=len(rows)
     if len(rows)>MAX_ROWS:
         report["status"]="bounded_window_exceeded"
-        return report
+        return report,{},None
     rejected=Counter()
     events={}
     conflicts=set()
@@ -211,7 +203,7 @@ def evaluate(source, scope, *, costs, horizon_minutes, exit_cutoff,
         latest=None
         try:
             q=_normalize(scope,received,status,raw,now)
-            if clock is not None:
+            if synthetic:
                 # Injected-time verification must never yield forward provenance.
                 from dataclasses import replace
                 q=replace(q,provenance="synthetic",session_policy=scope.session_policy)
@@ -230,6 +222,32 @@ def evaluate(source, scope, *, costs, horizon_minutes, exit_cutoff,
         events.pop(event,None)
     report["excluded"]=dict(sorted(rejected.items()))
     report["eligible_events"]=len(events)
+    report["status"]="snapshot_window_read"
+    return report,events,latest
+
+
+def evaluate(source, scope, *, costs, horizon_minutes, exit_cutoff,
+             min_support, lookback, clock=None):
+    """One bounded current opportunity assessment and explicit coverage gaps.
+
+    No historical forecast issuance: production clock is real UTC; injected
+    clocks are for deterministic verification only. History is restricted to
+    actual receipts known at decision time. The caller must independently
+    approve and verify the scope; no order authorization is ever returned.
+    """
+    if (not isinstance(scope,SnapshotScope) or not isinstance(costs,CostEstimate) or
+            type(horizon_minutes) is not int or horizon_minutes not in HORIZONS or
+            horizon_minutes<=1 or type(min_support) is not int or
+            not 1<=min_support<=MAX_PAIRS or
+            not isinstance(lookback,timedelta) or not timedelta(0)<lookback<=MAX_LOOKBACK):
+        raise ValueError("Bounded research scope and explicit policy required")
+    now=utc(clock() if clock is not None else datetime.now(timezone.utc))
+    if utc(scope.verified_at)>now:
+        raise ValueError("Scope verification not yet available")
+    report,events,latest=read_snapshot_window(source,scope,start=now-lookback,
+                                                as_of=now,synthetic=clock is not None)
+    if report["status"]!="snapshot_window_read":
+        return report
     if latest is None or latest.event_at not in events or not latest.available_at<=now<=latest.event_at+FRESH:
         report["status"]="no_fresh_eligible_current_quote"
         return report
