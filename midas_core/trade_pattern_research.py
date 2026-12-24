@@ -69,7 +69,7 @@ def _same_market(q):
     return (q.contract,q.feed,q.provenance,q.session_kind,q.session_start,q.session_end)
 
 
-def _result(pattern, quotes, costs, gap, cutoff):
+def _result(pattern, quotes, costs, gap):
     previous=None
     history=""
     after_entry=""
@@ -185,7 +185,7 @@ def research(quotes, *, patterns, costs, max_gap, start, end, exit_cutoff):
                 or any(a.event_at>=b.event_at or a.available_at>=b.available_at
                        for a,b in zip(rows,rows[1:]))):
             raise ValueError("Mixed market, duplicate, out-of-window or nonchronological evidence")
-    results=[_result(p,rows,costs,max_gap,cutoff) for p in patterns]
+    results=[_result(p,rows,costs,max_gap) for p in patterns]
     config=dict(version=VERSION,patterns=[p.name for p in patterns],
                 costs=costs.record(),gap_seconds=max_gap.total_seconds(),
                 start=_iso(start),end=_iso(end),exit_cutoff=_iso(cutoff))
@@ -214,7 +214,8 @@ def research_captured(source,scope,*,patterns,costs,max_gap,start,end,exit_cutof
     if end>now:
         raise ValueError("Cannot research a future window")
     coverage,events,_=read_snapshot_window(source,scope,start=start,
-                                         as_of=now,synthetic=clock is not None)
+                                         as_of=now,synthetic=clock is not None,
+                                         receipt_end=end-timedelta(microseconds=1))
     report=dict(coverage=coverage,research=None,order_authorized=False,
                 actual_fills=False,method_selected=False)
     if coverage["status"]!="snapshot_window_read":
