@@ -195,7 +195,8 @@ def assess(quote, pairs, *, as_of, horizon_minutes, exit_cutoff,
         return finish("no_trade_insufficient_displayed_size")
 
     eligible=[]
-    seen={}
+    seen={quote.event_at:quote.record()}
+    seen_ids={quote.evidence_id:quote.event_at}
     for pair in pairs:
         if not isinstance(pair,QuotePair):
             raise ValueError("Expected verified quote pair")
@@ -207,11 +208,13 @@ def assess(quote, pairs, *, as_of, horizon_minutes, exit_cutoff,
             raise ValueError("Future quote outcome forbidden")
         # The same source event cannot contribute two different observations.
         for q in (a,b):
-            k=(q.event_at,q.evidence_id)
+            k=q.event_at
             value=q.record()
-            if k in seen and seen[k]!=value:
+            if ((k in seen and seen[k]!=value) or
+                    (q.evidence_id in seen_ids and seen_ids[q.evidence_id]!=k)):
                 raise ValueError("Conflicting quote evidence")
             seen[k]=value
+            seen_ids[q.evidence_id]=k
         if (b.event_at-a.event_at==timedelta(minutes=horizon_minutes)
                 and a.bid==quote.bid and a.ask==quote.ask
                 and a.ask_size>=costs.quantity and b.bid_size>=costs.quantity
