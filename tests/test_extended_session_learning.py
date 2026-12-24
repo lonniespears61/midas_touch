@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
@@ -24,13 +25,13 @@ class ExtendedTests(unittest.TestCase):
         self.source=Path(self.tmp.name)/'source.sqlite3'
         self.dest=Path(self.tmp.name)/'learning.sqlite3'
         self.now=T
-        with sqlite3.connect(self.source) as db:
+        with closing(sqlite3.connect(self.source)) as db, db:
             db.execute('CREATE TABLE captures (received TEXT,category TEXT,symbol TEXT,kind TEXT,status TEXT,payload TEXT,PRIMARY KEY(received,category,symbol,kind))')
 
     def capture(self,symbol,category,rows):
         bars=[dict(time=(at-M).isoformat(),open=str(p),high=str(p),low=str(p),
                    close=str(p),volume=10,trading_sessions=label) for at,p,label in rows]
-        with sqlite3.connect(self.source) as db:
+        with closing(sqlite3.connect(self.source)) as db, db:
             db.execute('INSERT INTO captures VALUES (?,?,?,?,?,?)',
                 (_iso(self.now),category,symbol,'history','received_unverified',json.dumps({'bars':bars})))
 
