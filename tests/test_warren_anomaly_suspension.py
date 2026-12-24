@@ -1,6 +1,8 @@
 import importlib.util
+import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime
 from pathlib import Path
 from midas_core.anomaly_suspension import AnomalySuspension
@@ -35,6 +37,29 @@ class WarrenAnomalyTests(unittest.TestCase):
         self.assertFalse(w.assess(1000, 0, 50, -10).approved)
         self.assertTrue(w.assess(1000, 0, 35, 25).approved)
         self.assertFalse(w.assess(1000, 0, 50, 25).approved)
+
+    def test_connections_closed_on_success_duplicate_and_failed_release(self):
+        opened = []
+        connect = sqlite3.connect
+
+        def track(path):
+            opened.append(connect(path))
+            return opened[-1]
+
+        now = at("2026-12-11")
+        with patch("midas_core.anomaly_suspension.sqlite3.connect", side_effect=track):
+            ledger = AnomalySuspension(self.path, verify_owner=lambda *args: True)
+            ledger.record("a", now)
+            ledger.record("a", now)
+            with self.assertRaises(ValueError):
+                ledger.authorize("other", now, authorization="test")
+            self.assertIsNotNone(ledger.entry_block_reason(now))
+            ledger.authorize("a", now, authorization="test")
+            self.assertIsNone(ledger.entry_block_reason(now))
+        self.assertTrue(opened)
+        for db in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("SELECT 1")
 
     def test_persistence_duplicate_and_weekend(self):
         self.ledger.record("a", at("2026-12-11"))
