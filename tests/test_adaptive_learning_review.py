@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -111,7 +112,7 @@ class AdaptiveTests(unittest.TestCase):
 
     def test_bridge_opt_in_uses_same_clock_and_no_duplicate_cohorts(self):
         source=Path(self.tmp.name)/'source.sqlite3'
-        with sqlite3.connect(source) as db:
+        with closing(sqlite3.connect(source)) as db, db:
             db.execute('CREATE TABLE captures (received TEXT,category TEXT,symbol TEXT,kind TEXT,status TEXT,payload TEXT,PRIMARY KEY(received,category,symbol,kind))')
         self.now=T
         with self.ledger() as l, MarketLearningBridge(source,l,verified_feed='fixture',
