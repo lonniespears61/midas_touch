@@ -24,6 +24,14 @@ def _json(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def later_price_revision(prior, evidence):
+    """Only a later receipt of the identical endpoint with a changed price."""
+    return (prior['price'] != evidence['price'] and
+            evidence['available_at'] > prior['available_at'] and
+            {k:v for k,v in prior.items() if k not in ('price','available_at')} ==
+            {k:v for k,v in evidence.items() if k not in ('price','available_at')})
+
+
 def _market(key):
     return (key.instrument, key.feed, key.price_basis, key.session_kind)
 
@@ -173,7 +181,7 @@ class ProspectiveLedger:
                         (identity, _json(_market(k)), f.session, _iso(target), _iso(now), encoded))
         return identity
 
-    def accept(self, observation):
+    def accept(self, observation, *, keep_first_on_price_revision=False):
         """Grade matching forecasts when the correct endpoint actually arrives.
 
         A late observation can grade an old forecast even after session end or
@@ -196,6 +204,10 @@ class ProspectiveLedger:
                 if ({k:v for k,v in prior.items() if k != 'available_at'} !=
                         {k:v for k,v in evidence.items() if k != 'available_at'} or
                         evidence['available_at'] < prior['available_at']):
+                    if keep_first_on_price_revision and later_price_revision(prior,evidence):
+                        # The collector retains both raw captures. Keep the
+                        # first grade for observation-only forward learning.
+                        return []
                     raise ValueError('Conflicting endpoint; reconcile without rewriting evidence')
                 return []
             rows = self.db.execute("""
