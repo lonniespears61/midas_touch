@@ -12,7 +12,7 @@ import sqlite3
 
 from midas_core.equity_learning_sessions import equity_windows
 from midas_core.market_archive import cutoff
-from midas_core.prospective_outcome_ledger import _iso,_json,Observation
+from midas_core.prospective_outcome_ledger import _iso,_json,Observation, later_price_revision
 from midas_core.pythagoras import Snapshot,endpoint_return,utc
 from midas_core.session_calendar import ET
 
@@ -195,7 +195,7 @@ class NewsEvidence:
                 ON CONFLICT(market) DO UPDATE SET cursor=excluded.cursor""",(market,cursor))
         return added
 
-    def observe(self,bars,now):
+    def observe(self,bars,now,*,keep_first_on_price_revision=False):
         """Use the same normalized market observations; exact timestamps only."""
         if not bars:
             return 0
@@ -225,7 +225,10 @@ class NewsEvidence:
                         if prior:
                             if ({k:v for k,v in prior.items() if k!='available_at'}!=
                                 {k:v for k,v in new.items() if k!='available_at'}):
-                                raise ValueError('Conflicting news-study endpoint; reconcile')
+                                if not (keep_first_on_price_revision and later_price_revision(prior,new)):
+                                    raise ValueError('Conflicting news-study endpoint; reconcile')
+                                # Keep the original research observation; the
+                                # raw collector retains the revised capture.
                         else:
                             prior=new
                     evidence.append(prior)
