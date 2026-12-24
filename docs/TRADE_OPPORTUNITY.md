@@ -26,6 +26,54 @@ Premarket and after-hours stock/ETF research requires an explicit provider-verif
 
 All assessments expose common instrument type, quantity unit, USD purchase exposure, estimated net profit and empirical profitable fraction. These can be compared as research evidence with support, exposure, horizon and uncertainty visible; they are not an automatic selection or risk-approved order. Stock/ETF sides are buy/sell; options buy-to-open/sell-to-close. No shorts, margin, exercises or broker access added.
 
+## Read-only collector bridge
+
+`midas_core.trade_opportunity_bridge.evaluate` reads the existing indexed
+`captures` journal as documented by the independent collector. It queries one
+authorized category and instrument, snapshot rows only, bounded by actual
+receipt time (maximum seven days and 10,000 rows). It refuses an absent or
+unexpected market cursor index instead of scanning the whole collector.
+There are no provider calls, source writes, duplicate market archives, account
+reads, scheduled tasks or runtime changes.
+
+The trusted caller must provide a separately verified SnapshotScope: exact
+instrument and provider instrument ID; evidence reference for inventory
+admission, listing/contract identity, continuous identity and price basis,
+USD and size units, timestamp and session semantics; earliest valid interval;
+and actual scope verification time. A scope object is not itself independent
+verification. The adapter checks the collector feed, symbol, canonical
+receipt, epoch-millisecond quote timestamp, explicit zero delay, positive
+two-sided prices and whole displayed sizes. Options additionally require
+matching discovery metadata including multiplier, right, strike, expiration,
+underlying and provider instrument ID. Equities require matching provider
+instrument ID and separately verified stable listing identity. Contradictory
+currency fields are rejected; absent currency is eligible only if the
+independent source verification establishes USD. The initial scope is strict;
+older snapshots without the metadata, unknown delay or unverified session
+labels remain gaps, not estimates.
+
+Identical repeated quote events contribute only once; conflicting events are
+excluded and counted, without modifying the original journal. No fallback
+from an invalid latest capture to an older quote. Exact elapsed-horizon
+pairs must remain in the same verified session; no timestamp rounding,
+nearest-quote substitution or assumed liquidity. At issuance the reference
+must still be fresh using the real clock; injected clocks produce synthetic
+results only. No proposal is created from a stale historical quote.
+The adapter returns explicit coverage/rejection counts and an assessment
+when eligible, with source lineage and the existing no-order flag.
+A seven-day bound and strict matching are initial engineering limits,
+not chosen profitable trading rules.
+
+Actual Windows deployment, independent verification of the Webull snapshot
+semantics and inventory scope, and inspection of the stored local fields
+remain required. In particular the collector documentation records unknown
+snapshot delay, missing fields and incomplete rotation coverage; collecting
+a snapshot alone does not establish executable quotes or sufficient pairs.
+No actual opportunity, forward profitability or paper trade is claimed.
+The bridge consumes the existing collector schema without altering Codex's
+pending collection work. Durable prospective proposal/outcome persistence
+and independent validation are separate remaining work.
+
 ## Integration and evidence still required
 
 - Obtain verified exact instrument quote-pair history from the authorized local common data interface, including current and historical displayed size units, provider event/receipt time, delay and session coverage. Strict same-instrument and same-entry-price matching may be sparse, particularly for 0DTE; report insufficient support, do not invent it. The exact elapsed horizon is not a rounded minute endpoint or arbitrary substituted observation.
