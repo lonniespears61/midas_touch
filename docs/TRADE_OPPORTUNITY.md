@@ -270,6 +270,53 @@ retention. Actual Windows scheduling/deployment, verified source coverage,
 feature derivation, real prospective outcomes and independent performance
 validation remain separate. No order authorization or spending.
 
+## Existing continuous service deployment (opt-in)
+
+The existing `market_learning_bridge` command accepts an optional
+`--pattern-config <local manifest path>`. It calls PatternLearningService
+in the same process and existing prospective ledger, after the existing
+Cronkite ingestion step and before the equity-bar learning tick. The
+default command remains unchanged. This is an observation-only integration;
+do not launch a second learner or modify the collector.
+
+The local JSON manifest must have version `pattern-learning-service.v1`,
+mode `observation_only`, and a nonempty `plans` list (maximum 16 explicit
+instrument/session plans per initial bounded deployment). Each plan requires:
+
+- instrument (US_STOCK/US_ETF category, symbol and verified security_id; or
+  US_OPTION category, exact symbol, underlying, expiration, strike, right and
+  multiplier);
+- provider_instrument_id, valid_from, verified_at, verification_id, size_unit;
+- session_kind, start, exit_cutoff and optional verified session_policy;
+- patterns (explicit objects with entry and exit strings);
+- costs (version, quantity, fees, slippage, allocated_operating);
+- max_gap_seconds, window_sessions and min_support.
+
+All timestamp values must be timezone-aware. Do not turn example/test
+identities, costs, gaps or candidate choices into verified production inputs.
+Only admit actual independently verified scopes, with an auditable reference
+to identity, units, source and admission evidence. The manifest is frozen
+during a process; changing or omitting unfinished session plans on restart
+requires reconciliation. Future plans wait for their verified start and
+availability. Completed historical scopes can grade preserved forecasts but
+cannot create historical ones. Same-day option scopes do not roll forward
+automatically to new contracts.
+
+The service invokes the connected cycle with bounded batches and daily
+pruning. The CLI does not implicitly install verified news-coverage or market
+feature callbacks: existing news ingestion continues, while the pattern
+path reports unknown news coverage and learns quote-pattern-only until the
+authorized adapter is available. This is not a verified no-news interval.
+Full market/news feature learning, sustained fresh-tail throughput and
+supervised status reporting remain acceptance requirements.
+
+Deployment owner must preserve local changes and existing schedules, confirm
+source/ledger paths and service ownership, reconcile the current local
+collector worktree, integrate the opt-in flag in the existing supervisor,
+supply verified session manifests, and validate real prospective feedback
+and retention. No additional process, subscription or orders. Synthetic CLI
+and service regression is not evidence of deployment on the owner's PC.
+
 ## Integration and evidence still required
 
 - Obtain verified exact instrument quote-pair history from the authorized local common data interface, including current and historical displayed size units, provider event/receipt time, delay and session coverage. Strict same-instrument and same-entry-price matching may be sparse, particularly for 0DTE; report insufficient support, do not invent it. The exact elapsed horizon is not a rounded minute endpoint or arbitrary substituted observation.

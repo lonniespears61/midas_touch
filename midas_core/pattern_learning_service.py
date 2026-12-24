@@ -1,0 +1,157 @@
+"""Opt-in session plans for the existing observation-only learning service.
+
+No automatic instrument admission, broker queries, scheduler or new process.
+A trusted deployment owner supplies independently verified local plans.
+"""
+from datetime import datetime,timedelta
+import json
+from pathlib import Path
+
+from midas_core.pattern_learning_cycle import PatternLearningCycle
+from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
+from midas_core.trade_opportunity_bridge import SnapshotScope
+from midas_core.trade_pattern_research import Pattern
+from midas_core.prospective_outcome_ledger import _iso,_json
+from midas_core.market_archive import cutoff
+from midas_core.equity_learning_sessions import equity_windows
+from midas_core.session_calendar import ET
+from midas_core.pythagoras import utc
+
+MAX_PLANS=16
+MAX_CONFIG_BYTES=262144
+VERSION="pattern-learning-service.v1"
+
+
+def _instant(value):
+    return utc(datetime.fromisoformat(value))
+
+
+def _plan(row):
+    if not isinstance(row,dict):
+        raise ValueError("Expected explicit verified session plan")
+    required={"instrument","provider_instrument_id","valid_from","verified_at",
+              "verification_id","size_unit","session_kind","start","exit_cutoff",
+              "patterns","costs","max_gap_seconds","window_sessions","min_support"}
+    if not required<=row.keys() or row.keys()-required-{"session_policy"}:
+        raise ValueError("Incomplete or unknown pattern session plan fields")
+    item=row["instrument"]
+    if not isinstance(item,dict):
+        raise ValueError("Explicit instrument identity required")
+    if item.get("category")=="US_OPTION":
+        if set(item)!={"category","symbol","underlying","expiration","strike","right","multiplier"}:
+            raise ValueError("Exact option metadata required")
+        instrument=OptionContract(item["symbol"],item["underlying"],
+                    datetime.strptime(item["expiration"],"%Y-%m-%d").date(),
+                    item["strike"],item["right"],item["multiplier"])
+    else:
+        if set(item)!={"category","symbol","security_id"}:
+            raise ValueError("Exact equity listing identity required")
+        instrument=EquityInstrument(item["symbol"],item["category"],item["security_id"])
+    scope=SnapshotScope(instrument,row["provider_instrument_id"],_instant(row["valid_from"]),
+                        _instant(row["verified_at"]),row["verification_id"],row["size_unit"],
+                        row.get("session_policy"))
+    start,end=map(_instant,(row["start"],row["exit_cutoff"]))
+    windows=equity_windows(start.astimezone(ET).date(),scope.session_policy)
+    bounds=windows.get(row["session_kind"])
+    if (not bounds or not bounds[0]<=start<end<=bounds[1]
+            or start<utc(scope.valid_from)
+            or scope.category=="US_OPTION" and (
+                instrument.expiration!=start.astimezone(ET).date()
+                or instrument.multiplier!=100 or instrument.underlying!="SPY"
+                or row["session_kind"]!="regular" or scope.session_policy is not None)):
+        raise ValueError("Invalid verified session or cutoff")
+    if (not isinstance(row["patterns"],list) or not 1<=len(row["patterns"])<=64
+            or any(not isinstance(p,dict) or set(p)!={"entry","exit"} for p in row["patterns"])):
+        raise ValueError("Explicit bounded pattern cohort required")
+    patterns=tuple(Pattern(**p) for p in row["patterns"])
+    if len(set(patterns))!=len(patterns):
+        raise ValueError("Duplicate pattern candidate")
+    if (not isinstance(row["costs"],dict) or set(row["costs"])!=
+            {"version","quantity","fees","slippage","allocated_operating"}):
+        raise ValueError("Explicit versioned cost estimate required")
+    costs=CostEstimate(**row["costs"])
+    gap,window,minimum=(row[k] for k in ("max_gap_seconds","window_sessions","min_support"))
+    if (type(gap) is not int or not 1<=gap<=1800 or type(window) is not int
+            or not 1<=window<=90 or type(minimum) is not int or not 1<=minimum<=10000):
+        raise ValueError("Explicit bounded continuity and support policy required")
+    key=(scope.category,scope.symbol,row["session_kind"],_iso(bounds[0]))
+    return key,scope,dict(session_kind=row["session_kind"],start=start,exit_cutoff=end,
+        patterns=patterns,costs=costs,max_gap=timedelta(seconds=gap),
+        window_sessions=window,min_support=minimum),bounds[1]
+
+
+def load_plans(path):
+    """Parse an explicit local manifest; labels do not authenticate verification."""
+    path=Path(path)
+    with path.open("rb") as f:
+        raw=f.read(MAX_CONFIG_BYTES+1)
+    if len(raw)>MAX_CONFIG_BYTES:
+        raise ValueError("Oversized pattern manifest")
+    data=json.loads(raw.decode("utf-8-sig"))
+    if (not isinstance(data,dict) or set(data)!={"version","mode","plans"}
+            or data["version"]!=VERSION or data["mode"]!="observation_only"
+            or not isinstance(data["plans"],list) or not 1<=len(data["plans"])<=MAX_PLANS):
+        raise ValueError("Explicit bounded observation-only session manifest required")
+    result={}
+    for row in data["plans"]:
+        key,scope,kwargs,end=_plan(row)
+        if key in result:
+            raise ValueError("Duplicate instrument/session plan")
+        result[key]=(scope,kwargs,end)
+    return result
+
+
+class PatternLearningService:
+    """Called by the existing learner loop; no separate worker.
+
+    Plans are fixed during this process. Never silently swap scope, policy,
+    or skip unfinished streams after a restart. Future session plans wait
+    until their start and verification clock. Old retained plans can grade
+    existing forecasts but cannot create historical ones.
+    """
+    def __init__(self,ledger,source,manifest):
+        self.ledger,self.source=ledger,source
+        self.plans=load_plans(manifest)
+        self.cycles={}
+        self.last_prune=None
+        # Existing unfinished scopes must remain represented after restart.
+        if ledger.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pattern_cycle_streams'").fetchone():
+            for encoded,state in ledger.db.execute("SELECT configuration,state FROM pattern_cycle_streams"):
+                state=json.loads(state)
+                if state["ended"]:
+                    continue
+                cfg=json.loads(encoded)
+                market=json.loads(cfg["market"])
+                matched=False
+                for scope,kw,end in self.plans.values():
+                    if (scope.instrument.instrument==market[0]
+                        and kw["session_kind"]==market[2]
+                        and _iso(end)==market[4]):
+                        matched=True
+                        break
+                if not matched:
+                    raise ValueError("Unfinished pattern stream missing from manifest")
+
+    def tick(self,*,news_coverage=None,conditions=None):
+        now=utc(self.ledger.clock())
+        boundary=_instant(cutoff(now))
+        reports=[]
+        for key,(scope,kw,end) in self.plans.items():
+            if kw["start"]<boundary:
+                if end>=boundary:
+                    raise ValueError("Session plan crosses expired evidence boundary")
+                continue
+            if kw["start"]>now or utc(scope.verified_at)>now:
+                continue
+            if key not in self.cycles:
+                self.cycles[key]=PatternLearningCycle(self.ledger,self.source,scope,**kw)
+            # Finished streams return a lightweight status and no further reads.
+            reports.append(self.cycles[key].tick(news_coverage=news_coverage,conditions=conditions))
+        if self.cycles and self.last_prune!=now.date():
+            next(iter(self.cycles.values())).prune()
+            self.last_prune=now.date()
+        return dict(component="pattern_learning",status="observing" if reports else "no_active_verified_session",
+                    streams=reports,configured=len(self.plans),
+                    news_coverage="callback" if news_coverage else "unknown",
+                    market_features="callback" if conditions else "quote_pattern_only",
+                    actual_fills=False,order_authorized=False,method_selected=False)
