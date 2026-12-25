@@ -5,8 +5,9 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from unittest.mock import patch
 
-from midas_core.jimmy_daily_report import build,deliver
+from midas_core.jimmy_daily_report import build,deliver,pattern_lesson,ben_owner_section
 from midas_core.prospective_outcome_ledger import ProspectiveLedger
 from midas_core.paper_recovery import migrate
 
@@ -69,6 +70,63 @@ class JimmyTests(unittest.TestCase):
         self.assertNotIn("'account'",r['report'])
         r=build(DAY,now=T,barry_journal=path,account_key='wrong')
         self.assertIn('complete account activity unverified',r['report'])
+
+    def test_owner_review_communicates_conclusion_not_statistics(self):
+        data=dict(provenance='forward_observation',status='end_of_recorded_sessions',
+                  coverage=dict(issued=348,scored=348,awaiting_data=0,awaiting_target=0),
+                  comparisons=[dict(matched=174,instrument='SPY',session_kind='regular',
+                                    horizon_minutes=1,candidate='lookback=1',candidate_brier=.4971,baseline_brier=.4972)],
+                  news_research=dict(completed=2,prior_completed=2),
+                  report='348 forecasts scored; Brier 0.497 vs pooled 0.497')
+        ledger=self.root/'learning.db'
+        with ProspectiveLedger(ledger,provenance='forward_observation',clock=lambda:T):
+            pass
+        with patch('midas_core.jimmy_daily_report.ben_review',return_value=data):
+            r=build(DAY,now=T,expected_close=CLOSE,learning_ledger=ledger)
+        for phrase in ('no measurable difference','no strategy change justified',
+                       'Entry/exit profit learning not evidenced','No independently demonstrated news advantage',
+                       'Actual order/fill evidence unavailable','Next:'):
+            self.assertIn(phrase,r['report'])
+        for phrase in ('348 forecasts','174 matched','Brier','0.497'):
+            self.assertNotIn(phrase,r['report'])
+
+    def test_pattern_lesson_distinguishes_modeled_net_and_incomplete(self):
+        from midas_core.market_learning_bridge import current_session
+        from midas_core.pattern_profit_learning import PatternProfitLearning
+        from midas_core.prospective_outcome_ledger import _iso
+        ledger=self.root/'patterns.db'
+        with ProspectiveLedger(ledger,provenance='synthetic',clock=lambda:T) as l:
+            PatternProfitLearning(l)
+            for ident,terminal in (
+                    ('positive',dict(status='resolved',net='2',evaluated_at=_iso(T))),
+                    ('negative',dict(status='resolved',net='-1',evaluated_at=_iso(T))),
+                    ('future',dict(status='resolved',net='0',evaluated_at=_iso(T+timedelta(minutes=1))))):
+                ep=dict(recorded_at=_iso(T-timedelta(minutes=10)),terminal=terminal)
+                with l.db:
+                    l.db.execute('INSERT INTO pattern_episodes VALUES(?,?,?,?,?,?,?)',
+                                 (ident,'fixture','U/D',current_session(T),ep['recorded_at'],'resolved',json.dumps(ep)))
+        result=pattern_lesson(ledger,DAY,T,'synthetic')
+        self.assertIn('losing, profitable modeled outcomes',result)
+        self.assertIn('Some episodes remain unresolved',result)
+        self.assertIn('actual fills not established',result)
+        self.assertNotIn('break-even',result)
+        with self.assertRaises(ValueError):
+            pattern_lesson(ledger,DAY,T,'forward_observation')
+
+    def test_cronkite_reports_scope_without_inventing_impact(self):
+        path=self.root/'news.db'
+        with closing(sqlite3.connect(path)) as db,db:
+            db.execute('CREATE TABLE observations(id INTEGER PRIMARY KEY,story TEXT,source TEXT,identity TEXT,fingerprint TEXT,observed_at TEXT,payload TEXT)')
+            for story,title,status,symbols in [('a','Candidate market release','reported',['SPY']),
+                                                ('b','Unverified general claim','unverified',[])]:
+                item=dict(title=title,status=status,source_name='Fixture',relevance_status='candidate',affected_symbols=symbols)
+                db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
+                           (story,'fixture','https://example.invalid','hash',T.isoformat(),json.dumps(item)))
+        r=build(DAY,now=T,expected_close=CLOSE,cronkite_journal=path)
+        self.assertIn('candidate for SPY',r['report'])
+        self.assertIn('affected market not established',r['report'])
+        self.assertIn('Market impact not established',r['report'])
+        self.assertIn('compare these candidates with observed market outcomes',r['report'])
 
     def test_sends_only_ready_actual_report_through_existing_interface(self):
         calls=[]
