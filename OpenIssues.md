@@ -3,9 +3,19 @@ Updated: December 22, 2026
 
 **Only pending work.** This is the sole authoritative work queue. Remove verified completed items immediately after each task; retain completion evidence in commits, tests, and PR review, not here. Amend remaining scope, ownership, dependencies and next action with each handoff. GitHub numbered issues are archived reference material only, not assignments. PRs remain code-review records. Do not launch a deferred item or switch assignments without direction. Trading runtime remains suspended; no paper or live orders, restart or new spending authorized. Use the latest main, preserve local/unmerged changes and coordinate concurrent edits.
 
+## Primary development priorities — Decide, Trade, Learn
+
+Owner direction December 27, 2026: prioritize building the following three capabilities, in this order. This supersedes earlier sequencing that treats supporting work as independent business objectives.
+
+1. **Decide:** determine what to trade, when, how much and when to exit, or whether to do nothing. The decision engine owns the trading choices; establish the smallest evidence-supported decision capability first.
+2. **Trade:** execute the buy/sell decisions made by the decision engine. The mechanical execution path does not make trading choices.
+3. **Learn:** improve the decision engine from actual decision outcomes and validated evidence.
+
+Market data, news, monitoring, reconciliation, safety controls and reporting support these capabilities; prioritize them only as necessary to enable or protect the three core capabilities. Independent workers may continue necessary supporting work in parallel without taking over active claims. Preserve unfinished local changes, existing approval and safety gates, no-exercise/no-overnight-options rule, stock holding restrictions and paper/live suspension. This priority change does not authorize orders, restart, spending or a new strategy.
+
 ## Immediate owner-approved milestones — Continuous observation, prediction and daily learning review
 
-**December 21, 2026 direction.** Prioritize the first two end-to-end milestones: automatic continuous market observation and prospective probability forecasting/evaluation without orders. Cronkite news intelligence and Ben news-impact research proceed in parallel. Jimmy's original three-section format was superseded by the December 26 executive-only reporting direction below. Never substitute historical replay, synthetic results or invented findings for actual forward observations. Report only verified capability changes and evidence. Immediate critical Telegram alerts remain mandatory.
+**December 21, 2026 supporting milestones (subject to December 27 priorities above).** automatic continuous market observation and prospective probability forecasting/evaluation without orders. Cronkite news intelligence and Ben news-impact research proceed in parallel. Jimmy's original three-section format was superseded by the December 26 executive-only reporting direction below. Never substitute historical replay, synthetic results or invented findings for actual forward observations. Report only verified capability changes and evidence. Immediate critical Telegram alerts remain mandatory.
 
 - [ ] Codex completes the existing read-only collector assignment, without interrupting collection or modifying other workers' files. Additional discovery, multi-day tracking, provider measurements and short-dated option scope from today's architecture discussion require a coordinated scope update after the current claim is reconciled; do not overwrite active collector work.
 - [ ] ChatGPT: complete operational acceptance of the integrated equity observation, prospective Pi/Ben feedback and daily learning review. Verify supported premarket/regular/after-hours coverage, exact option endpoints, common read interface, actual matured outcomes, retention, correction/restart behavior and continued learning below 51%. No order path.
