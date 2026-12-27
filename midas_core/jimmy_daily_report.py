@@ -204,8 +204,93 @@ def barry_section(path,account_key,day,now):
     return lines,'recorded'
 
 
+def _amount(value):
+    if value is None or isinstance(value,bool):
+        raise ValueError('Missing verified amount')
+    amount=Decimal(str(value))
+    if not amount.is_finite():
+        raise ValueError('Nonfinite financial amount')
+    return amount
+
+
+def _money(value):
+    return f"${value:,.2f}" if value>=0 else f"-${-value:,.2f}"
+
+
+def _percent(net,basis):
+    return f"{net/basis*100:+.2f}%" if basis>0 else 'unavailable'
+
+
+def executive_financial(day,now,close,account_key,review,provenance):
+    """Render independently reconciled account evidence supplied by accounting.
+
+    This is a read-only presentation interface, not a settlement calculator
+    or verifier of broker authenticity. No caller currently supplies a
+    reconciled production view; missing evidence stays explicitly unknown.
+    """
+    if (not account_key or not isinstance(review,dict) or
+            review['account_key']!=account_key or review['session']!=day.isoformat() or
+            review['provenance']!=provenance or review['mode']!='paper' or
+            review['currency']!='USD' or review['coverage_verified'] is not True or
+            review['costs_verified'] is not True or close is None or
+            not close<=_clock(review['as_of'])<=now):
+        raise ValueError('Missing reconciled closing evidence')
+    opening,closing,net=map(_amount,(review['opening_bank'],review['closing_bank'],review['daily_true_net']))
+    if opening<0 or closing<0:
+        raise ValueError('Invalid bank balance')
+    trades,positions=review['trades'],review['positions']
+    if not isinstance(trades,list) or not isinstance(positions,list):
+        raise ValueError('Invalid account inventory')
+    lines=['Paper trading','Trades today:']
+    if not trades:
+        lines.append('None — reconciled.')
+    seen=set()
+    for item in trades:
+        symbol,kind=item['symbol'],item['instrument_type']
+        if (kind not in ('stock','etf','option') or not isinstance(symbol,str) or
+                not re.fullmatch(r'[A-Z0-9. -]{1,40}',symbol) or (kind,symbol) in seen):
+            raise ValueError('Invalid trade identity')
+        seen.add((kind,symbol))
+        bought,sold=map(_amount,(item['bought_usd'],item['sold_usd']))
+        bq,sq=item['bought_quantity'],item['sold_quantity']
+        if (bought<0 or sold<0 or type(bq) is not int or type(sq) is not int or
+                min(bq,sq)<0 or not bq+sq or bool(bq)!=bool(bought) or bool(sq)!=bool(sold)):
+            raise ValueError('Invalid trade totals')
+        result='not realized'
+        if sq:
+            realized,basis=map(_amount,(item['realized_net'],item['realized_cost_basis']))
+            if basis<=0:
+                raise ValueError('Missing realized cost basis')
+            result=f'{_money(realized)} ({_percent(realized,basis)})'
+        elif item['realized_net'] is not None or item['realized_cost_basis'] is not None:
+            raise ValueError('Unexpected realized amount')
+        lines.append(f'{symbol} ({kind}): bought {bq} {_money(bought)}; sold {sq} {_money(sold)}; net {result}.')
+    lines.extend((f'Daily net profit: {_money(net)} ({_percent(net,opening)} of opening bank)',
+                  f'Closing bank: {_money(closing)}'))
+    violations=[]
+    if not positions:
+        lines.append('Open positions: None — reconciled.')
+    else:
+        lines.append('Open positions:')
+        for item in positions:
+            symbol,kind,qty=item['symbol'],item['instrument_type'],item['quantity']
+            if (kind not in ('stock','etf','option') or not isinstance(symbol,str) or
+                    not re.fullmatch(r'[A-Z0-9. -]{1,40}',symbol) or type(qty) is not int or qty<=0):
+                raise ValueError('Invalid closing position')
+            reason=item.get('authorization_reason')
+            authorized=(kind=='stock' and item.get('overnight_authorized') is True
+                        and isinstance(reason,str) and bool(reason.strip()))
+            unrealized=_amount(item['unrealized_net'])
+            detail=_clean(reason,100) if authorized else 'UNAUTHORIZED — critical exception'
+            lines.append(f'{symbol} ×{qty}: {detail}; unrealized {_money(unrealized)}.')
+            if not authorized:
+                violations.append(symbol)
+    return lines,violations
+
+
 def build(day,*,learning_ledger=None,cronkite_journal=None,barry_journal=None,
-          account_key=None,expected_close=None,now=None,provenance='forward_observation'):
+          account_key=None,expected_close=None,now=None,provenance='forward_observation',
+          account_review=None):
     """Current exchange-day snapshot; no historical broker reconstruction.
 
     Expected close is the last independently verified supported market window
@@ -254,9 +339,22 @@ def build(day,*,learning_ledger=None,cronkite_journal=None,barry_journal=None,
     label='TEST ONLY' if provenance=='synthetic' else ('Daily review' if ready else 'Interim review')
     # Legacy prefix is required by the existing TelegramAlerts.send_newsboy.
     header=f"MIDAS NEWSBOY | Jimmy | {label} | {day.isoformat()} | {now.astimezone(ET):%H:%M} ET"
-    text='\n'.join([header,'','Cronkite — What did we find?',*cron,'',
-                    'Ben — What did we learn, and what should we do next session?',*ben_lines,'',
-                    'Barry — What did we actually do?',*barry])
+    # Routine worker evidence stays out of the executive message.
+    violations=[]
+    try:
+        financial,violations=executive_financial(day,now,expected_close,account_key,account_review,provenance)
+    except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation):
+        financial=['Paper trading','Trades today: Actual order/fill evidence unavailable or incomplete.']
+        # Legacy journal fills are cumulative, not verified daily transactions.
+        financial.extend(line for line in barry if ' ET — ' in line)
+        financial.extend(('Daily net profit: Unverified','Closing bank: Unverified',
+                          'Open positions: Unverified'))
+    status='RED — Trading suspended.'
+    action='None requested; reconciliation remains assigned to the workers.'
+    if violations:
+        status='RED — Closing position exception.'
+        action='Review unauthorized closing positions immediately.'
+    text='\n'.join([header,'',*financial,'',f'Status: {status}',f'Executive action required: {action}'])
     if len(text)>LIMIT:
         # Fail safely instead of cutting a section, recommendation or limitation.
         raise ValueError('Daily review exceeds private transport limit')
