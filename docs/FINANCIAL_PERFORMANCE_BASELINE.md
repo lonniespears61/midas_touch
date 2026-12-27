@@ -72,3 +72,12 @@ Win rate alone is not a success claim. A high win rate can still lose money when
 ## Change control
 
 Ben may propose findings or rule changes but cannot install them automatically. Any later change to the fixed cost, profit objective, performance definition or strategy rule must be explicit and versioned.
+
+
+## Jimmy daily account evidence (December 26)
+
+Use `midas_core.paper_fill_report.jimmy_account_review` to adapt the existing `closed_session` calculation to Jimmy's `account_review` interface for fully reconciled, flat same-day SPY option sessions, including verified no-trade days. The accounting caller must establish actual paper-account identity, complete current-session execution coverage (including every execution in a cumulative order), absence of exercise/assignment and open orders, verified opening/closing positions and actual per-order charges. Provide the existing operating-cost reconciliation; incomplete billing remains provisional.
+
+The trusted settlement adds explicit source provenance, observation time, `execution_coverage_verified`, `same_session_execution_ids`, `exercise_or_assignment`, `open_orders` and a bank record with verified identity, session, currency, provenance, opening/closing observations and verified net nontrade balance movements. Bank uses the independently observed broker balance; it is not the opening balance plus daily true net. External operating expenses may affect true net without affecting broker equity. The bank bridge requires the exact independently reconciled balance difference after broker fees and net nontrade movements. Per-instrument return uses realized entry cost including entry fees; daily true-net return uses opening bank. No new ledger or provider call is introduced.
+
+Missing/inconsistent evidence returns no complete review. This adapter is not evidence authentication, stock/carryover settlement, live-mode support or an immediate closing-position alert. Existing stock holding exceptions remain unchanged; verified positions and exceptions must be handled independently of complete financial settlement. Local Barry/Operations integration and actual same-account bank/fill/fee evidence remain required before reporting actual financial figures. Never create synthetic settlement data for operational use.
