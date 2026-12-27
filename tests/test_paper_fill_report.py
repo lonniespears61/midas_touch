@@ -133,3 +133,9 @@ class JimmyAccountReviewTests(unittest.TestCase):
         self.inventory["fills"][0]["contract"]=self.symbol
         self.evidence["bank"]["closing_observed_at"]=self.day+"T21:06:00+00:00"
         self.assertIsNone(self.review())
+
+
+    def test_execution_after_closing_bank_is_not_reconciled(self):
+        self.evidence["bank"]["closing_observed_at"]=self.day+"T21:01:00+00:00"
+        self.inventory["fills"][1]["filled_time"]=self.day+"T21:03:00+00:00"
+        self.assertIsNone(self.review())
