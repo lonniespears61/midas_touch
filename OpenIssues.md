@@ -11,6 +11,8 @@ Owner direction December 27, 2026: prioritize building the following three capab
 2. **Trade:** execute the buy/sell decisions made by the decision engine. The mechanical execution path does not make trading choices.
 3. **Learn:** improve the decision engine from actual decision outcomes and validated evidence.
 
+Owner clarification December 27: the initial decision engine need not be perfect or demonstrate consistent profitability before supervised paper testing. Use the best available evidence-supported experimental decision policy, record the reason, expected outcome, chosen instrument, size and exit/hold logic before execution, and evaluate actual outcomes and abstentions to improve subsequent choices. Unknown evidence stays unknown; no forced trades. Prioritize a learnable initial policy over optimizing forecasts or exhaustive research. Do not waive existing safety, independent risk, data eligibility, experimental strategy approval or supervised paper release requirements.
+
 Market data, news, monitoring, reconciliation, safety controls and reporting support these capabilities; prioritize them only as necessary to enable or protect the three core capabilities. Independent workers may continue necessary supporting work in parallel without taking over active claims. Preserve unfinished local changes, existing approval and safety gates, no-exercise/no-overnight-options rule, stock holding restrictions and paper/live suspension. This priority change does not authorize orders, restart, spending or a new strategy.
 
 ## Immediate owner-approved milestones — Continuous observation, prediction and daily learning review
