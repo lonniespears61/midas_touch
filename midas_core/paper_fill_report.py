@@ -183,7 +183,7 @@ def jimmy_account_review(inventory, *, session, provenance, settlement, operatin
             return None
         start_at,end_at=stamp(bank["opening_observed_at"]),stamp(bank["closing_observed_at"])
         if (start_at.astimezone(ET).date()!=day or start_at>utc(bounds[0])
-                or not close<=end_at<=observed or any(stamp(f["filled_time"])<start_at
+                or not close<=end_at<=observed or any(not start_at<=stamp(f["filled_time"])<=end_at
                                                      for f in fills)):
             return None
         opening,closing,adjustments=map(amount,(bank["opening_bank"],bank["closing_bank"],
