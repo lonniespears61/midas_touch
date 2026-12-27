@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from midas_core.jimmy_daily_report import build,deliver,pattern_lesson,ben_owner_section
+from midas_core.jimmy_daily_report import build,deliver,pattern_lesson,ben_owner_section,cronkite_section
 from midas_core.prospective_outcome_ledger import ProspectiveLedger
 from midas_core.paper_recovery import migrate
 
@@ -22,12 +22,14 @@ class JimmyTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
 
-    def test_three_sections_without_sources_does_not_invent_activity(self):
+    def test_executive_report_without_sources_does_not_invent_activity(self):
         r=build(DAY,now=T,expected_close=CLOSE)
         for name in ('Cronkite —','Ben —','Barry —'):
-            self.assertEqual(r['report'].count(name),1)
+            self.assertNotIn(name,r['report'])
         self.assertIn('Actual order/fill evidence unavailable',r['report'])
-        self.assertIn('no supported lesson',r['report'])
+        self.assertIn('Daily net profit: Unverified',r['report'])
+        self.assertIn('Closing bank: Unverified',r['report'])
+        self.assertIn('Open positions: Unverified',r['report'])
         self.assertEqual(r['status'],'ready')
         self.assertEqual(set(r['sources'].values()),{'unavailable'})
         self.assertFalse(r['order_authorized'])
@@ -46,11 +48,13 @@ class JimmyTests(unittest.TestCase):
             pass
         r=build(DAY,now=T,expected_close=CLOSE,cronkite_journal=path,
                 learning_ledger=ledger,provenance='synthetic')
-        self.assertIn('Example claim denied',r['report'])
-        self.assertNotIn('— Example claim (',r['report'])
-        self.assertIn('debunked',r['report'])
+        technical='\n'.join(cronkite_section(path,DAY,T)[0])
+        self.assertIn('Example claim denied',technical)
+        self.assertNotIn('— Example claim (',technical)
+        self.assertIn('debunked',technical)
+        self.assertNotIn('Example claim denied',r['report'])
         self.assertIn('TEST ONLY',r['report'])
-        self.assertIn('No prospective forecasts recorded',r['report'])
+        self.assertIn('Daily net profit: Unverified',r['report'])
         with self.assertRaises(ValueError):
             build(DAY,now=T,learning_ledger=ledger)
 
@@ -66,10 +70,10 @@ class JimmyTests(unittest.TestCase):
         r=build(DAY,now=T,barry_journal=path,account_key='account')
         self.assertIn('Bought SPYTEST',r['report'])
         self.assertIn('cumulative recorded fill 2',r['report'])
-        self.assertNotIn('profit',r['report'].split('Barry —')[1])
+        self.assertIn('Daily net profit: Unverified',r['report'])
         self.assertNotIn("'account'",r['report'])
         r=build(DAY,now=T,barry_journal=path,account_key='wrong')
-        self.assertIn('complete account activity unverified',r['report'])
+        self.assertIn('Actual order/fill evidence unavailable',r['report'])
 
     def test_owner_review_communicates_conclusion_not_statistics(self):
         data=dict(provenance='forward_observation',status='end_of_recorded_sessions',
@@ -83,12 +87,49 @@ class JimmyTests(unittest.TestCase):
             pass
         with patch('midas_core.jimmy_daily_report.ben_review',return_value=data):
             r=build(DAY,now=T,expected_close=CLOSE,learning_ledger=ledger)
+        technical='\n'.join(ben_owner_section(data,'Entry/exit profit learning not evidenced'))
         for phrase in ('no measurable difference','no strategy change justified',
-                       'Entry/exit profit learning not evidenced','No independently demonstrated news advantage',
-                       'Actual order/fill evidence unavailable','Next:'):
-            self.assertIn(phrase,r['report'])
+                       'Entry/exit profit learning not evidenced','No independently demonstrated news advantage'):
+            self.assertIn(phrase,technical)
+            self.assertNotIn(phrase,r['report'])
         for phrase in ('348 forecasts','174 matched','Brier','0.497'):
             self.assertNotIn(phrase,r['report'])
+        self.assertIn('Daily net profit: Unverified',r['report'])
+
+    def test_executive_reconciled_financial_view_and_position_exception(self):
+        review=dict(account_key='account',session=DAY.isoformat(),mode='paper',currency='USD',
+                    provenance='synthetic',coverage_verified=True,costs_verified=True,as_of=T.isoformat(),
+                    opening_bank='500',closing_bank='511.50',daily_true_net='11.50',
+                    trades=[dict(symbol='SPY261221C00730000',instrument_type='option',
+                                 bought_quantity=1,sold_quantity=1,bought_usd='100',sold_usd='110',
+                                 realized_net='9',realized_cost_basis='101'),
+                            dict(symbol='ABC',instrument_type='stock',bought_quantity=100,sold_quantity=100,
+                                 bought_usd='200',sold_usd='203',realized_net='2.50',realized_cost_basis='200')],
+                    positions=[])
+        def report():
+            return build(DAY,now=T,expected_close=CLOSE,account_key='account',
+                         account_review=review,provenance='synthetic')['report']
+        text=report()
+        for phrase in ('SPY261221C00730000','ABC','8.91%','1.25%','Daily net profit: $11.50 (+2.30%',
+                       'Closing bank: $511.50','Open positions: None'):
+            self.assertIn(phrase,text)
+        review['positions']=[dict(symbol='SPY261221C00730000',instrument_type='option',
+                                  quantity=1,overnight_authorized=True,authorization_reason='fixture',
+                                  unrealized_net='0')]
+        self.assertIn('RED — Closing position exception',report())
+        self.assertIn('Review unauthorized closing positions immediately',report())
+        review['positions']=[dict(symbol='ABC',instrument_type='stock',quantity=100,
+                                  overnight_authorized=True,authorization_reason='fixture approval',
+                                  unrealized_net='-1')]
+        self.assertIn('fixture approval; unrealized -$1.00',report())
+        self.assertNotIn('Closing position exception',report())
+        review['coverage_verified']=False
+        self.assertIn('Closing bank: Unverified',report())
+        self.assertNotIn('$511.50',report())
+        review['coverage_verified']=True
+        self.assertIn('Closing bank: Unverified',
+                      build(DAY,now=T,expected_close=CLOSE,account_key='account',
+                            account_review=review)['report'])
 
     def test_pattern_lesson_distinguishes_modeled_net_and_incomplete(self):
         from midas_core.market_learning_bridge import current_session
@@ -123,10 +164,12 @@ class JimmyTests(unittest.TestCase):
                 db.execute('INSERT INTO observations(story,source,identity,fingerprint,observed_at,payload) VALUES(?,?,?,?,?,?)',
                            (story,'fixture','https://example.invalid','hash',T.isoformat(),json.dumps(item)))
         r=build(DAY,now=T,expected_close=CLOSE,cronkite_journal=path)
-        self.assertIn('candidate for SPY',r['report'])
-        self.assertIn('affected market not established',r['report'])
-        self.assertIn('Market impact not established',r['report'])
-        self.assertIn('compare these candidates with observed market outcomes',r['report'])
+        technical='\n'.join(cronkite_section(path,DAY,T)[0])
+        self.assertIn('candidate for SPY',technical)
+        self.assertIn('affected market not established',technical)
+        self.assertIn('Market impact not established',technical)
+        self.assertNotIn('Candidate market release',r['report'])
+        self.assertNotIn('Unverified general claim',r['report'])
 
     def test_sends_only_ready_actual_report_through_existing_interface(self):
         calls=[]
