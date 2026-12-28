@@ -22,14 +22,21 @@ class IndependentHoldingTests(unittest.TestCase):
         self.f.cycle=self.f.make_cycle(patterns=[self.candidate])
 
     def train(self,terminal):
-        self.f.capture(0,"2.20")
-        first=self.f.tick(2)
+        # Discover a current U condition rather than entering on every
+        # quote. The terminal D must not start another comparison.
+        self.f.ledger.db.execute("DELETE FROM pattern_cycle_streams")
+        self.f.ledger.db.commit()
+        self.candidate=HoldingCandidate("U","D",".50")
+        self.f.cycle=self.f.make_cycle(patterns=[self.candidate])
+        self.f.capture(0,"2.10")
+        self.f.capture(60,"2.20")
+        first=self.f.tick(62)
         self.assertEqual(first["forecast_statuses"]["holding_issued"],1)
         ident=self.f.episodes()[0]
-        self.f.capture(60,"2.50")
-        self.f.tick(62)
-        self.f.capture(120,terminal)
+        self.f.capture(120,"2.50")
         self.f.tick(122)
+        self.f.capture(180,terminal)
+        self.f.tick(182)
         report=self.f.cycle.book.report(ident)
         self.assertEqual(report["status"],"resolved")
         self.assertEqual(report["episode"]["terminal"]["net_basis"],"incremental_vs_initial_sell_now")
@@ -47,11 +54,11 @@ class IndependentHoldingTests(unittest.TestCase):
         return initial["forecast"]["profile"]
 
     def decide(self,profile,*,missing_proof=False):
-        self.f.capture(180,"2.30")
+        self.f.capture(240,"2.60")
         def context(q,now):
             rule=dict(rule_id="fixture-hold",evidence_id="fixture-development",
                       trade_type="buy_hold",instrument=E.instrument,provenance="synthetic",
-                      frozen_at=_iso(T+125*S),profile=profile)
+                      frozen_at=_iso(T+185*S),profile=profile)
             pos=dict(paper_only=True,provenance="synthetic",instrument=E.instrument,
                      review_id="fixture-existing-holding",coverage_verified=True,
                      observed_at=_iso(now),quantity=100,available_quantity=100,
@@ -60,7 +67,7 @@ class IndependentHoldingTests(unittest.TestCase):
                 pos["hold_profile_evidence_id"]="fixture-matched-holding"
             # Explicit unknown acquisition history, not a simulated BUY.
             return dict(trade_type="buy_hold",rule=rule,position=pos,trade_state=None)
-        result=self.f.tick(182,decision_context=context)
+        result=self.f.tick(242,decision_context=context)
         return result["decisions"][0]["decision"]
 
     def test_existing_stock_positive_increment_recommends_hold(self):
