@@ -136,6 +136,49 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(no_match["status"],"no_matching_forecast")
         self.assertEqual(no_match["decision"]["action"],"NO TRADE")
 
+    def test_ben_links_abstention_to_matured_observed_outcome(self):
+        from midas_core.ben_learning import pattern_feedback
+        self.entry()
+        self.tick(122)
+        self.capture(181,"2.40")
+        self.tick(183)
+        self.capture(242,"2.35")
+        self.tick(244)
+        profile=self.cycle.book.report(self.episodes()[0])["forecasts"][0]["forecast"]["profile"]
+        rule=dict(rule_id="fixture-selected",evidence_id="fixture-development",
+                  trade_type="buy_hold",instrument=E.instrument,provenance="synthetic",
+                  frozen_at=_iso(self.now),profile=profile)
+        def context(q,now):
+            return dict(trade_type="buy_hold",rule=rule,entry_budget="1",
+                        position=dict(paper_only=True,provenance="synthetic",
+                            instrument=E.instrument,review_id="fixture-reconciled-flat",
+                            coverage_verified=True,observed_at=_iso(now),
+                            quantity=0,available_quantity=0))
+        self.entry(300)
+        route=self.tick(422,decision_context=context)["decisions"][0]
+        self.assertEqual(route["decision"]["action"],"NO TRADE")
+        fid=route["matched_forecast_id"]
+        self.assertIsNotNone(fid)
+        pending=pattern_feedback(self.ledger,since=T+420*S,through=self.now)
+        self.assertEqual(pending["rows"][0]["outcome_status"],"pending")
+        self.assertEqual(pending["rows"][0]["decisions"][0]["disposition"],"no_trade")
+        self.ledger.db.close()
+        self.open()
+        self.capture(481,"2.40")
+        self.tick(483,decision_context=context)
+        self.capture(542,"2.35")
+        self.tick(544,decision_context=context)
+        feedback=pattern_feedback(self.ledger,since=T+420*S,through=self.now)
+        entry=next(r for r in feedback["rows"] if r["forecast_id"]==fid)
+        self.assertEqual(entry["opportunity"],"positive_unselected_model")
+        self.assertEqual(Decimal(entry["grade"]["net"]),12)
+        self.assertFalse(entry["actual_fills"])
+        self.assertEqual(len(entry["decisions"]),1)
+        first=pattern_feedback(self.ledger,since=T,through=self.now,limit=1)
+        self.assertTrue(first["more"])
+        second=pattern_feedback(self.ledger,since=T,through=self.now,limit=1,after=first["next_after"])
+        self.assertNotEqual(first["rows"][0]["forecast_id"],second["rows"][0]["forecast_id"])
+
     def test_decision_context_missing_or_catchup_never_invents_order(self):
         self.entry()
         calls=[]
