@@ -343,7 +343,7 @@ class PatternLearningCycle:
             if not isinstance(ctx,dict):
                 return None
             pos=ctx.get("position")
-            if not isinstance(pos,dict):
+            if not isinstance(pos,dict) or type(pos.get("quantity")) is not int or pos["quantity"]<0:
                 return None
             return dict(trade_type=ctx.get("trade_type"),position={k:pos.get(k) for k in
                         ("instrument","quantity","available_quantity","review_id","coverage_verified","provenance")},
@@ -361,8 +361,10 @@ class PatternLearningCycle:
         return contexts
 
     def _review_signature(self,q,state,contexts,news_coverage,conditions,at):
-        return _id([self._evidence_signature(q,state,ctx,news_coverage,conditions,at)
-                    for _,ctx in contexts])
+        if len(self.quantity_costs)==1:
+            return self._evidence_signature(q,state,contexts[0][1],news_coverage,conditions,at)
+        return _id([[c.record(),self._evidence_signature(q,state,ctx,news_coverage,conditions,at)]
+                    for c,ctx in contexts])
 
     def _route_contexts(self,q,contexts,current,news_coverage,conditions,*,candidate_sink=None):
         routes=[]
