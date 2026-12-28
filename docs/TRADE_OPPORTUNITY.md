@@ -677,3 +677,47 @@ observation-only learning. Local configuration, actual historical size
 evidence, selected rules, full holdings enumeration, current-state producer
 and deployment remain outstanding. No orders, spending or risk-policy
 changes.
+
+
+### Account-wide holding review and stock transaction feedback
+
+The existing `ConfirmedTradeStateReader` also accepts independently
+reconciled exact stock/ETF listing evidence. Its optional `stock_history`
+proof identifies the verified paper account, snapshot ID, exact listing,
+evidence ID, observation time, and `complete_from_flat: true`. The
+authorized existing journal must cover the complete relevant fill history,
+including reconciled external transactions if applicable. Normalized stock
+order terms use buy/sell with the exact symbol and explicit listing identity
+in the existing approval metadata. These are local reconciliation
+requirements, not assumed Webull response fields. The reader uses the share
+multiplier, retains actual prior action and consumed prediction IDs, and
+requires separately verified round-trip costs for realized net. Partial,
+scaled, unmatched or incomplete histories remain unknown. Option behavior
+is unchanged. This does not implement a stock order writer or authorize
+overnight holdings.
+
+`VerifiedDecisionContext` accepts optional `read_inventory_evidence(now)`
+providing a snapshot ID and its independently verified paper-mode proof.
+Its `inventory(now)` reads the immutable existing reconciled snapshot by
+ID, never requesting broker data. Use the same trusted adapter with
+`PatternLearningService.tick(candidate_context=adapter,
+inventory_context=adapter.inventory, ...)` to audit every holding against
+the existing current Joe batch, independently of purchase origin or
+manifest inclusion. All holdings are reported even when no candidate
+changes. A matching current HOLD/SELL recommendation at the exact snapshot
+and quantity constitutes a review; absent quote, unsupported listing,
+missing forecast/history, or incompatible review remain visible exceptions.
+A review not generated on the current tick is not silently labeled HOLD.
+The opt-in whole-inventory batch preserves the existing independent
+position-review priority: a next-entry recommendation is withheld when
+inventory review is incomplete or the account snapshots disagree.
+
+This is a read-only code connection, not a verified Webull stock account
+adapter. The current option-only account reader and shared execution files
+in PR #29 remain untouched. A trusted stock-capable reconciliation producer,
+real listing and journal coverage, actual holding-specific forecasts
+(including independently acquired holdings with no linked entry episode),
+partial/lot and cross-session learning, local deployment and first empirical
+rules remain outstanding. Unconfigured holdings are explicitly identified,
+not automatically subscribed to or assigned an invented probability. No
+orders, spending or changes to approved risk/holding policy.

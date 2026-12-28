@@ -16,6 +16,7 @@ from midas_core.initial_decisions import TYPES
 from midas_core.trade_opportunity import VerifiedQuote,CostEstimate
 from midas_core.pythagoras import utc
 from midas_core.confirmed_trade_state import state_profile
+from midas_core.holding_review import verified_inventory
 
 VERSION="verified-decision-context.v1"
 
@@ -57,16 +58,36 @@ class VerifiedDecisionContext:
     A zero entry budget means this specific candidate failed, not a claim
     that all other sizes or instruments are forbidden.
     """
-    def __init__(self,*,account,read_snapshot,read_evidence,warren,read_trade_state=None):
+    def __init__(self,*,account,read_snapshot,read_evidence,warren,read_trade_state=None,read_inventory_evidence=None):
         if (not _label(account) or not callable(read_snapshot)
                 or not callable(read_evidence) or not isinstance(warren,Warren)
-                or (read_trade_state is not None and not callable(read_trade_state))):
+                or (read_trade_state is not None and not callable(read_trade_state))
+                or (read_inventory_evidence is not None and not callable(read_inventory_evidence))):
             raise ValueError("Explicit trusted paper readers and configured Warren required")
         self.account=account
         self.read_snapshot=read_snapshot
         self.read_evidence=read_evidence
         self.warren=warren
         self.read_trade_state=read_trade_state
+        self.read_inventory_evidence=read_inventory_evidence
+
+    def inventory(self,now):
+        """Read the same independently verified account without broker calls."""
+        now=utc(now)
+        if self.read_inventory_evidence is None:
+            return None
+        try:
+            evidence=self.read_inventory_evidence(now)
+            sid=evidence["snapshot_id"]
+            mode=evidence["account_mode"]
+            if not _label(sid) or not _bound(mode,self.account,sid,now):
+                return None
+            require_paper_mode(ExecutionMode.PAPER,mode["mode"])
+            snapshot=self.read_snapshot(sid)
+            return verified_inventory(snapshot,account=self.account,sid=sid,now=now)
+        except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,
+                RuntimeError,OSError,sqlite3.Error):
+            return None
 
     def __call__(self,reference,now,requested_costs=None):
         if (not isinstance(reference,VerifiedQuote) or
@@ -148,8 +169,10 @@ class VerifiedDecisionContext:
                          equity=str(equity),committed=str(committed),daily_realized_pnl=str(pnl))
             if self.read_trade_state is not None:
                 try:
-                    history=self.read_trade_state(reference,snapshot,now,
-                                                  closed_costs=evidence.get("closed_trade_costs"))
+                    history_kwargs=dict(closed_costs=evidence.get("closed_trade_costs"))
+                    if reference.instrument_type=="stock" and "stock_history" in evidence:
+                        history_kwargs["stock_history"]=evidence["stock_history"]
+                    history=self.read_trade_state(reference,snapshot,now,**history_kwargs)
                     profile=state_profile(history,reference,now,"hold" if held else "entry")
                     if (profile is None or history["snapshot_id"]!=sid
                             or history["quantity"]!=held):

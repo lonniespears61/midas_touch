@@ -1,7 +1,7 @@
 """Read existing reconciled paper fills, without broker calls or journal writes.
 
-Initial reader supports exact option contracts and fully filled single-entry/
-single-exit cycles. Unsupported partial or scaled positions remain unknown
+Supports exact option contracts and independently scoped stock listings with
+fully filled single-entry/single-exit cycles. Unsupported partial or scaled positions remain unknown
 rather than inventing a completed cycle. Actual net costs are supplied only
 by independently verified reconciliation, not guessed from provider fields.
 """
@@ -52,19 +52,36 @@ class ConfirmedTradeStateReader:
         self.account=account
         self.account_key=sha256(account.encode()).hexdigest()
 
-    def __call__(self,reference,snapshot,now,*,closed_costs=None):
+    def __call__(self,reference,snapshot,now,*,closed_costs=None,stock_history=None):
         now=utc(now)
-        if (not isinstance(reference,VerifiedQuote) or reference.instrument_type!="option"
+        if (not isinstance(reference,VerifiedQuote) or reference.instrument_type not in ("option","stock")
                 or snapshot["account"]!=self.account or snapshot["ownership_verified"] is not True
                 or type(snapshot["open_order_count"]) is not int or snapshot["open_order_count"]!=0):
             raise ValueError("Unsupported or unreconciled account state")
         observed=fresh(snapshot["observed_at"],now)
         if not reference.available_at<=now<=reference.event_at+FRESH:
             raise ValueError("Stale or future quote")
+        stock=reference.instrument_type=="stock"
+        if stock:
+            # The existing journal is not yet a stock execution provider.
+            # Require independent proof that it covers this exact listing
+            # from a known flat starting state, including external trades.
+            if (not isinstance(stock_history,dict)
+                    or stock_history.get("account")!=self.account
+                    or stock_history.get("snapshot_id")!=snapshot_id(snapshot)
+                    or stock_history.get("instrument")!=reference.contract.instrument
+                    or stock_history.get("verified") is not True
+                    or stock_history.get("complete_from_flat") is not True
+                    or not isinstance(stock_history.get("evidence_id"),str)
+                    or not stock_history["evidence_id"].strip()
+                    or fresh(stock_history["observed_at"],now)>observed):
+                raise ValueError("Stock transaction history scope unverified")
         symbol=reference.contract.provider_id.replace(" ","")
         held_rows=[p for p in snapshot["positions"] if p["contract_id"].replace(" ","")==symbol]
         if len(held_rows)>1 or any(p["account"]!=self.account for p in held_rows):
             raise ValueError("Ambiguous held contract")
+        if stock and any(p.get("instrument_identity")!=reference.contract.instrument for p in held_rows):
+            raise ValueError("Stock listing identity unverified")
         held=held_rows[0]["quantity"] if held_rows else 0
         if type(held) is not int or held<0:
             raise ValueError("Invalid held quantity")
@@ -99,13 +116,16 @@ class ConfirmedTradeStateReader:
                 if detail["status"]=="FILLED":
                     raise ValueError("Contradictory terminal fill")
                 continue
-            if (contract is None or side not in ("buy_to_open","sell_to_close")
+            sides=("buy","sell") if stock else ("buy_to_open","sell_to_close")
+            if (contract is None or side not in sides
                     or type(quantity) is not int or quantity<=0 or amount!=quantity
                     or detail["status"]!="FILLED" or detail.get("client_order_id")!=cid):
                 raise ValueError("Partial or unsupported fill needs reconciliation")
             price=_amount(detail["filled_price"])
             when=_time(detail["filled_time"])
             approval=json.loads(metadata)
+            if stock and approval.get("instrument_identity")!=reference.contract.instrument:
+                raise ValueError("Stock fill listing identity unverified")
             if (price<=0 or not _time(approved)<=when<=recorded<=observed
                     or approval["fingerprint"]!=fingerprint
                     or not isinstance(approval["joe_decision_id"],str)
@@ -116,7 +136,7 @@ class ConfirmedTradeStateReader:
                 raise ValueError("Prediction lineage unverified")
             consumed.update(predictions)
             fills.append(dict(order_id=oid,decision_id=approval["joe_decision_id"],
-                        prediction_ids=predictions,action="BUY" if side=="buy_to_open" else "SELL",
+                        prediction_ids=predictions,action="BUY" if side==sides[0] else "SELL",
                         quantity=quantity,price=str(price),filled_at=_iso(when),
                         confirmed_at=_iso(recorded),evidence_id=_id([self.account_key,oid,detail,seen,approval])))
         fills.sort(key=lambda f:f["filled_at"])
@@ -174,7 +194,8 @@ class ConfirmedTradeStateReader:
                     consumed_prediction_ids=sorted(consumed),
                     prior_realized_net=None if net is None else str(net),
                     elapsed_since_fill_seconds=(now-_time(prior["filled_at"])).total_seconds() if prior else None,
-                    evidence_id=_id([self.account_key,snapshot_id(snapshot),fills,closed_costs]),
+                    evidence_id=_id([self.account_key,snapshot_id(snapshot),fills,closed_costs,stock_history]) if stock else
+                                _id([self.account_key,snapshot_id(snapshot),fills,closed_costs]),
                     actual_fill_evidence=True,order_authorized=False)
 
 

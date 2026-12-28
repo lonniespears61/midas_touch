@@ -9,6 +9,8 @@ from pathlib import Path
 
 from midas_core.pattern_learning_cycle import PatternLearningCycle,MAX_QUANTITIES
 from midas_core.entry_selection import compare_entry_alternatives,MAX_ALTERNATIVES
+from midas_core.holding_review import review_inventory
+from midas_core.trade_opportunity import _id
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
 from midas_core.trade_opportunity_bridge import SnapshotScope
 from midas_core.trade_pattern_research import Pattern
@@ -168,11 +170,14 @@ class PatternLearningService:
                 if not matched:
                     raise ValueError("Unfinished pattern stream missing from manifest")
 
-    def tick(self,*,news_coverage=None,conditions=None,decision_context=None,candidate_context=None):
+    def tick(self,*,news_coverage=None,conditions=None,decision_context=None,candidate_context=None,
+             inventory_context=None):
         if candidate_context is not None and (not callable(candidate_context) or decision_context is not None):
             raise ValueError("Use one verified context callback")
         if decision_context is not None and any(kw.get("quantity_costs") for _,kw,_ in self.plans.values()):
             raise ValueError("Multi-quantity decision review requires candidate_context")
+        if inventory_context is not None and (not callable(inventory_context) or candidate_context is None):
+            raise ValueError("Whole-inventory review requires verified batch context")
         now=utc(self.ledger.clock())
         candidates=[]
         boundary=_instant(cutoff(now))
@@ -193,12 +198,32 @@ class PatternLearningService:
                 kwargs.update(candidate_context=candidate_context,candidate_sink=candidates)
             reports.append(self.cycles[key].tick(**kwargs))
         comparison=None
+        inventory_review=None
         if candidates:
             # Evaluate one batch at a common actual clock. Each candidate is
             # rechecked by Joe at that time. This batch contains only streams
             # with current changes during this tick, not an exhaustive scan.
             comparison=compare_entry_alternatives(candidates,as_of=utc(self.ledger.clock()),
                                                   provenance=self.ledger.provenance)
+        if inventory_context is not None:
+            # Use the current account-wide snapshot, not the manifest's
+            # instruments. Unconfigured or unsupported holdings remain
+            # explicit exceptions even when no candidate was generated.
+            at=utc(self.ledger.clock())
+            inventory=inventory_context(at)
+            routes=[row["evaluation"] for row in comparison["candidates"]] if comparison else []
+            inventory_review=review_inventory(inventory,routes,now=at)
+            if comparison is not None:
+                comparison["inventory_review"]=inventory_review
+                selected=comparison["selected"]
+                if selected is not None and (
+                        not inventory_review["all_reviewed"]
+                        or selected["position_review_id"]!=inventory_review["snapshot_id"]):
+                    comparison["selected"]=None
+                    comparison["status"]="independent_inventory_review_required"
+                comparison.pop("comparison_id")
+                comparison["comparison_id"]=_id(comparison)
+        if comparison is not None:
             with self.ledger.db:
                 self.ledger.db.execute("INSERT OR IGNORE INTO pattern_entry_batches VALUES(?,?,?)",
                     (comparison["comparison_id"],comparison["as_of"],_json(comparison)))
@@ -214,4 +239,5 @@ class PatternLearningService:
                     market_features="callback" if conditions else "quote_pattern_only",
                     **({"entry_comparison":comparison,"comparison_scope":"changed_streams_this_tick"}
                        if candidate_context is not None else {}),
+                    **({"inventory_review":inventory_review} if inventory_context is not None else {}),
                     actual_fills=False,order_authorized=False,method_selected=False)
