@@ -287,7 +287,7 @@ class PatternProfitLearning:
             raise ValueError("News coverage incomplete or not yet available")
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_observations'").fetchone():
             raise ValueError("No ingested Cronkite evidence")
-        canonical=canonical_news_observations(self.db,reference,start,through,now)
+        canonical=canonical_news_observations(self.db,reference,start,through,available)
         versions={row["version"]:row["id"] for row in canonical}
         # A trusted coverage adapter may request canonical IDs directly
         # from the existing ingested journal. None is not unknown coverage:
@@ -445,6 +445,10 @@ class PatternProfitLearning:
                 if trade_state is not None:
                     if state_profile(trade_state,q,now,"entry") is None:
                         return dict(status="trade_state_stage_mismatch",order_authorized=False)
+                    consumed=set(trade_state["consumed_prediction_ids"])
+                    if any(fid in consumed for (fid,) in self.db.execute(
+                            "SELECT id FROM pattern_forecasts WHERE episode_id=?",(ident,))):
+                        return dict(status="entry_trigger_already_consumed",order_authorized=False)
                     context["trade_state"]=trade_state
                 if contextual:
                     feature=context["market"]
@@ -453,8 +457,11 @@ class PatternProfitLearning:
                             or not event["event_ids"]
                             or any(feature["labels"].get(k)!=v for k,v in pattern.labels)):
                         return dict(status="context_trigger_not_matched",order_authorized=False)
-                    # Never add new event IDs to a previously sampled entry.
                     # A new profile is a checkpoint in that SAME experiment.
+                    # Retain all sampled trigger versions so a later episode
+                    # cannot count one of these versions again.
+                    prior["trigger_news_ids"]=sorted(set(prior["trigger_news_ids"])|set(event["event_ids"]))
+                    self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(prior),ident))
                 count=self.db.execute("SELECT count(*) FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchone()[0]
                 if count>MAX_PROFILES-3:
                     return dict(status="bounded_checkpoint_limit",order_authorized=False)
@@ -728,7 +735,10 @@ class PatternProfitLearning:
                     self._finish(ident,ep,now,"unresolved","context_exit_unknown")
                     outcomes.append(dict(episode_id=ident,status="unresolved",reason="context_exit_unknown"))
                 elif assessment["status"]=="matched":
-                    if q.bid_size<ep["costs"]["quantity"]:
+                    if q.event_at<=_instant(ep["recorded_at"]):
+                        self._finish(ident,ep,now,"unresolved","no_post_forecast_exit_quote",q)
+                        outcomes.append(dict(episode_id=ident,status="unresolved",reason="no_post_forecast_exit_quote"))
+                    elif q.bid_size<ep["costs"]["quantity"]:
                         self._finish(ident,ep,now,"unresolved","insufficient_exit_size",q)
                         outcomes.append(dict(episode_id=ident,status="unresolved",reason="insufficient_exit_size"))
                     else:
