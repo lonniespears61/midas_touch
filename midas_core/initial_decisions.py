@@ -10,6 +10,7 @@ from midas_core.trade_pattern_research import Pattern,movement
 from midas_core.prospective_outcome_ledger import Observation,_iso
 from midas_core.session_calendar import ET,session_hours
 from midas_core.pythagoras import utc
+from midas_core.confirmed_trade_state import state_profile
 
 VERSION="initial-experiment.v1"
 PATTERN=Pattern("DU","D")
@@ -226,7 +227,7 @@ EVIDENCE_VERSION="evidence-driven-decision.v1"
 def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
            exit_cutoff=None,max_gap=None,costs=None,entry_budget=None,
            admission=None,overnight_authorization_id=None,forecast=None,
-           rule=None,contextual_exit=None,**legacy_context):
+           rule=None,contextual_exit=None,trade_state=None,trade_state_required=False,**legacy_context):
     """Compare estimated incremental net outcomes using a frozen Pi forecast.
 
     The trusted caller verifies instrument/position/rule lineage and chooses
@@ -294,6 +295,22 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                 return sell("mandatory_exit_cutoff") if held else finish("entry_cutoff_reached")
         elif not overnight:
             return finish("unverified_exit_cutoff",review=bool(held))
+        selected_profile=rule.get("profile") if isinstance(rule,dict) else None
+        if trade_state_required or (isinstance(selected_profile,dict) and "trade_state" in selected_profile):
+            actual_profile=state_profile(trade_state,q,now,"hold" if held else "entry")
+            if (actual_profile is None or trade_state["snapshot_id"]!=position["review_id"]
+                    or trade_state["quantity"]!=held):
+                return finish("confirmed_trade_state_unknown",review=True)
+            result["trade_state_id"]=trade_state["evidence_id"]
+            result["trade_state"]=actual_profile
+            result["evidence_ids"].append(trade_state["evidence_id"])
+            if not isinstance(selected_profile,dict) or selected_profile.get("trade_state")!=actual_profile:
+                return finish("selected_rule_trade_state_mismatch",review=bool(held))
+            if forecast is not None:
+                if forecast.get("forecast_id") in trade_state["consumed_prediction_ids"]:
+                    return finish("prediction_already_consumed_by_fill",review=bool(held))
+                if forecast.get("context",{}).get("trade_state")!=trade_state:
+                    return finish("forecast_trade_state_evidence_mismatch",review=bool(held))
         # A selected, historically supported terminal rule can itself
         # recommend an exit. No forecast of future profit is invented at
         # the terminal observation. It must be bound to actual inventory,
@@ -468,7 +485,7 @@ def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
     if (not isinstance(context,dict)
             or not {"trade_type","position","rule"}<=context.keys()
             or context.keys()-{"trade_type","position","rule","entry_budget",
-                               "admission","overnight_authorization_id","context_evidence"}
+                               "admission","overnight_authorization_id","context_evidence","trade_state"}
             or context["trade_type"] not in TYPES):
         return unavailable("decision_context_invalid")
     rule=context["rule"]
@@ -491,7 +508,8 @@ def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
              position=context["position"],rule=rule,forecast=chosen,
              entry_budget=context.get("entry_budget"),admission=context.get("admission"),
              overnight_authorization_id=context.get("overnight_authorization_id"),
-             contextual_exit=contextual_exit)
+             contextual_exit=contextual_exit,trade_state=context.get("trade_state"),
+             trade_state_required="trade_state" in context)
     return dict(status=("ambiguous_forecast" if len(matching)>1 else
                         "decision_recorded" if chosen is not None or d["reason"]=="selected_contextual_exit_matched" else "no_matching_forecast"),
                 reference_id=reference.evidence_id,matching_forecasts=len(matching),
