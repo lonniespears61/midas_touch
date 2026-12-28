@@ -591,3 +591,44 @@ movement. The local context producer still must supply verified trade-state
 and account evidence. Actual deployment, real latency, selected empirical
 rules, actual-fill outcome learning, partial/stock lots and cross-session
 prospective learning remain unverified or incomplete.
+
+
+### DECIDE: exact trade-size and competing-opportunity comparison
+
+`midas_core.entry_selection.compare_entry_alternatives` evaluates a bounded
+set of predeclared exact quantities and competing instruments using the
+existing `decide_from_forecasts` route and independently verified
+`VerifiedDecisionContext` for each candidate. Each alternative supplies its
+own current quote, frozen selected rule, matching forecast, exact cost model,
+verified scope, gap and exit cutoff. The context uses existing Warren
+assessment and separate verified spendable funds; all candidates must share
+the same actual decision clock and reconciled account snapshot, with consistent
+funds and risk inputs for entries. The size is selected from supported
+alternatives, never by multiplying a smaller-quantity forecast or maximizing
+spend alone.
+
+Compare modeled expected USD net profit on a common estimation method,
+learning window, session/outcome deadline and cost/comparison basis. Different
+instruments, quantities and entry/exit patterns are distinct alternatives;
+they are not pooled training observations. Same-session stock and option
+alternatives can be compared when the outcome and evaluation basis match.
+Until a common cross-session outcome basis is available, multi-session
+comparisons are limited to sizes of the same exact instrument/profile.
+Incompatible evidence is reported rather than arbitrarily ranked.
+
+Among eligible comparable entries, prefer the highest expected net dollars;
+at equal expectancy prefer the smaller purchase-plus-cost commitment.
+An unresolved equal net/exposure tie is not broken by ticker or quantity.
+All submitted candidates, risk rejection reasons and independent holding
+reviews remain visible. A pending sell or unresolved position review is
+reported separately before a next entry is chosen. The result recommends
+at most one next entry against the common snapshot; after a confirmed trade
+reconcile and reevaluate instead of allocating multiple purchases against
+stale funds. No live or paper order authority, new risk formula, automatic
+sizing threshold or risk policy change.
+
+This is a callable observation-only comparison, not an operational
+multi-size forecast producer or a portfolio optimizer. Actual historical
+size-specific support, selected rules, candidate enumeration and current
+runtime dispatch of the batch comparator remain pending; the current
+single-quantity learning stream is unchanged. No assertion of actual profit.
