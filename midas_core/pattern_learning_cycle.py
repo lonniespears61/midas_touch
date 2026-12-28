@@ -23,6 +23,7 @@ from midas_core.equity_learning_sessions import equity_windows
 from midas_core.session_calendar import ET
 from midas_core.market_archive import cutoff
 from midas_core.pythagoras import utc
+from midas_core.initial_decisions import decide_from_forecasts
 
 VERSION="pattern-learning-cycle.v1"
 MAX_BATCH=128
@@ -150,7 +151,7 @@ class PatternLearningCycle:
         state["history"]=[]
         return self.book.interrupt(self.market,reason=reason,evidence_id=evidence)
 
-    def _forecast(self,q,state,open_ids,news_coverage,conditions):
+    def _forecast(self,q,state,open_ids,news_coverage,conditions,current_forecasts=None):
         statuses=Counter()
         for ident in open_ids:
             if not q.available_at<=self.ledger._now()<=q.event_at+FRESH or self.ledger._now()>=self.exit_cutoff:
@@ -171,6 +172,8 @@ class PatternLearningCycle:
                 statuses["stale_decision"]+=1
                 break
             statuses[result["status"]]+=1
+            if current_forecasts is not None:
+                current_forecasts.extend(result.get("forecasts",[]))
             if ctx["news"] is None:
                 statuses["news_coverage_unknown"]+=1
         history=[self._restore(r) for r in state["history"]]
@@ -199,13 +202,15 @@ class PatternLearningCycle:
                 statuses["stale_decision"]+=1
                 break
             statuses[result["status"]]+=1
+            if current_forecasts is not None:
+                current_forecasts.extend(result.get("forecasts",[]))
             if ctx["news"] is None:
                 statuses["news_coverage_unknown"]+=1
         if not matched:
             statuses["no_entry_pattern"]+=1
         return dict(statuses)
 
-    def tick(self,*,limit=MAX_BATCH,news_coverage=None,conditions=None):
+    def tick(self,*,limit=MAX_BATCH,news_coverage=None,conditions=None,decision_context=None):
         """Grade all new eligible observations; issue only at a fresh tail.
 
         Catch-up is evidence processing, never a reconstructed prediction.
@@ -215,7 +220,7 @@ class PatternLearningCycle:
         """
         if type(limit) is not int or not 1<=limit<=MAX_BATCH:
             raise ValueError("Bounded tick limit required")
-        if any(x is not None and not callable(x) for x in (news_coverage,conditions)):
+        if any(x is not None and not callable(x) for x in (news_coverage,conditions,decision_context)):
             raise ValueError("Expected verified context callbacks")
         with self.book.atomic_cycle():
             now=self.ledger._now()
@@ -224,6 +229,8 @@ class PatternLearningCycle:
             state=json.loads(encoded)
             result=dict(stream_id=self.stream,processed=0,dispositions={},forecast_statuses={},
                         order_authorized=False,actual_fills=False,method_selected=False)
+            if decision_context is not None:
+                result["decisions"]=[]
             if state["ended"]:
                 return dict(result,status="session_ended")
             upper=min(now,self.end)
@@ -265,13 +272,26 @@ class PatternLearningCycle:
                         details["quote_evidence_id"]=q.evidence_id
                         details["outcomes"]=self.book.observe(q)
                         disposition="eligible_quote"
-                        if (not more and index==len(rows)-1 and
-                                q.available_at<=self.ledger._now()<=q.event_at+FRESH and
-                                self.ledger._now()<self.exit_cutoff):
+                        fresh_tail=(not more and index==len(rows)-1 and
+                                    q.available_at<=self.ledger._now()<=q.event_at+FRESH)
+                        current_forecasts=[]
+                        if fresh_tail and self.ledger._now()<self.exit_cutoff:
                             open_ids=[o["episode_id"] for o in details["outcomes"] if o["status"]=="open"]
-                            details["forecasts"]=self._forecast(q,state,open_ids,news_coverage,conditions)
+                            details["forecasts"]=self._forecast(q,state,open_ids,news_coverage,conditions,
+                                                              current_forecasts)
                         else:
                             details["forecasts"]={"grading_only_no_retroactive_forecast":1}
+                        if fresh_tail and decision_context is not None:
+                            # The adapter is read-only and independently verifies
+                            # rule, actual inventory and risk/budget evidence.
+                            # Never manufacture a position or forecast on catch-up.
+                            ctx=decision_context(q,self.ledger._now())
+                            d=decide_from_forecasts(q,current_forecasts,
+                                as_of=self.ledger._now(),provenance=self.ledger.provenance,
+                                scope_id=self.scope.verification_id,costs=self.costs,
+                                max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,context=ctx)
+                            details["decision"]=d
+                            result["decisions"].append(d)
                 self._record(capture,disposition,details)
                 counts[disposition]+=1
                 for key,n in details["forecasts"].items():
