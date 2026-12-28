@@ -27,6 +27,7 @@ from midas_core.initial_decisions import decide_from_forecasts
 
 VERSION="pattern-learning-cycle.v1"
 MAX_BATCH=128
+MAX_REEVALUATIONS_PER_QUOTE=64
 
 
 def _instant(s):
@@ -92,6 +93,12 @@ class PatternLearningCycle:
                 disposition TEXT NOT NULL,payload TEXT NOT NULL,
                 PRIMARY KEY(stream_id,received));
             CREATE INDEX IF NOT EXISTS pattern_cycle_received ON pattern_cycle_dispositions(received);
+            CREATE TABLE IF NOT EXISTS pattern_cycle_reevaluations(
+                stream_id TEXT NOT NULL REFERENCES pattern_cycle_streams(id) ON DELETE CASCADE,
+                reference_id TEXT NOT NULL, signature TEXT NOT NULL,
+                evaluated_at TEXT NOT NULL,payload TEXT NOT NULL,
+                PRIMARY KEY(stream_id,reference_id,signature));
+            CREATE INDEX IF NOT EXISTS pattern_reevaluation_time ON pattern_cycle_reevaluations(evaluated_at);
         """)
         with self.book.atomic_cycle():
             now=ledger._now()
@@ -184,7 +191,7 @@ class PatternLearningCycle:
         state["history"]=[]
         return self.book.interrupt(self.market,reason=reason,evidence_id=evidence)
 
-    def _forecast(self,q,state,open_ids,news_coverage,conditions,current_forecasts=None,trade_state=None):
+    def _forecast(self,q,state,open_ids,news_coverage,conditions,current_forecasts=None,trade_state=None,reevaluate=False):
         statuses=Counter()
         for ident in open_ids:
             if trade_state is not None and trade_state["quantity"]==0:
@@ -193,7 +200,7 @@ class PatternLearningCycle:
                 statuses["stale_decision"]+=1
                 break
             ep=self.book.report(ident)["episode"]
-            ctx=self._context(q,_instant(ep["entry"]["event_at"]),news_coverage,conditions)
+            ctx=self._context(q,min(_instant(ep["entry"]["event_at"]),q.event_at-timedelta(microseconds=1)),news_coverage,conditions)
             now=self.ledger._now()
             if now>q.event_at+FRESH or now>=self.exit_cutoff:
                 statuses["stale_decision"]+=1
@@ -234,7 +241,7 @@ class PatternLearningCycle:
             try:
                 result=self.book.issue(selected,pattern,costs=self.costs,max_gap=self.max_gap,
                                        exit_cutoff=self.exit_cutoff,window_sessions=self.window,
-                                       min_support=self.minimum,trade_state=trade_state,**ctx)
+                                       min_support=self.minimum,trade_state=trade_state,reevaluate=reevaluate,**ctx)
             except ValueError as exc:
                 if str(exc)!="Cannot issue stale or retrospective entry":
                     raise
@@ -248,6 +255,107 @@ class PatternLearningCycle:
         if not matched:
             statuses["no_entry_pattern"]+=1
         return dict(statuses)
+
+    def _evidence_signature(self,q,state,ctx,news_coverage,conditions,at):
+        """Hash meaningful evidence, not refresh timestamps or receipt IDs.
+
+        Use the union of relevant intervals on the unchanged reference.
+        The actual per-candidate contexts are checked again when forecasting.
+        Unknown is distinct from verified absence. Account snapshots are
+        revalidated each review, but a new timestamp alone is not a trigger.
+        """
+        starts=[q.event_at-timedelta(microseconds=1)]
+        starts.extend(_instant(r["event_at"]) for r in state["history"])
+        for p in self.patterns:
+            if isinstance(p,ContextTrigger):
+                starts.append(q.event_at-timedelta(seconds=p.lookback_seconds))
+            if isinstance(p.exit,ContextExit):
+                starts.append(q.event_at-timedelta(seconds=p.exit.lookback_seconds))
+        for (encoded,) in self.db.execute(
+                "SELECT payload FROM pattern_episodes WHERE market=? AND status='open'",(self.market,)):
+            starts.append(_instant(json.loads(encoded)["entry"]["event_at"]))
+        # Bound by the actual candidate/episode windows; a correction or new
+        # relevant version after the quote can change this signature.
+        start=min(starts)
+        context=self._context(q,start,news_coverage,conditions,as_of=at)
+        news=self.book._news(context["news"],q,start,at)
+        feature=context["conditions"]
+        market=None if feature is None else feature.record(q,at)
+        material=dict(reference=q.evidence_id,
+                      news=None if news is None else dict(scope=news["scope"],event_ids=news["event_ids"]),
+                      features=None if market is None else dict(version=market["version"],labels=market["labels"]))
+        if isinstance(ctx,dict):
+            pos=ctx.get("position")
+            rule=ctx.get("rule")
+            history=ctx.get("trade_state")
+            audit=ctx.get("context_evidence")
+            material["decision_context"]=dict(
+                trade_type=ctx.get("trade_type"),entry_budget=ctx.get("entry_budget"),
+                overnight=ctx.get("overnight_authorization_id"),
+                position={k:pos.get(k) for k in ("instrument","quantity","available_quantity","coverage_verified","hold_profile")}
+                         if isinstance(pos,dict) else None,
+                rule={k:rule.get(k) for k in ("rule_id","profile","evidence_id")} if isinstance(rule,dict) else None,
+                trade_state_required="trade_state" in ctx,
+                trade_state=dict(profile=history.get("profile"),quantity=history.get("quantity"),
+                                 last_fill=history.get("last_fill"),
+                                 consumed_prediction_ids=history.get("consumed_prediction_ids"),
+                                 prior_realized_net=history.get("prior_realized_net"))
+                            if isinstance(history,dict) else None,
+                audit={k:audit.get(k) for k in ("status","budget_status","trade_state_status",
+                       "available_funds","daily_realized_pnl","committed","risk_screen_approved","risk_screen_reason")}
+                      if isinstance(audit,dict) else None)
+        else:
+            material["decision_context"]=None
+        material["cutoff_reached"]=at>=self.exit_cutoff
+        return _id(material)
+
+    def _remember_signature(self,state,q,signature):
+        if state.get("reevaluation_reference")!=q.evidence_id:
+            state["reevaluation_reference"]=q.evidence_id
+            state["reevaluation_signatures"]=[]
+        keys=state["reevaluation_signatures"]
+        if signature in keys or len(keys)>=MAX_REEVALUATIONS_PER_QUOTE:
+            return False
+        keys.append(signature)
+        return True
+
+    def _reevaluate(self,q,state,result,news_coverage,conditions,decision_context):
+        at=self.ledger._now()
+        if not q.available_at<=at<=q.event_at+FRESH or at>=self.end:
+            return
+        ctx=decision_context(q,at) if decision_context is not None else None
+        signature=self._evidence_signature(q,state,ctx,news_coverage,conditions,at)
+        if not self._remember_signature(state,q,signature):
+            return
+        # Do not feed the same price event to observe() a second time.
+        outcomes=self.book.reevaluate_context_exits(q,exit_context=lambda ref,trigger:
+                          self._exit_inputs(ref,trigger,news_coverage,conditions,at))
+        current=[]
+        statuses={}
+        trade_state=ctx.get("trade_state") if isinstance(ctx,dict) else None
+        if self.ledger._now()<self.exit_cutoff:
+            open_ids=[r[0] for r in self.db.execute(
+                "SELECT id FROM pattern_episodes WHERE market=? AND status='open' ORDER BY id",(self.market,))]
+            statuses=self._forecast(q,state,open_ids,news_coverage,conditions,current,
+                                    trade_state=trade_state,reevaluate=True)
+        # Old immutable checkpoints may be returned by the learner, but
+        # they are not new evidence or new decisions on the changed state.
+        current=[f for f in current if _instant(f["recorded_at"])>=at
+                 and f["reference"]==q.record()]
+        details=dict(reference=q.record(),signature=signature,forecasts=statuses,
+                     outcomes=outcomes,actual_fills=False,order_authorized=False)
+        if decision_context is not None:
+            d=decide_from_forecasts(q,current,as_of=self.ledger._now(),
+                    provenance=self.ledger.provenance,scope_id=self.scope.verification_id,
+                    costs=self.costs,max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,
+                    context=ctx,contextual_exit=self._selected_exit(q,ctx,news_coverage,conditions))
+            details["decision"]=d
+            result["decisions"].append(d)
+        self.db.execute("INSERT INTO pattern_cycle_reevaluations VALUES(?,?,?,?,?)",
+                        (self.stream,q.evidence_id,signature,_iso(at),_json(details)))
+        result.setdefault("reevaluations",[]).append(details)
+        for key,n in statuses.items():
+            result["forecast_statuses"][key]=result["forecast_statuses"].get(key,0)+n
 
     def tick(self,*,limit=MAX_BATCH,news_coverage=None,conditions=None,decision_context=None):
         """Grade all new eligible observations; issue only at a fresh tail.
@@ -278,6 +386,7 @@ class PatternLearningCycle:
                 raise ValueError("Collector receipt keys not unique and ordered")
             more=len(rows)>limit
             counts=Counter()
+            reviewed_tail=False
             for index,capture in enumerate(rows[:limit]):
                 received,status,raw=capture
                 evidence=_id([self.stream,received,status,raw])
@@ -321,6 +430,11 @@ class PatternLearningCycle:
                         current_forecasts=[]
                         ctx=decision_context(q,self.ledger._now()) if fresh_tail and decision_context is not None else None
                         trade_state=ctx.get("trade_state") if isinstance(ctx,dict) else None
+                        if fresh_tail:
+                            reviewed_tail=True
+                            if any(x is not None for x in (news_coverage,conditions,decision_context)):
+                                signature=self._evidence_signature(q,state,ctx,news_coverage,conditions,at)
+                                self._remember_signature(state,q,signature)
                         if fresh_tail and self.ledger._now()<self.exit_cutoff:
                             open_ids=[o["episode_id"] for o in details["outcomes"] if o["status"]=="open"]
                             details["forecasts"]=self._forecast(q,state,open_ids,news_coverage,conditions,
@@ -345,6 +459,10 @@ class PatternLearningCycle:
                     result["forecast_statuses"][key]=result["forecast_statuses"].get(key,0)+n
                 cursor=received
                 result["processed"]+=1
+            if (not more and not reviewed_tail and state["history"] and state["last"]
+                    and any(x is not None for x in (news_coverage,conditions,decision_context))):
+                q=self._restore(state["last"])
+                self._reevaluate(q,state,result,news_coverage,conditions,decision_context)
             if not more and upper==self.end:
                 result["unresolved_at_end"]=self._invalidate(state,"session_ended_without_verified_exit",
                                                             _id([self.stream,"session_end",_iso(self.end)]))
@@ -361,6 +479,7 @@ class PatternLearningCycle:
             boundary=_iso(_instant(cutoff(now)))
             self.db.execute("PRAGMA secure_delete=ON")
             dispositions=self.db.execute("DELETE FROM pattern_cycle_dispositions WHERE received<?",(boundary,)).rowcount
+            reevaluations=self.db.execute("DELETE FROM pattern_cycle_reevaluations WHERE evaluated_at<?",(boundary,)).rowcount
             streams=self.db.execute("DELETE FROM pattern_cycle_streams WHERE session_end<?",(boundary,)).rowcount
             # An intraday stream can straddle the rolling retention boundary.
             for ident,encoded in self.db.execute("""SELECT id,state FROM pattern_cycle_streams
@@ -370,4 +489,4 @@ class PatternLearningCycle:
                 if state["last"] and state["last"]["event_at"]<boundary:
                     state["last"]=None
                 self.db.execute("UPDATE pattern_cycle_streams SET state=? WHERE id=?",(_json(state),ident))
-            return dict(dispositions=dispositions,streams=streams,episodes=self.book.prune())
+            return dict(dispositions=dispositions,reevaluations=reevaluations,streams=streams,episodes=self.book.prune())

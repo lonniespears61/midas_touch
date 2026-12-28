@@ -16,7 +16,7 @@ import sqlite3
 from midas_core.approved_paper_execution import fresh,snapshot_id
 from midas_core.pythagoras import utc
 from midas_core.prospective_outcome_ledger import _iso
-from midas_core.trade_opportunity import VerifiedQuote,_id
+from midas_core.trade_opportunity import VerifiedQuote,FRESH,_id
 
 VERSION="confirmed-trade-state.v1"
 MAX_ORDERS=10000
@@ -59,8 +59,8 @@ class ConfirmedTradeStateReader:
                 or type(snapshot["open_order_count"]) is not int or snapshot["open_order_count"]!=0):
             raise ValueError("Unsupported or unreconciled account state")
         observed=fresh(snapshot["observed_at"],now)
-        if not reference.available_at<=now:
-            raise ValueError("Future quote")
+        if not reference.available_at<=now<=reference.event_at+FRESH:
+            raise ValueError("Stale or future quote")
         symbol=reference.contract.provider_id.replace(" ","")
         held_rows=[p for p in snapshot["positions"] if p["contract_id"].replace(" ","")==symbol]
         if len(held_rows)>1 or any(p["account"]!=self.account for p in held_rows):
@@ -136,10 +136,11 @@ class ConfirmedTradeStateReader:
             prior=fill
         if (entry["quantity"] if entry else 0)!=held:
             raise ValueError("Journal fills and verified holdings disagree")
-        if prior and _time(prior["confirmed_at"])>reference.event_at:
-            # The quote may precede a new fill; a subsequent fresh quote is
-            # required to condition a new forecast on that completed action.
-            raise ValueError("Quote predates confirmed trade")
+        if prior and _time(prior["confirmed_at"])>now:
+            raise ValueError("Trade confirmation is not yet known")
+        # A still-fresh quote may predate a newly confirmed fill. Use its
+        # original timestamp and the actual current decision clock; never
+        # relabel it as a new market observation.
         profile=dict(version=VERSION,phase="held_after_buy" if entry else
                      "flat_after_sell" if prior else "flat_no_history",
                      prior_realized="unknown" if (not entry and prior) or (entry and len(fills)>=3) else "not_applicable")
