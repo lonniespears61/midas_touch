@@ -17,7 +17,7 @@ from midas_core.trade_opportunity_bridge import (
     SnapshotScope,FEED,Ineligible,_normalize,_same_market_fields,
 )
 from midas_core.trade_pattern_research import Pattern,movement,MAX_PATTERN,MAX_CANDIDATES
-from midas_core.pattern_profit_learning import PatternProfitLearning,ContextTrigger,_market
+from midas_core.pattern_profit_learning import PatternProfitLearning,ContextTrigger,ContextExit,ContextExitPattern,_market
 from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso,_json
 from midas_core.equity_learning_sessions import equity_windows
 from midas_core.session_calendar import ET
@@ -49,7 +49,7 @@ class PatternLearningCycle:
                  patterns,costs,max_gap,window_sessions,min_support):
         if (not isinstance(ledger,ProspectiveLedger) or not isinstance(scope,SnapshotScope)
                 or not isinstance(patterns,(list,tuple)) or not 1<=len(patterns)<=MAX_CANDIDATES
-                or any(not isinstance(p,(Pattern,ContextTrigger)) for p in patterns) or len(set(patterns))!=len(patterns)
+                or any(not isinstance(p,(Pattern,ContextTrigger,ContextExitPattern)) for p in patterns) or len(set(patterns))!=len(patterns)
                 or not isinstance(costs,CostEstimate)
                 or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
                 or type(window_sessions) is not int or not 1<=window_sessions<=90
@@ -128,8 +128,8 @@ class PatternLearningCycle:
                              record["delay_minutes"],record["provenance"],record["session_kind"],
                              self.scope.session_policy)
 
-    def _context(self,reference,start,news_coverage,conditions):
-        now=self.ledger._now()
+    def _context(self,reference,start,news_coverage,conditions,*,as_of=None):
+        now=self.ledger._now() if as_of is None else as_of
         news=news_coverage(reference,start,now) if news_coverage else None
         if news is not None:
             if not isinstance(news,dict):
@@ -140,6 +140,39 @@ class PatternLearningCycle:
             news.setdefault("event_ids",None)
         market=conditions(reference,start,now) if conditions else None
         return dict(news=news,conditions=market)
+
+    def _exit_inputs(self,q,trigger,news_coverage,conditions,at):
+        start=q.event_at-timedelta(seconds=trigger.lookback_seconds)
+        return dict(as_of=at,**self._context(q,start,news_coverage,conditions,as_of=at))
+
+    def _selected_exit(self,q,context,news_coverage,conditions):
+        # Check a selected actual holding independently of any modeled
+        # episode. The context adapter supplies verified inventory and rule
+        # lineage; it cannot supply the exit assessment.
+        if not isinstance(context,dict):
+            return None
+        position=context.get("position")
+        rule=context.get("rule")
+        if not isinstance(position,dict) or not position.get("quantity") or not isinstance(rule,dict):
+            return None
+        profile=rule.get("profile")
+        if not isinstance(profile,dict) or "exit_trigger" not in profile:
+            return None
+        candidates=[p for p in self.patterns if p.name==profile.get("pattern")
+                    and isinstance(p.exit,ContextExit)
+                    and p.exit.record()==profile["exit_trigger"]]
+        if len(candidates)!=1:
+            return None
+        now=self.ledger._now()
+        if not q.available_at<=now<=q.event_at+FRESH:
+            return None
+        trigger=candidates[0].exit
+        try:
+            assessment=self.book.evaluate_context_exit(q,trigger,**self._exit_inputs(
+                q,trigger,news_coverage,conditions,now))
+        except (ValueError,TypeError,KeyError):
+            return None
+        return dict(assessment,pattern=candidates[0].name)
 
     def _record(self,capture,disposition,details):
         received,status,raw=capture
@@ -272,10 +305,15 @@ class PatternLearningCycle:
                         state["last"]=q.record()
                         state["history"]=(state["history"]+[q.record()])[-(MAX_PATTERN+1):]
                         details["quote_evidence_id"]=q.evidence_id
-                        details["outcomes"]=self.book.observe(q)
-                        disposition="eligible_quote"
+                        at=self.ledger._now()
                         fresh_tail=(not more and index==len(rows)-1 and
-                                    q.available_at<=self.ledger._now()<=q.event_at+FRESH)
+                                    q.available_at<=at<=q.event_at+FRESH)
+                        # Only the fresh tail may use the current clock.
+                        # Catch-up exit outcomes require receipt-time context.
+                        details["outcomes"]=self.book.observe(q,exit_context=lambda ref,trigger:
+                            self._exit_inputs(ref,trigger,news_coverage,conditions,
+                                              at if fresh_tail else ref.available_at))
+                        disposition="eligible_quote"
                         current_forecasts=[]
                         if fresh_tail and self.ledger._now()<self.exit_cutoff:
                             open_ids=[o["episode_id"] for o in details["outcomes"] if o["status"]=="open"]
@@ -288,10 +326,12 @@ class PatternLearningCycle:
                             # rule, actual inventory and risk/budget evidence.
                             # Never manufacture a position or forecast on catch-up.
                             ctx=decision_context(q,self.ledger._now())
+                            exit_assessment=self._selected_exit(q,ctx,news_coverage,conditions)
                             d=decide_from_forecasts(q,current_forecasts,
                                 as_of=self.ledger._now(),provenance=self.ledger.provenance,
                                 scope_id=self.scope.verification_id,costs=self.costs,
-                                max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,context=ctx)
+                                max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,context=ctx,
+                                contextual_exit=exit_assessment)
                             details["decision"]=d
                             result["decisions"].append(d)
                 self._record(capture,disposition,details)
