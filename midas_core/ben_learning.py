@@ -124,3 +124,144 @@ def learn(sessions, *, provenance, as_of):
     return {"provenance": provenance, "sessions": sorted(days), "coverage": coverage,
             "patterns": patterns, "rule_changes_applied": False,
             "note": "Repeated observations are descriptive, not causal or independent validation. Hypothetical and realized results are separate; trade totals exclude operating overhead."}
+
+
+# Current prospective pattern ledger: keep the original immutable grade as
+# the learning evidence, with separate links to observation-only decisions.
+# Never feed the legacy fixed-horizon option counterfactual into this path.
+def init_pattern_feedback(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS ben_pattern_decision_links(
+            forecast_id TEXT NOT NULL REFERENCES pattern_forecasts(id) ON DELETE CASCADE,
+            review_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            PRIMARY KEY(forecast_id,review_id));
+        CREATE INDEX IF NOT EXISTS ben_pattern_grade_clock
+            ON pattern_grades(evaluated_at,forecast_id);
+        CREATE INDEX IF NOT EXISTS ben_pattern_forecast_clock
+            ON pattern_forecasts(recorded_at,id);
+    """)
+
+
+def link_pattern_decision(db, route, *, batch=None, candidate=None):
+    """Record explicit current forecast lineage within the caller transaction.
+
+    Candidate-only routes are linked only after the authoritative batch has
+    completed inventory review. A recommendation is never a trade fill.
+    """
+    import json
+    from midas_core.prospective_outcome_ledger import _json
+    fid=route.get("matched_forecast_id")
+    decision=route.get("decision")
+    if fid is None or not isinstance(decision,dict):
+        return
+    if not db.in_transaction:
+        raise RuntimeError("Decision feedback must commit with its source review")
+    row=db.execute("SELECT payload FROM pattern_forecasts WHERE id=?",(fid,)).fetchone()
+    if row is None:
+        raise ValueError("Decision references unknown pattern forecast")
+    forecast=json.loads(row[0])
+    if (forecast["reference"]["evidence_id"]!=route["reference_id"]
+            or clock(forecast["recorded_at"])>clock(decision["as_of"])
+            or decision.get("forecast_id") not in (None,fid)
+            or route["actual_fills"] is not False or route["order_authorized"] is not False
+            or decision["actual_fills"] is not False or decision["order_authorized"] is not False):
+        raise ValueError("Incompatible prospective decision feedback")
+    action=decision["action"]
+    if batch is None:
+        review_id=decision["decision_id"]
+        disposition="no_trade" if action=="NO TRADE" else "recommended"
+        reason=decision["reason"]
+    else:
+        if candidate is None or batch["actual_fills"] is not False or batch["order_authorized"] is not False:
+            raise ValueError("Expected observation-only final batch candidate")
+        review_id=batch["comparison_id"]+":"+candidate["candidate_id"]
+        selected=batch.get("selected")
+        if selected is not None and selected["decision_id"]==decision["decision_id"]:
+            disposition="selected"
+        elif candidate["holding_review"]:
+            disposition="holding_review"
+        elif candidate["eligible"]:
+            disposition="not_selected"
+        elif action=="BUY":
+            disposition="screened_out"
+        else:
+            disposition="no_trade" if action=="NO TRADE" else "position_review"
+        reason=candidate["reason"]
+    payload=dict(review_id=review_id,decision_id=decision["decision_id"],
+                 as_of=decision["as_of"],action=action,disposition=disposition,
+                 reason=reason,decision_reason=decision["reason"],
+                 batch_status=batch["status"] if batch is not None else None,
+                 actual_fills=False,order_authorized=False)
+    encoded=_json(payload)
+    previous=db.execute("SELECT payload FROM ben_pattern_decision_links WHERE forecast_id=? AND review_id=?",
+                        (fid,review_id)).fetchone()
+    if previous is not None:
+        if previous[0]!=encoded:
+            raise ValueError("Conflicting decision feedback")
+        return
+    db.execute("INSERT INTO ben_pattern_decision_links VALUES(?,?,?)",(fid,review_id,encoded))
+
+
+def pattern_feedback(ledger, *, since, through, matured_only=False, after=None, limit=128):
+    """Read a bounded, time-scoped review directly from Ben's existing grades.
+
+    For a complete frozen review follow next_after until more is false.
+    Repeated reads are not new observations or additional learning samples.
+    Missing links mean no linked decision, not a proven missed opportunity.
+    """
+    import json
+    from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso
+    from midas_core.pythagoras import utc
+    if not isinstance(ledger,ProspectiveLedger) or type(limit) is not int or not 1<=limit<=512:
+        raise ValueError("Bounded existing-ledger review required")
+    start,end=_iso(since),_iso(through)
+    if start>end or utc(through)>utc(ledger.clock()):
+        raise ValueError("Invalid review clock")
+    if after is not None and (not isinstance(after,(list,tuple)) or len(after)!=2
+            or not all(isinstance(x,str) for x in after) or not start<=after[0]<=end):
+        raise ValueError("Invalid feedback continuation")
+    db=ledger.db
+    empty=dict(provenance=ledger.provenance,since=start,through=end,
+               matured_only=matured_only,rows=[],more=False,next_after=None,
+               actual_fills=False,order_authorized=False)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pattern_forecasts'").fetchone():
+        return empty
+    # Match the source's index and keep the stable time/ID ordering.
+    timecol="g.evaluated_at" if matured_only else "f.recorded_at"
+    join="JOIN" if matured_only else "LEFT JOIN"
+    params=[end,start,end]
+    where=""
+    if after is not None:
+        where=f" AND ({timecol},f.id)>(?,?)"
+        params.extend(after)
+    params.append(limit+1)
+    rows=db.execute(f"""SELECT f.id,f.payload,g.payload,{timecol}
+        FROM pattern_forecasts f {join} pattern_grades g
+        ON g.forecast_id=f.id AND g.evaluated_at<=?
+        WHERE {timecol} BETWEEN ? AND ?{where}
+        ORDER BY {timecol},f.id LIMIT ?""",params).fetchall()
+    linked=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ben_pattern_decision_links'").fetchone()
+    output=[]
+    for fid,encoded,graded,stamp in rows[:limit]:
+        forecast=json.loads(encoded)
+        grade=json.loads(graded) if graded else None
+        decisions=[json.loads(p) for (p,) in db.execute(
+            "SELECT payload FROM ben_pattern_decision_links WHERE forecast_id=? ORDER BY review_id",(fid,))] if linked else []
+        decisions=[d for d in decisions if clock(d["as_of"])<=utc(through)]
+        positive=grade is not None and grade["status"]=="resolved" and amount(grade["net"])>0
+        dispositions={d["disposition"] for d in decisions}
+        opportunity="not_assessed"
+        if forecast["profile"]["stage"]=="entry" and grade is not None and grade["status"]=="resolved":
+            if not decisions:
+                opportunity="unlinked_prediction"
+            elif dispositions & {"selected","recommended"}:
+                opportunity="recommended_not_a_fill"
+            elif dispositions & {"not_selected","no_trade","screened_out"}:
+                opportunity="positive_unselected_model" if positive else "nonpositive_unselected_model"
+        output.append(dict(forecast_id=fid,forecast=forecast,grade=grade,
+                           outcome_status=grade["status"] if grade else "pending",
+                           decisions=decisions,opportunity=opportunity,
+                           financial_basis="modeled_quote_outcome",actual_fills=False))
+    return dict(empty,rows=output,more=len(rows)>limit,
+                next_after=[rows[limit-1][3],rows[limit-1][0]] if len(rows)>limit else None)
