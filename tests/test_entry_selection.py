@@ -1,5 +1,3 @@
-from copy import deepcopy
-from datetime import timedelta
 from decimal import Decimal
 import unittest
 
@@ -100,6 +98,16 @@ class EntrySelectionTests(unittest.TestCase):
         r=self.compare(a,self.candidate(quantity=3,net="4",instrument=other,window=10))
         self.assertEqual(r["status"],"incomparable_outcome_basis")
         self.assertIsNone(r["selected"])
+
+    def test_compare_intraday_stock_and_option_on_common_dollar_basis(self):
+        stock=self.candidate(quantity=2,net="2")
+        option=self.candidate(kind="spy_0dte",quantity=1,net="3",
+                              values=[".04",".05",".06"])
+        r=self.compare(stock,option)
+        self.assertEqual(r["status"],"next_entry_selected")
+        self.assertEqual(r["selected"]["trade_type"],"spy_0dte")
+        self.assertEqual(r["selected"]["quantity_unit"],"contracts")
+        self.assertEqual(Decimal(r["selected"]["expected_net"]),3)
 
     def test_equal_net_prefers_lower_capital_at_risk_and_equal_tie_not_arbitrary(self):
         a=self.candidate(quantity=2,net="4")
