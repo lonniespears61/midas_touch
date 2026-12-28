@@ -100,6 +100,70 @@ class CycleTests(unittest.TestCase):
         self.assertFalse(new["order_authorized"])
         self.assertEqual(self.ledger.db.execute("SELECT count(*) FROM pattern_cycle_dispositions").fetchone()[0],8)
 
+    def test_existing_learner_drives_and_records_joe_decision(self):
+        self.entry()
+        self.tick(122)
+        self.capture(181,"2.40")
+        self.tick(183)
+        self.capture(242,"2.35")
+        self.tick(244)
+        # Freeze the same research profile before the next observation.
+        profile=self.cycle.book.report(self.episodes()[0])["forecasts"][0]["forecast"]["profile"]
+        rule=dict(rule_id="fixture-selected",evidence_id="fixture-development",
+                  trade_type="buy_hold",instrument=E.instrument,provenance="synthetic",
+                  frozen_at=_iso(self.now),profile=profile)
+        def context(q,now):
+            return dict(trade_type="buy_hold",rule=rule,entry_budget="300",
+                        position=dict(paper_only=True,provenance="synthetic",
+                            instrument=E.instrument,review_id="fixture-reconciled-flat",
+                            coverage_verified=True,observed_at=_iso(now),
+                            quantity=0,available_quantity=0))
+        self.entry(300)
+        r=self.tick(422,decision_context=context)
+        d=r["decisions"][0]["decision"]
+        self.assertEqual(d["action"],"BUY")
+        self.assertEqual(Decimal(d["expected_net"]),12)
+        self.assertEqual(d["quantity"],100)
+        self.assertFalse(d["order_authorized"])
+        self.assertFalse(d["actual_fills"])
+        saved=json.loads(self.ledger.db.execute(
+            "SELECT payload FROM pattern_cycle_dispositions ORDER BY received DESC LIMIT 1"
+        ).fetchone()[0])
+        self.assertEqual(saved["decision"],r["decisions"][0])
+        self.assertEqual(self.tick(423,decision_context=context)["decisions"],[])
+        self.capture(481,"2.40")
+        no_match=self.tick(483,decision_context=context)["decisions"][0]
+        self.assertEqual(no_match["status"],"no_matching_forecast")
+        self.assertEqual(no_match["decision"]["action"],"NO TRADE")
+
+    def test_decision_context_missing_or_catchup_never_invents_order(self):
+        self.entry()
+        calls=[]
+        def context(q,now):
+            calls.append(q.evidence_id)
+            return None
+        self.assertEqual(self.tick(122,limit=2,decision_context=context)["decisions"],[])
+        self.assertEqual(calls,[])
+        r=self.tick(123,decision_context=context)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(r["decisions"][0]["status"],"decision_context_missing")
+        self.assertIsNone(r["decisions"][0]["decision"])
+        self.assertFalse(r["decisions"][0]["order_authorized"])
+
+    def test_fresh_cutoff_can_request_required_exit_without_forecast(self):
+        self.capture(3600,"2.20")
+        def context(q,now):
+            return dict(trade_type="buy_hold",rule=None,
+                        position=dict(paper_only=True,provenance="synthetic",
+                            instrument=E.instrument,review_id="fixture-reconciled-held",
+                            coverage_verified=True,observed_at=_iso(now),
+                            quantity=5,available_quantity=5))
+        r=self.tick(3602,decision_context=context)
+        d=r["decisions"][0]["decision"]
+        self.assertEqual(d["action"],"SELL")
+        self.assertEqual(d["reason"],"mandatory_exit_cutoff")
+        self.assertFalse(d["order_authorized"])
+
     def test_catch_up_only_grades_no_retroactive_entry(self):
         self.entry()
         self.capture(181,"2.40")
