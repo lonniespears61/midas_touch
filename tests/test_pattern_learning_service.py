@@ -54,6 +54,28 @@ class ServiceTests(unittest.TestCase):
             db.execute("INSERT INTO captures VALUES(?,?,?,?,?,?)",
                        (receipt,"US_ETF","SPY","snapshot","received_unverified",json.dumps(payload)))
 
+    def test_existing_loop_checks_opt_in_news_between_broad_passes(self):
+        from unittest.mock import Mock
+        service=Mock()
+        service.ledger=self.ledger
+        service.tick.side_effect=[dict(streams=[dict(processed=0)]),
+                                  dict(streams=[dict(reevaluations=[{"fixture":True}])]),
+                                  dict(streams=[dict(processed=0)]),
+                                  dict(streams=[dict(processed=1)])]
+        news=Mock()
+        context=Mock()
+        pause=Mock()
+        emit=Mock()
+        market_learning_bridge._observation_pause(service,news,context,pause=pause,emit=emit)
+        self.assertEqual([call.args for call in pause.call_args_list],[(1,)]*5)
+        self.assertEqual(news.ingest.call_count,4)
+        self.assertEqual(service.tick.call_count,4)
+        self.assertEqual(emit.call_count,2)
+        pause.reset_mock()
+        market_learning_bridge._observation_pause(service,news,None,pause=pause)
+        pause.assert_called_once_with(5)
+        self.assertEqual(news.ingest.call_count,4)
+
     def test_service_reads_new_observations_and_grades_in_existing_ledger(self):
         service=PatternLearningService(self.ledger,self.source,self.manifest)
         for sec,b,a in [(0,"2.20","2.21"),(61,"2.10","2.11"),(120,"2.20","2.21")]:
