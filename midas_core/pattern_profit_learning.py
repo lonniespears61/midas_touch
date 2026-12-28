@@ -20,6 +20,7 @@ from midas_core.market_learning_bridge import current_session
 from midas_core.market_archive import cutoff
 from midas_core.pythagoras import utc
 from midas_core.confirmed_trade_state import state_profile
+from midas_core.session_calendar import ET,session_hours
 
 VERSION="conditional-pattern-profit.v1"
 MAX_PROFILES=64
@@ -50,7 +51,8 @@ def _net(episode, bid):
         # Both alternatives liquidate the same quantity; common closing
         # expenses cancel. Deduct explicitly declared incremental costs.
         return ((Decimal(bid)-Decimal(episode["entry"]["bid"]))*episode["factor"]
-                -Decimal(episode["incremental_cost"]))
+                -Decimal(episode["incremental_cost"])
+                -Decimal(episode.get("carry_per_session","0"))*episode.get("sessions_elapsed",0))
     return (Decimal(bid)-Decimal(episode["entry"]["ask"]))*episode["factor"]-Decimal(episode["costs"]["estimated_total"])
 
 
@@ -394,10 +396,15 @@ class PatternProfitLearning:
         independent=episode.get("holding_basis")=="sell_now"
         if independent:
             base.update(holding_basis="sell_now",incremental_cost=episode["incremental_cost"])
+        if "continuation_scope" in episode:
+            base.update(holding_scope="multi_session",continuation_scope=episode["continuation_scope"],
+                        carry_per_session=episode["carry_per_session"],
+                        max_sessions=episode["max_sessions"],sessions_elapsed=episode["sessions_elapsed"])
         if stage=="hold":
             if independent:
                 # Relative reference value, not total profit since purchase.
                 exit_now=(reference.bid-Decimal(episode["entry"]["bid"]))*episode["factor"]
+                exit_now-=Decimal(episode.get("carry_per_session","0"))*episode.get("sessions_elapsed",0)
             else:
                 exit_now=_net(episode,reference.bid)
             base.update(exit_progress=episode["progress"],
@@ -440,7 +447,8 @@ class PatternProfitLearning:
         return result
 
     def issue(self,history,pattern,*,costs,max_gap,exit_cutoff,window_sessions,min_support,
-              conditions=None,news=None,trade_state=None,reevaluate=False,quantity_alternative=False):
+              conditions=None,news=None,trade_state=None,reevaluate=False,quantity_alternative=False,
+              continuation=None):
         """Issue a candidate-specific entry forecast, even with no probability.
 
         Research-only modeled entry at observed ask. No actual order, fill or
@@ -462,6 +470,16 @@ class PatternProfitLearning:
         q=history[-1]; market=_market(q)
         if independent and q.instrument_type!="stock":
             raise ValueError("Independent holding candidate requires stock evidence")
+        if continuation is not None:
+            if (not independent or q.session_kind!="regular" or
+                    not isinstance(continuation,dict) or set(continuation)!={"scope","carry_per_session","max_sessions"}
+                    or not _label(continuation["scope"]) or type(continuation["max_sessions"]) is not int
+                    or not 2<=continuation["max_sessions"]<=16):
+                raise ValueError("Explicit bounded regular-stock continuation required")
+            carry=Decimal(str(continuation["carry_per_session"]))
+            if not carry.is_finite() or carry<0:
+                raise ValueError("Explicit nonnegative overnight carry cost required")
+            continuation=dict(continuation,carry_per_session=str(carry))
         if (any(_market(x)!=market for x in history)
                 or len({x.evidence_id for x in history})!=len(history)):
             raise ValueError("Mixed or duplicate entry evidence")
@@ -472,6 +490,8 @@ class PatternProfitLearning:
         cutoff_at=utc(exit_cutoff)
         if not q.available_at<cutoff_at<=q.session_end:
             raise ValueError("Verified exit cutoff required")
+        if continuation is not None and cutoff_at!=q.session_end:
+            raise ValueError("Multi-session research uses verified session edges")
         if type(quantity_alternative) is not bool:
             raise ValueError("Explicit quantity alternative flag required")
         # Keep legacy primary episode IDs and storage keys unchanged. Other
@@ -480,6 +500,8 @@ class PatternProfitLearning:
         # pattern remains the same; never pool alternatives as extra support.
         storage_pattern=(pattern.name+"|quantity:"+_id(costs.record())
                          if quantity_alternative else pattern.name)
+        if continuation is not None:
+            storage_pattern+="|multi:"+_id(continuation)
         ident=_id([VERSION,market,storage_pattern,_iso(q.event_at)])
         with self._transaction():
             now=self.ledger._now()
@@ -594,6 +616,10 @@ class PatternProfitLearning:
                          minimum=min_support,recorded_at=_iso(now),observations=0)
             if independent:
                 episode.update(holding_basis="sell_now",incremental_cost=pattern.incremental_cost)
+            if continuation is not None:
+                episode.update(continuation_scope=continuation["scope"],carry_per_session=continuation["carry_per_session"],
+                               max_sessions=continuation["max_sessions"],sessions_elapsed=0,
+                               session_transitions=[])
             if isinstance(pattern.exit,ContextExit):
                 episode["exit_trigger"]=pattern.exit.record()
             if contextual:
@@ -685,6 +711,8 @@ class PatternProfitLearning:
             if independent:
                 grade["net_basis"]="incremental_vs_sell_now"
                 grade["holding_seconds"]=(exit_quote.available_at-_instant(f["reference"]["available_at"])).total_seconds() if valid else None
+                if "continuation_scope" in ep:
+                    grade["holding_sessions"]=ep["sessions_elapsed"]-f["profile"]["sessions_elapsed"] if valid else None
             self.db.execute("INSERT INTO pattern_grades VALUES(?,?,?)",(fid,_iso(now),_json(grade)))
 
     def evaluate_context_exit(self,reference,trigger,*,as_of,conditions=None,news=None):
@@ -839,6 +867,97 @@ class PatternProfitLearning:
                     self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
             return outcomes
 
+    def close_stock_session(self,market,*,continuation,next_market,evidence_id):
+        """Preserve only eligible research episodes at a verified session edge.
+
+        The manifest supplies the next exact market; the calendar verifies
+        adjacency independently. No actual holding permission is created.
+        """
+        with self._transaction():
+            now=self.ledger._now()
+            instrument,feed,kind,opened,closed=json.loads(market)
+            day=_instant(opened).astimezone(ET).date()
+            bounds=session_hours(day)
+            if (not instrument.startswith("equity:") or kind!="regular" or
+                    not bounds or tuple(map(utc,bounds))!=(_instant(opened),_instant(closed))
+                    or now<_instant(closed)):
+                raise ValueError("Verified completed stock session required")
+            if next_market is not None:
+                following=day+timedelta(days=1)
+                while session_hours(following) is None:
+                    following+=timedelta(days=1)
+                expected=_json([instrument,feed,kind,*map(_iso,session_hours(following))])
+                if next_market!=expected:
+                    raise ValueError("Expected adjacent exchange session")
+            rows=self.db.execute("SELECT id,payload FROM pattern_episodes WHERE market=? AND status='open' ORDER BY id LIMIT ?",
+                                 (market,MAX_PROFILES+1)).fetchall()
+            if len(rows)>MAX_PROFILES:
+                raise ValueError("Unbounded active candidate set")
+            result=dict(carried=0,unresolved=0)
+            for ident,encoded in rows:
+                ep=json.loads(encoded)
+                eligible=(continuation is not None and ep.get("continuation_scope")==continuation["scope"]
+                          and ep.get("carry_per_session")==continuation["carry_per_session"]
+                          and ep.get("max_sessions")==continuation["max_sessions"]
+                          and next_market is not None
+                          and ep["sessions_elapsed"]+1<ep["max_sessions"]
+                          and _instant(closed)-_instant(ep["last"]["event_at"])<=timedelta(seconds=ep["gap_seconds"])
+                          and _instant(ep["last"]["available_at"])<=_instant(closed))
+                if eligible:
+                    # Keep the same episode and forecasts, and await proof
+                    # of the next opening quote. No overnight quote invented.
+                    ep["awaiting_market"]=next_market
+                    ep["close_coverage_id"]=evidence_id
+                    self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
+                    result["carried"]+=1
+                else:
+                    ep["interruption_evidence_id"]=evidence_id
+                    self._finish(ident,ep,now,"unresolved","session_ended_without_verified_exit")
+                    result["unresolved"]+=1
+            return result
+
+    def resume_stock_session(self,q,*,continuation,evidence_id):
+        """Join only the first observed quote of a matching next session.
+
+        Cross-session price differences affect net value and carry; they
+        never become a fabricated intraday movement candle.
+        """
+        self._quote(q)
+        with self._transaction():
+            now=self.ledger._now()
+            market=_market(q)
+            rows=self.db.execute("""SELECT id,payload FROM pattern_episodes
+                WHERE status='open' AND json_extract(payload,'$.awaiting_market')=?
+                ORDER BY id LIMIT ?""",(market,MAX_PROFILES+1)).fetchall()
+            if len(rows)>MAX_PROFILES:
+                raise ValueError("Unbounded continuation set")
+            result=[]
+            for ident,encoded in rows:
+                ep=json.loads(encoded)
+                if (continuation is None or q.instrument_type!="stock" or q.session_kind!="regular"
+                        or ep.get("continuation_scope")!=continuation["scope"]
+                        or ep["carry_per_session"]!=continuation["carry_per_session"]
+                        or ep["max_sessions"]!=continuation["max_sessions"]
+                        or q.available_at>now or q.event_at<=_instant(ep["last"]["available_at"])
+                        or q.event_at-q.session_start>timedelta(seconds=ep["gap_seconds"])):
+                    ep["interruption_evidence_id"]=evidence_id
+                    self._finish(ident,ep,now,"unresolved","unverified_session_continuation")
+                    result.append(dict(episode_id=ident,status="unresolved",reason="unverified_session_continuation"))
+                    continue
+                # The next quote is a real observation. Set the session
+                # reference but reset the intraday sequence at the boundary.
+                ep["session_transitions"].append(dict(previous=ep["last"],opening=q.record(),
+                    close_coverage_id=ep.pop("close_coverage_id"),opening_evidence_id=evidence_id))
+                ep.pop("awaiting_market")
+                ep["last"]=q.record()
+                ep["progress"]=""
+                ep["sessions_elapsed"]+=1
+                ep["cutoff"]=_iso(q.session_end)
+                ep["observations"]+=1
+                self.db.execute("UPDATE pattern_episodes SET market=?,payload=? WHERE id=?", (market,_json(ep),ident))
+                result.append(dict(episode_id=ident,status="open",reason="verified_session_continuation"))
+            return result
+
     def interrupt(self,market,*,reason,evidence_id):
         """Record uncertainty, not a fabricated exit or verified coverage."""
         if reason not in ("ineligible_capture","conflicting_capture","out_of_order_capture",
@@ -848,8 +967,9 @@ class PatternProfitLearning:
             raise ValueError("Evidence reference required")
         with self._transaction():
             now=self.ledger._now()
-            rows=self.db.execute("SELECT id,payload FROM pattern_episodes WHERE market=? AND status='open' ORDER BY id LIMIT ?",
-                                 (market,MAX_PROFILES+1)).fetchall()
+            rows=self.db.execute("""SELECT id,payload FROM pattern_episodes WHERE status='open'
+                AND (market=? OR json_extract(payload,'$.awaiting_market')=?) ORDER BY id LIMIT ?""",
+                                 (market,market,MAX_PROFILES+1)).fetchall()
             if len(rows)>MAX_PROFILES:
                 raise ValueError("Unbounded active candidate set")
             for ident,encoded in rows:
