@@ -469,3 +469,45 @@ This is code-level integration, not a selected trading rule or operational
 deployment. Real classification/coverage adapters, historical rule selection,
 live account inputs, news-only wakeup without a fresh quote and cross-session
 prospective learning remain separate unresolved dependencies.
+
+
+### Cronkite journal to Pi/Ben contextual triggers
+
+The existing `market_learning_bridge` opt-in pattern service accepts
+`--cronkite-context-config` pointing to the actual independently verified
+Cronkite source configuration already used by its collector, together with
+`--verified-news-journal` and `--pattern-config`. It uses the existing
+`NewsEvidence.ingest` cursor before invoking the existing entry/hold/exit
+callbacks; no new collector, scheduler, agent or paid source is introduced.
+
+The `cronkite-credibility.v1` Conditions profile uses source-attributed
+credibility categories, not forecast polarity: news = official, reported or
+independently corroborated; rumor/claim = unverified, disputed or debunked.
+These labels describe attribution and claim state, not independent proof or
+an assertion that every unverified item is a rumor. A newer canonical
+version supersedes the earlier state of the same story without deleting its
+evidence. Distinct current states are mixed; an eligible group absent in the
+recorded cohort is none. Source-health and recorded-scope labels distinguish
+different coverage states and configured source inventories. Example
+illustrative candidate: `{"feature_version":"cronkite-credibility.v1","labels":{"rumor":"unverified"},"lookback_seconds":120,"exit":"D"}`.
+No such candidate is selected merely because the code supports it.
+
+The read-only adapter uses canonical relevant ingested versions, actual
+observation/ingestion clocks, the existing append-only source cursor and
+actual poll-history receipts. Unknown/pending journal coverage is not an
+empty observation. With no eligible recorded event, every configured source
+must have a recent successful poll under its existing interval; a known
+eligible event can be studied with degraded source-health labeled explicitly.
+Coverage means recorded observations in the authorized journal, **not**
+all news or even all articles in a monitored feed. Successful polls do not
+prove complete external coverage. No broader no-news conclusion or causal
+news adjustment is established. Profiles conditioned on these credibility
+labels (including their market_all variants) are not unconditional
+market-only comparison cohorts. Ben must measure net outcomes before any
+prediction of market direction, magnitude or profit can be justified.
+
+Actual local source config, polling/ingestion, rule selection, context
+deployment and forward observations remain unverified. The existing Windows
+supervisor still needs the verified pattern manifest and CLI configuration;
+no schedules or trading authorization changed. Context triggers continue
+to be evaluated at eligible fresh quotes, not on standalone news arrival.
