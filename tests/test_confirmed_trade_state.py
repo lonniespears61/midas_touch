@@ -183,3 +183,28 @@ class ConfirmedTradeStateTests(unittest.TestCase):
         self.assertEqual(decide()["action"],"BUY")
         context["trade_state"]=None
         self.assertEqual(decide()["reason"],"confirmed_trade_state_unknown")
+
+    def test_post_fill_review_on_original_fresh_quote_no_added_observation(self):
+        q=self.q(120,".10")
+        self.at(q)
+        first=self.issue(0,self.state(q,0))
+        entry=first["forecasts"][0]
+        self.fill("buy","BUY",123,".11",prediction_ids=[entry["forecast_id"]])
+        self.now=T+124*S
+        held=self.state(q,1)
+        self.assertEqual(held["profile"]["phase"],"held_after_buy")
+        h=self.book.hold(first["episode_id"],q,trade_state=held)
+        self.assertEqual(h["status"],"hold_comparison")
+        self.assertEqual(h["forecasts"][0]["profile"]["trade_state"]["phase"],"held_after_buy")
+        self.assertEqual(self.book.report(first["episode_id"])["episode"]["observations"],0)
+        self.fill("sell","SELL",124,".12")
+        self.now=T+125*S
+        flat=self.state(q,0)
+        history=[self.q(0,".10"),self.q(60,".08"),q]
+        r=self.book.issue(history,P,costs=C,max_gap=timedelta(minutes=5),
+                      exit_cutoff=T+3600*S,window_sessions=5,min_support=1,
+                      trade_state=flat,reevaluate=True)
+        self.assertEqual(r["status"],"entry_trigger_already_consumed")
+        self.now=T+126*S
+        with self.assertRaises(ValueError):
+            self.state(q,0)
