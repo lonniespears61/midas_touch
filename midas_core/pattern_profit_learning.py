@@ -398,7 +398,7 @@ class PatternProfitLearning:
         return result
 
     def issue(self,history,pattern,*,costs,max_gap,exit_cutoff,window_sessions,min_support,
-              conditions=None,news=None,trade_state=None,reevaluate=False):
+              conditions=None,news=None,trade_state=None,reevaluate=False,quantity_alternative=False):
         """Issue a candidate-specific entry forecast, even with no probability.
 
         Research-only modeled entry at observed ask. No actual order, fill or
@@ -426,9 +426,28 @@ class PatternProfitLearning:
         cutoff_at=utc(exit_cutoff)
         if not q.available_at<cutoff_at<=q.session_end:
             raise ValueError("Verified exit cutoff required")
-        ident=_id([VERSION,market,pattern.name,_iso(q.event_at)])
+        if type(quantity_alternative) is not bool:
+            raise ValueError("Explicit quantity alternative flag required")
+        # Keep legacy primary episode IDs and storage keys unchanged. Other
+        # sizes are distinct hypothetical alternatives with their own costs,
+        # executable quote sizes and outcome evidence. The forecast's public
+        # pattern remains the same; never pool alternatives as extra support.
+        storage_pattern=(pattern.name+"|quantity:"+_id(costs.record())
+                         if quantity_alternative else pattern.name)
+        ident=_id([VERSION,market,storage_pattern,_iso(q.event_at)])
         with self._transaction():
             now=self.ledger._now()
+            # A fill consuming any sibling alternative consumes this entry
+            # signal for all sizes on the same observation, not just one ID.
+            if trade_state is not None:
+                consumed=set(trade_state["consumed_prediction_ids"])
+                siblings=self.db.execute("""SELECT f.id FROM pattern_forecasts f
+                    JOIN pattern_episodes e ON e.id=f.episode_id
+                    WHERE e.market=? AND json_extract(e.payload,'$.pattern')=?
+                    AND json_extract(e.payload,'$.entry.event_at')=?""",
+                    (market,pattern.name,_iso(q.event_at)))
+                if any(fid in consumed for (fid,) in siblings):
+                    return dict(status="entry_trigger_already_consumed",order_authorized=False)
             old=self.db.execute("SELECT payload,status FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
             if old:
                 prior=json.loads(old[0])
@@ -473,13 +492,13 @@ class PatternProfitLearning:
             if min(q.bid_size,q.ask_size)<costs.quantity:
                 return dict(status="insufficient_entry_size",order_authorized=False)
             if self.db.execute("SELECT 1 FROM pattern_episodes WHERE market=? AND pattern=? AND status IN ('open','unresolved')",
-                               (market,pattern.name)).fetchone():
+                               (market,storage_pattern)).fetchone():
                 return dict(status="prior_episode_open_or_unresolved",order_authorized=False)
             if self.db.execute("SELECT count(*) FROM pattern_episodes WHERE market=? AND status='open'",(market,)).fetchone()[0]>=MAX_PROFILES:
                 return dict(status="bounded_candidate_limit",order_authorized=False)
             # Exclude a new entry using pre-close movement from an earlier episode.
             prior=self.db.execute("SELECT payload FROM pattern_episodes WHERE market=? AND pattern=? AND status='resolved' ORDER BY recorded_at DESC LIMIT 1",
-                                  (market,pattern.name)).fetchone()
+                                  (market,storage_pattern)).fetchone()
             if prior and history[0].event_at<_instant(json.loads(prior[0])["last"]["event_at"]):
                 return dict(status="overlapping_entry_sequence",order_authorized=False)
             start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else history[0].event_at
@@ -504,7 +523,7 @@ class PatternProfitLearning:
                 # the same candidate in this instrument/session.
                 for (encoded,) in self.db.execute(
                         "SELECT payload FROM pattern_episodes WHERE market=? AND pattern=?",
-                        (market,pattern.name)):
+                        (market,storage_pattern)):
                     old_ids=json.loads(encoded).get("trigger_news_ids",[])
                     if set(old_ids)&set(event["event_ids"]):
                         return dict(status="context_trigger_already_sampled",order_authorized=False)
@@ -520,7 +539,7 @@ class PatternProfitLearning:
                 episode.update(entry_trigger=pattern.record(),trigger_news_ids=context["news"]["event_ids"],
                                trigger_context=context)
             self.db.execute("INSERT INTO pattern_episodes VALUES(?,?,?,?,?,?,?)",
-                            (ident,market,pattern.name,episode["session"],_iso(now),"open",_json(episode)))
+                            (ident,market,storage_pattern,episode["session"],_iso(now),"open",_json(episode)))
             forecasts=self._freeze(ident,episode,q,context,"entry",now)
             return dict(status="issued",episode_id=ident,forecasts=forecasts,order_authorized=False)
 
