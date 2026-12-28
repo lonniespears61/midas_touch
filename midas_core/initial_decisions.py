@@ -30,7 +30,7 @@ def _time(value):
 def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
            exit_cutoff=None,max_gap=None,costs=None,entry_budget=None,
            admission=None,daily_closes=(),daily_scope_id=None,
-           overnight_authorization_id=None):
+           overnight_authorization_id=None,forecast=None):
     """Return one candidate's timestamped BUY/HOLD/SELL/NO TRADE.
 
     A positive one-unit entry budget is independently established by the
@@ -182,6 +182,35 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                       entry_budget=str(budget))
         if exposure>budget or min(q.ask_size,q.bid_size)<1:
             return finish("one_unit_exceeds_budget_or_liquidity")
+        # Only reuse an existing frozen estimate for this exact decision.
+        # Unsupported or mismatched evidence remains unknown.
+        if trade_type!="buy_hold" and forecast is not None:
+            try:
+                profile=forecast["profile"]
+                estimate=forecast["estimate"]
+                p=Decimal(str(estimate["probabilities"]["profit"]))
+                net=Decimal(str(estimate["expected_net"]))
+                if (forecast["order_authorized"] is False and forecast["actual_fills"] is False
+                        and forecast["reference"]==q.record()
+                        and q.available_at<=_time(forecast["recorded_at"])<=now
+                        and profile["instrument"]==q.contract.instrument
+                        and profile["feed"]==q.feed and profile["session_kind"]==q.session_kind
+                        and profile["pattern"]==PATTERN.name and profile["stage"]=="entry"
+                        and profile["comparison"]=="market_all" and profile["costs"]==costs.record()
+                        and profile["gap_seconds"]==max_gap.total_seconds()
+                        and profile["cutoff_offset_seconds"]==(q.session_end-cutoff).total_seconds()
+                        and estimate["status"]=="exploratory" and estimate["unresolved"]==0
+                        and type(estimate["resolved"]) is int and type(profile["minimum"]) is int
+                        and 0<profile["minimum"]<=estimate["resolved"]
+                        and p.is_finite() and 0<=p<=1 and net.is_finite()
+                        and isinstance(forecast["forecast_id"],str) and forecast["forecast_id"]):
+                    result.update(expected_net=str(net),probability_net_profit=str(p),
+                                  forecast_id=forecast["forecast_id"],
+                                  estimate_status="exploratory_not_calibrated",
+                                  comparison_profile={k:v for k,v in profile.items() if k!="instrument"})
+                    result["evidence_ids"].append(forecast["forecast_id"])
+            except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation):
+                pass
         result["entry_limit"]=str(q.ask)
         return finish("down_up_experimental_entry","BUY",quantity=1)
     except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,OverflowError):
@@ -205,6 +234,13 @@ def choose_entry(decisions):
     eligible=[d for d in decisions if d["action"]=="BUY"]
     if len(eligible)==1 and not any(d["review_required"] or d["action"] in ("HOLD","SELL") for d in decisions):
         return eligible[0]
+    if (len(eligible)>1 and not any(d["review_required"] or d["action"] in ("HOLD","SELL") for d in decisions)
+            and all(d.get("estimate_status")=="exploratory_not_calibrated"
+                    and d.get("comparison_profile")==eligible[0].get("comparison_profile")
+                    for d in eligible)):
+        ranked=sorted(eligible,key=lambda d:Decimal(d["expected_net"]),reverse=True)
+        if Decimal(ranked[0]["expected_net"])>Decimal(ranked[1]["expected_net"]):
+            return ranked[0]
     result=dict(version=VERSION,trade_type=first["trade_type"],as_of=first["as_of"],
                 provenance=first["provenance"],paper_only=True,order_authorized=False,
                 actual_fills=False,action="NO TRADE",quantity=None,instrument=None,
