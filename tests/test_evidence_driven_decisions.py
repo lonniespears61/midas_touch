@@ -80,7 +80,7 @@ class EvidenceDrivenDecisionsTests(unittest.TestCase):
         qs,kw=scenario("buy_hold",held=5,delta="-.90",news=True)
         d=decide("buy_hold",qs,**kw)
         self.assertEqual(d["action"],"SELL")
-        self.assertEqual(d["expected_incremental_net"],"-.90")
+        self.assertEqual(Decimal(d["expected_incremental_net"]),Decimal("-.90"))
         self.assertEqual(d["quantity"],5)
         self.assertFalse(d["order_authorized"])
 
