@@ -12,9 +12,9 @@ from midas_core.entry_selection import compare_entry_alternatives,MAX_ALTERNATIV
 from midas_core.holding_review import review_inventory
 from midas_core.trade_opportunity import _id
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
-from midas_core.trade_opportunity_bridge import SnapshotScope
+from midas_core.trade_opportunity_bridge import SnapshotScope,FEED
 from midas_core.trade_pattern_research import Pattern
-from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern,HoldingCandidate,MAX_PROFILES
+from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern,HoldingCandidate,MAX_PROFILES,validate_continuation,adjacent_market
 from midas_core.prospective_outcome_ledger import _iso,_json
 from midas_core.market_archive import cutoff
 from midas_core.equity_learning_sessions import equity_windows
@@ -36,7 +36,7 @@ def _plan(row):
     required={"instrument","provider_instrument_id","valid_from","verified_at",
               "verification_id","size_unit","session_kind","start","exit_cutoff",
               "patterns","costs","max_gap_seconds","window_sessions","min_support"}
-    if not required<=row.keys() or row.keys()-required-{"session_policy","quantity_costs"}:
+    if not required<=row.keys() or row.keys()-required-{"session_policy","quantity_costs","continuation"}:
         raise ValueError("Incomplete or unknown pattern session plan fields")
     item=row["instrument"]
     if not isinstance(item,dict):
@@ -115,6 +115,12 @@ def _plan(row):
         window_sessions=window,min_support=minimum)
     if quantity_costs:
         kwargs["quantity_costs"]=quantity_costs
+    if "continuation" in row:
+        if (scope.category not in ("US_STOCK","US_ETF") or row["session_kind"]!="regular"
+                or scope.session_policy is not None or end!=bounds[1]
+                or not all(isinstance(p,HoldingCandidate) for p in patterns)):
+            raise ValueError("Continuation requires regular stock holding-only plans")
+        kwargs["continuation"]=validate_continuation(row["continuation"])
     return key,scope,kwargs,bounds[1]
 
 
@@ -136,6 +142,27 @@ def load_plans(path):
         if key in result:
             raise ValueError("Duplicate instrument/session plan")
         result[key]=(scope,kwargs,end)
+    # Freeze continuation only between matching adjacent sessions. A
+    # missing or different next plan ends the bounded experiment unresolved.
+    markets={}
+    for scope,kw,end in result.values():
+        if "continuation" in kw:
+            bounds=equity_windows(kw["start"].astimezone(ET).date(),scope.session_policy)["regular"]
+            market=_json([scope.instrument.instrument,FEED,"regular",*map(_iso,bounds[:2])])
+            markets[market]=(scope,kw)
+    for market,(scope,kw) in markets.items():
+        successor=adjacent_market(market)
+        other=markets.get(successor)
+        if other is not None:
+            next_scope,next_kw=other
+            if (next_scope.provider_instrument_id==scope.provider_instrument_id
+                    and next_scope.size_unit==scope.size_unit
+                    and next_kw["start"]==_instant(json.loads(successor)[3])
+                    and utc(next_scope.verified_at)<=next_kw["start"]
+                    and all(next_kw.get(k)==kw.get(k) for k in
+                            ("continuation","patterns","costs","quantity_costs",
+                             "max_gap","window_sessions","min_support"))):
+                kw["next_market"]=successor
     return result
 
 
@@ -173,6 +200,15 @@ class PatternLearningService:
                         break
                 if not matched:
                     raise ValueError("Unfinished pattern stream missing from manifest")
+        if ledger.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pattern_episodes'").fetchone():
+            pending=ledger.db.execute("""SELECT DISTINCT json_extract(payload,'$.awaiting_market')
+                FROM pattern_episodes WHERE status='open' AND json_extract(payload,'$.awaiting_market') IS NOT NULL""")
+            for (encoded,) in pending:
+                market=json.loads(encoded)
+                if not any(scope.instrument.instrument==market[0] and kw["session_kind"]==market[2]
+                           and _iso(end)==market[4] and "continuation" in kw
+                           for scope,kw,end in self.plans.values()):
+                    raise ValueError("Pending stock continuation missing from manifest")
 
     def tick(self,*,news_coverage=None,conditions=None,decision_context=None,candidate_context=None,
              inventory_context=None):
@@ -186,7 +222,10 @@ class PatternLearningService:
         candidates=[]
         boundary=_instant(cutoff(now))
         reports=[]
-        for key,(scope,kw,end) in self.plans.items():
+        blocked=set()
+        for key,(scope,kw,end) in sorted(self.plans.items(),key=lambda item:item[1][1]["start"]):
+            if scope.instrument.instrument in blocked:
+                continue
             if kw["start"]<boundary:
                 if end>=boundary:
                     raise ValueError("Session plan crosses expired evidence boundary")
@@ -200,7 +239,10 @@ class PatternLearningService:
                         decision_context=decision_context)
             if candidate_context is not None:
                 kwargs.update(candidate_context=candidate_context,candidate_sink=candidates)
-            reports.append(self.cycles[key].tick(**kwargs))
+            report=self.cycles[key].tick(**kwargs)
+            reports.append(report)
+            if report["status"]=="catching_up":
+                blocked.add(scope.instrument.instrument)
         comparison=None
         inventory_review=None
         if candidates:

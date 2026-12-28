@@ -17,7 +17,7 @@ from midas_core.trade_opportunity_bridge import (
     SnapshotScope,FEED,Ineligible,_normalize,_same_market_fields,
 )
 from midas_core.trade_pattern_research import Pattern,movement,MAX_PATTERN,MAX_CANDIDATES
-from midas_core.pattern_profit_learning import PatternProfitLearning,ContextTrigger,ContextExit,ContextExitPattern,HoldingCandidate,MAX_PROFILES,_market
+from midas_core.pattern_profit_learning import PatternProfitLearning,ContextTrigger,ContextExit,ContextExitPattern,HoldingCandidate,MAX_PROFILES,_market,validate_continuation,adjacent_market
 from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso,_json
 from midas_core.equity_learning_sessions import equity_windows
 from midas_core.session_calendar import ET
@@ -48,7 +48,7 @@ class PatternLearningCycle:
     verification and configured research authorization.
     """
     def __init__(self,ledger,source,scope,*,session_kind,start,exit_cutoff,
-                 patterns,costs,max_gap,window_sessions,min_support,quantity_costs=()):
+                 patterns,costs,max_gap,window_sessions,min_support,quantity_costs=(),continuation=None,next_market=None):
         if (not isinstance(ledger,ProspectiveLedger) or not isinstance(scope,SnapshotScope)
                 or not isinstance(patterns,(list,tuple)) or not 1<=len(patterns)<=MAX_CANDIDATES
                 or any(not isinstance(p,(Pattern,ContextTrigger,ContextExitPattern,HoldingCandidate)) for p in patterns) or len(set(patterns))!=len(patterns)
@@ -84,6 +84,19 @@ class PatternLearningCycle:
         self.patterns,self.costs,self.max_gap=tuple(patterns),costs,max_gap
         self.window,self.minimum=window_sessions,min_support
         self.market=_json([scope.instrument.instrument,FEED,session_kind,_iso(bounds[0]),_iso(bounds[1])])
+        self.continuation=None
+        self.next_market=None
+        if continuation is not None:
+            if (scope.category not in ("US_STOCK","US_ETF") or session_kind!="regular"
+                    or scope.session_policy is not None or exit_cutoff!=self.end
+                    or not all(isinstance(p,HoldingCandidate) for p in patterns)):
+                raise ValueError("Continuation requires regular stock holding-only plans")
+            self.continuation=validate_continuation(continuation)
+            if next_market is not None and next_market!=adjacent_market(self.market):
+                raise ValueError("Continuation must use next exchange session")
+            self.next_market=next_market
+        elif next_market is not None:
+            raise ValueError("Continuation policy required")
         self.stream=_id([VERSION,str(self.source),scope.category,scope.symbol,session_kind,_iso(bounds[0])])
         config=dict(version=VERSION,source=str(self.source),market=self.market,
                     scope_id=scope.verification_id,provider_id=scope.provider_instrument_id,
@@ -94,6 +107,10 @@ class PatternLearningCycle:
                     max_gap_seconds=max_gap.total_seconds(),window=window_sessions,minimum=min_support)
         if quantity_costs:
             config['quantity_costs']=[c.record() for c in self.quantity_costs[1:]]
+        if self.continuation is not None:
+            config.update(continuation=self.continuation,next_market=self.next_market)
+        self.continuity_id=_id({k:config.get(k) for k in ("source","provider_id","size_unit",
+                        "patterns","costs","quantity_costs","max_gap_seconds","window","minimum","continuation")})
         self.config=_json(config)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS pattern_cycle_streams(
@@ -260,7 +277,7 @@ class PatternLearningCycle:
                     result=self.book.issue(selected,pattern,costs=costs,max_gap=self.max_gap,
                                            exit_cutoff=self.exit_cutoff,window_sessions=self.window,
                                            min_support=self.minimum,trade_state=trade_state,reevaluate=reevaluate,
-                                           quantity_alternative=costs!=self.costs,**ctx)
+                                           quantity_alternative=costs!=self.costs,continuation=self.continuation,**ctx)
                 except ValueError as exc:
                     if str(exc)!="Cannot issue stale or retrospective entry":
                         raise
@@ -376,13 +393,28 @@ class PatternLearningCycle:
         routes=[]
         for costs,ctx in contexts:
             forecasts=[f for f in current if f["profile"]["costs"]==costs.record()]
+            decision_cutoff=self.exit_cutoff
+            profile=ctx.get("rule",{}).get("profile") if isinstance(ctx,dict) and isinstance(ctx.get("rule"),dict) else None
+            pos=ctx.get("position") if isinstance(ctx,dict) else None
+            # Only independently verified existing overnight permission
+            # permits a multi-session HOLD review. Missing permission keeps
+            # the original mandatory session cutoff.
+            if (self.continuation is not None and isinstance(profile,dict)
+                    and isinstance(pos,dict) and type(pos.get("quantity")) is int and pos["quantity"]>0
+                    and profile.get("holding_scope")=="multi_session"
+                    and profile.get("continuation_scope")==self.continuation["scope"]
+                    and profile.get("carry_per_session")==self.continuation["carry_per_session"]
+                    and profile.get("max_sessions")==self.continuation["max_sessions"]
+                    and isinstance(ctx.get("overnight_authorization_id"),str)
+                    and ctx["overnight_authorization_id"].strip()):
+                decision_cutoff=None
             args=dict(reference=q,forecasts=forecasts,context=ctx,costs=costs,
                       scope_id=self.scope.verification_id,max_gap=self.max_gap,
-                      exit_cutoff=self.exit_cutoff,
+                      exit_cutoff=decision_cutoff,
                       contextual_exit=self._selected_exit(q,ctx,news_coverage,conditions))
             d=decide_from_forecasts(q,forecasts,as_of=self.ledger._now(),
                         provenance=self.ledger.provenance,scope_id=args["scope_id"],
-                        costs=costs,max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,
+                        costs=costs,max_gap=self.max_gap,exit_cutoff=decision_cutoff,
                         context=ctx,contextual_exit=args["contextual_exit"])
             if candidate_sink is not None:
                 candidate_sink.append(args)
@@ -505,7 +537,12 @@ class PatternLearningCycle:
                                     q.available_at<=at<=q.event_at+FRESH)
                         # Only the fresh tail may use the current clock.
                         # Catch-up exit outcomes require receipt-time context.
-                        details["outcomes"]=self.book.observe(q,exit_context=lambda ref,trigger:
+                        resumed=[]
+                        if previous is None and self.continuation is not None:
+                            resumed=self.book.resume_stock_session(q,continuation=self.continuation,evidence_id=evidence,
+                                continuity_id=self.continuity_id,exit_context=lambda ref,trigger:
+                                self._exit_inputs(ref,trigger,news_coverage,conditions,at if fresh_tail else ref.available_at))
+                        details["outcomes"]=resumed+self.book.observe(q,exit_context=lambda ref,trigger:
                             self._exit_inputs(ref,trigger,news_coverage,conditions,
                                               at if fresh_tail else ref.available_at))
                         disposition="eligible_quote"
@@ -544,8 +581,15 @@ class PatternLearningCycle:
                 q=self._restore(state["last"])
                 self._reevaluate(q,state,result,news_coverage,conditions,decision_context,candidate_context,candidate_sink)
             if not more and upper==self.end:
-                result["unresolved_at_end"]=self._invalidate(state,"session_ended_without_verified_exit",
-                                                            _id([self.stream,"session_end",_iso(self.end)]))
+                end_id=_id([self.stream,"session_end",_iso(self.end)])
+                if self.continuation is not None and state["last"]:
+                    outcome=self.book.close_stock_session(self.market,continuation=self.continuation,
+                                                          next_market=self.next_market,evidence_id=end_id,
+                                                          continuity_id=self.continuity_id)
+                    result["carried_at_end"]=outcome["carried"]
+                    result["unresolved_at_end"]=outcome["unresolved"]
+                else:
+                    result["unresolved_at_end"]=self._invalidate(state,"session_ended_without_verified_exit",end_id)
                 state["ended"]=True
             self.db.execute("UPDATE pattern_cycle_streams SET cursor=?,state=? WHERE id=?",
                             (cursor,_json(state),self.stream))
