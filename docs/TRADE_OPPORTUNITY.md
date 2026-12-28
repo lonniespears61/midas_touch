@@ -795,3 +795,51 @@ a HOLD recommendation. Existing mandatory option and unauthorized stock
 cutoff checks remain in place. Forecasts are still observation-only
 and not actual fills. Real data support, carry-cost verification,
 selected rules, account reconciliation and deployment remain outstanding.
+
+### Confirmed terminal partial fills and multiple execution lots
+
+The existing read-only confirmed trade-state adapter accepts optional
+`lot_evidence` from the trusted reconciliation producer, in addition to
+the existing stock history scope when applicable. This is normalized
+independent evidence, not an assumed provider response. It must identify
+the account, exact instrument, current snapshot ID, verified flag,
+observation time, evidence ID and the complete chronological list of
+executions. Each execution supplies a unique execution ID, existing
+order ID, actual integer quantity, price, fill time, allocations, and
+allocated_cost. Every execution must reconcile exactly to the journal's
+terminal cumulative filled quantity, weighted price and last fill time,
+with verified approval and confirmation clocks. No pending order is
+treated as terminal, and a canceled remainder is not a completed fill.
+
+A BUY creates a lot with its own execution and prediction lineage.
+A SELL explicitly allocates quantities to prior buy execution IDs.
+The adapter does not choose FIFO, average-cost allocation, or any tax
+lot policy. The verified allocation must cover the entire executed sale
+without exceeding available lots. Residual quantities must match the
+current independently reconciled inventory. Remaining acquisition
+basis is gross fill-price basis, not a fee-inclusive or tax basis.
+The last realized gross/net result refers to the last sale execution,
+not the whole position or account. The normalized allocated_cost is
+the independently reconciled total expense attributable to that
+execution, including allocated acquisition and sale costs where
+applicable; if it is absent (null), net remains unknown. The legacy
+single round-trip cost proof is not combined with lot evidence.
+
+The existing prediction profile distinguishes held after buy, held
+after a partial sale, and flat after full exit; it includes the
+verified lot basis, remaining-lot count category, prior realized
+outcome and whether the last order was only partially filled.
+Raw lot details and realized sale lineage are retained in the
+current forecast context and change-sensitive reevaluation signature.
+A residual stock holding uses the existing independent sell-now
+candidate at its exact remaining quantity, rather than recycling
+a full-size purchase-linked forecast. A purchase-linked forecast
+requires compatible original full-size acquisition lineage.
+Missing or inconsistent allocations remain unresolved.
+
+This is observation-only support. The actual broker execution-detail,
+lot allocation and cost producer still requires local verification.
+Pending/open partial orders, unmatched complex option holding forecasts,
+actual-fill grading and operational deployment remain outstanding.
+No new authority to scale in, place partial exits, choose tax lots or
+change overnight/risk policy is introduced.
