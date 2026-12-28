@@ -4,7 +4,7 @@ import unittest
 
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,VerifiedQuote,CostEstimate
 from midas_core.prospective_outcome_ledger import Observation,_iso
-from midas_core.initial_decisions import decide,choose_entry
+from midas_core.initial_decisions import compare_fixed_pattern as decide,choose_entry
 
 T=datetime(2026,12,22,15,0,tzinfo=timezone.utc)
 STOCK=EquityInstrument("ABCD","US_STOCK","fixture-listing")
