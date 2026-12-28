@@ -28,6 +28,7 @@ from midas_core.initial_decisions import decide_from_forecasts
 VERSION="pattern-learning-cycle.v1"
 MAX_BATCH=128
 MAX_REEVALUATIONS_PER_QUOTE=64
+MAX_QUANTITIES=8
 
 
 def _instant(s):
@@ -47,7 +48,7 @@ class PatternLearningCycle:
     verification and configured research authorization.
     """
     def __init__(self,ledger,source,scope,*,session_kind,start,exit_cutoff,
-                 patterns,costs,max_gap,window_sessions,min_support):
+                 patterns,costs,max_gap,window_sessions,min_support,quantity_costs=()):
         if (not isinstance(ledger,ProspectiveLedger) or not isinstance(scope,SnapshotScope)
                 or not isinstance(patterns,(list,tuple)) or not 1<=len(patterns)<=MAX_CANDIDATES
                 or any(not isinstance(p,(Pattern,ContextTrigger,ContextExitPattern)) for p in patterns) or len(set(patterns))!=len(patterns)
@@ -56,6 +57,12 @@ class PatternLearningCycle:
                 or type(window_sessions) is not int or not 1<=window_sessions<=90
                 or type(min_support) is not int or not 1<=min_support<=10000):
             raise ValueError("Verified bounded learning-cycle configuration required")
+        if (not isinstance(quantity_costs,(tuple,list))
+                or len(quantity_costs)>=MAX_QUANTITIES
+                or any(not isinstance(c,CostEstimate) for c in quantity_costs)
+                or len({c.quantity for c in (costs,*quantity_costs)})!=1+len(quantity_costs)):
+            raise ValueError("Distinct explicit quantity costs required")
+        self.quantity_costs=(costs,*sorted(quantity_costs,key=lambda c:c.quantity))
         start,exit_cutoff=utc(start),utc(exit_cutoff)
         bounds=equity_windows(start.astimezone(ET).date(),scope.session_policy).get(session_kind)
         if (not bounds or (scope.category=="US_OPTION" and
@@ -82,6 +89,8 @@ class PatternLearningCycle:
                     start=_iso(start),end=_iso(self.end),exit_cutoff=_iso(exit_cutoff),
                     patterns=[p.name for p in patterns],costs=costs.record(),
                     max_gap_seconds=max_gap.total_seconds(),window=window_sessions,minimum=min_support)
+        if quantity_costs:
+            config['quantity_costs']=[c.record() for c in self.quantity_costs[1:]]
         self.config=_json(config)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS pattern_cycle_streams(
@@ -200,6 +209,8 @@ class PatternLearningCycle:
                 statuses["stale_decision"]+=1
                 break
             ep=self.book.report(ident)["episode"]
+            if trade_state is not None and ep["costs"]["quantity"]!=trade_state["quantity"]:
+                continue
             ctx=self._context(q,min(_instant(ep["entry"]["event_at"]),q.event_at-timedelta(microseconds=1)),news_coverage,conditions)
             now=self.ledger._now()
             if now>q.event_at+FRESH or now>=self.exit_cutoff:
@@ -238,20 +249,22 @@ class PatternLearningCycle:
             if now>q.event_at+FRESH or now>=self.exit_cutoff:
                 statuses["stale_decision"]+=1
                 break
-            try:
-                result=self.book.issue(selected,pattern,costs=self.costs,max_gap=self.max_gap,
-                                       exit_cutoff=self.exit_cutoff,window_sessions=self.window,
-                                       min_support=self.minimum,trade_state=trade_state,reevaluate=reevaluate,**ctx)
-            except ValueError as exc:
-                if str(exc)!="Cannot issue stale or retrospective entry":
-                    raise
-                statuses["stale_decision"]+=1
-                break
-            statuses[result["status"]]+=1
-            if current_forecasts is not None:
-                current_forecasts.extend(result.get("forecasts",[]))
-            if ctx["news"] is None:
-                statuses["news_coverage_unknown"]+=1
+            for costs in self.quantity_costs:
+                try:
+                    result=self.book.issue(selected,pattern,costs=costs,max_gap=self.max_gap,
+                                           exit_cutoff=self.exit_cutoff,window_sessions=self.window,
+                                           min_support=self.minimum,trade_state=trade_state,reevaluate=reevaluate,
+                                           quantity_alternative=costs!=self.costs,**ctx)
+                except ValueError as exc:
+                    if str(exc)!="Cannot issue stale or retrospective entry":
+                        raise
+                    statuses["stale_decision"]+=1
+                    break
+                statuses[result["status"]]+=1
+                if current_forecasts is not None:
+                    current_forecasts.extend(result.get("forecasts",[]))
+                if ctx["news"] is None:
+                    statuses["news_coverage_unknown"]+=1
         if not matched:
             statuses["no_entry_pattern"]+=1
         return dict(statuses)
@@ -319,12 +332,65 @@ class PatternLearningCycle:
         keys.append(signature)
         return True
 
-    def _reevaluate(self,q,state,result,news_coverage,conditions,decision_context):
+    def _review_contexts(self,q,now,decision_context,candidate_context):
+        if candidate_context is None:
+            return [(self.costs,decision_context(q,now) if decision_context else None)]
+        contexts=[(c,candidate_context(q,now,c)) for c in self.quantity_costs]
+        # All alternatives must describe the same independently reconciled
+        # current inventory and actual prior action. Profile evidence and
+        # Warren's size-specific budget may differ; account state may not.
+        def inventory(ctx):
+            if not isinstance(ctx,dict):
+                return None
+            pos=ctx.get("position")
+            if not isinstance(pos,dict):
+                return None
+            return dict(trade_type=ctx.get("trade_type"),position={k:pos.get(k) for k in
+                        ("instrument","quantity","available_quantity","review_id","coverage_verified","provenance")},
+                        trade_state=ctx.get("trade_state"),trade_state_required="trade_state" in ctx)
+        first=inventory(contexts[0][1])
+        if any(inventory(ctx)!=first for _,ctx in contexts[1:]):
+            # Unknown rather than assuming flat or evaluating a partial
+            # account snapshot. Retain one explicit review in the batch.
+            return [(self.costs,None)]
+        if first is not None and first["position"]["quantity"]>0:
+            # Only the actual holding quantity may be reviewed. A size
+            # alternative is not permission to increase or partially exit.
+            matched=[(c,ctx) for c,ctx in contexts if c.quantity==first["position"]["quantity"]]
+            return matched or contexts[:1]
+        return contexts
+
+    def _review_signature(self,q,state,contexts,news_coverage,conditions,at):
+        return _id([self._evidence_signature(q,state,ctx,news_coverage,conditions,at)
+                    for _,ctx in contexts])
+
+    def _route_contexts(self,q,contexts,current,news_coverage,conditions,*,candidate_sink=None):
+        routes=[]
+        for costs,ctx in contexts:
+            forecasts=[f for f in current if f["profile"]["costs"]==costs.record()]
+            args=dict(reference=q,forecasts=forecasts,context=ctx,costs=costs,
+                      scope_id=self.scope.verification_id,max_gap=self.max_gap,
+                      exit_cutoff=self.exit_cutoff,
+                      contextual_exit=self._selected_exit(q,ctx,news_coverage,conditions))
+            d=decide_from_forecasts(q,forecasts,as_of=self.ledger._now(),
+                        provenance=self.ledger.provenance,scope_id=args["scope_id"],
+                        costs=costs,max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,
+                        context=ctx,contextual_exit=args["contextual_exit"])
+            if candidate_sink is not None:
+                candidate_sink.append(args)
+                d["candidate_only"]=True
+            routes.append(d)
+        return routes
+
+    def _reevaluate(self,q,state,result,news_coverage,conditions,decision_context,
+                    candidate_context=None,candidate_sink=None):
         at=self.ledger._now()
         if not q.available_at<=at<=q.event_at+FRESH or at>=self.end:
             return
-        ctx=decision_context(q,at) if decision_context is not None else None
-        signature=self._evidence_signature(q,state,ctx,news_coverage,conditions,at)
+        contexts=self._review_contexts(q,at,decision_context,candidate_context)
+        ctx=contexts[0][1]
+        signature=self._review_signature(q,state,contexts,news_coverage,conditions,at)
+
         if not self._remember_signature(state,q,signature):
             return
         # Do not feed the same price event to observe() a second time.
@@ -344,20 +410,23 @@ class PatternLearningCycle:
                  and f["reference"]==q.record()]
         details=dict(reference=q.record(),signature=signature,forecasts=statuses,
                      outcomes=outcomes,actual_fills=False,order_authorized=False)
-        if decision_context is not None:
-            d=decide_from_forecasts(q,current,as_of=self.ledger._now(),
-                    provenance=self.ledger.provenance,scope_id=self.scope.verification_id,
-                    costs=self.costs,max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,
-                    context=ctx,contextual_exit=self._selected_exit(q,ctx,news_coverage,conditions))
-            details["decision"]=d
-            result["decisions"].append(d)
+        if decision_context is not None or candidate_context is not None:
+            routes=self._route_contexts(q,contexts,current,news_coverage,conditions,
+                                        candidate_sink=candidate_sink)
+            if candidate_context is None:
+                details["decision"]=routes[0]
+                result["decisions"].extend(routes)
+            else:
+                details["candidate_reviews"]=routes
+                result["candidate_reviews"].extend(routes)
         self.db.execute("INSERT INTO pattern_cycle_reevaluations VALUES(?,?,?,?,?)",
                         (self.stream,q.evidence_id,signature,_iso(at),_json(details)))
         result.setdefault("reevaluations",[]).append(details)
         for key,n in statuses.items():
             result["forecast_statuses"][key]=result["forecast_statuses"].get(key,0)+n
 
-    def tick(self,*,limit=MAX_BATCH,news_coverage=None,conditions=None,decision_context=None):
+    def tick(self,*,limit=MAX_BATCH,news_coverage=None,conditions=None,decision_context=None,
+             candidate_context=None,candidate_sink=None):
         """Grade all new eligible observations; issue only at a fresh tail.
 
         Catch-up is evidence processing, never a reconstructed prediction.
@@ -367,7 +436,10 @@ class PatternLearningCycle:
         """
         if type(limit) is not int or not 1<=limit<=MAX_BATCH:
             raise ValueError("Bounded tick limit required")
-        if any(x is not None and not callable(x) for x in (news_coverage,conditions,decision_context)):
+        if (any(x is not None and not callable(x) for x in (news_coverage,conditions,decision_context,candidate_context))
+                or (candidate_context is not None and (decision_context is not None or not isinstance(candidate_sink,list)))
+                or (candidate_context is None and candidate_sink is not None)
+                or (len(self.quantity_costs)>1 and decision_context is not None)):
             raise ValueError("Expected verified context callbacks")
         with self.book.atomic_cycle():
             now=self.ledger._now()
@@ -378,6 +450,8 @@ class PatternLearningCycle:
                         order_authorized=False,actual_fills=False,method_selected=False)
             if decision_context is not None:
                 result["decisions"]=[]
+            if candidate_context is not None:
+                result["candidate_reviews"]=[]
             if state["ended"]:
                 return dict(result,status="session_ended")
             upper=min(now,self.end)
@@ -428,12 +502,13 @@ class PatternLearningCycle:
                                               at if fresh_tail else ref.available_at))
                         disposition="eligible_quote"
                         current_forecasts=[]
-                        ctx=decision_context(q,self.ledger._now()) if fresh_tail and decision_context is not None else None
+                        contexts=self._review_contexts(q,self.ledger._now(),decision_context,candidate_context) if fresh_tail else [(self.costs,None)]
+                        ctx=contexts[0][1]
                         trade_state=ctx.get("trade_state") if isinstance(ctx,dict) else None
                         if fresh_tail:
                             reviewed_tail=True
-                            if any(x is not None for x in (news_coverage,conditions,decision_context)):
-                                signature=self._evidence_signature(q,state,ctx,news_coverage,conditions,at)
+                            if any(x is not None for x in (news_coverage,conditions,decision_context,candidate_context)):
+                                signature=self._review_signature(q,state,contexts,news_coverage,conditions,at)
                                 self._remember_signature(state,q,signature)
                         if fresh_tail and self.ledger._now()<self.exit_cutoff:
                             open_ids=[o["episode_id"] for o in details["outcomes"] if o["status"]=="open"]
@@ -441,18 +516,15 @@ class PatternLearningCycle:
                                                               current_forecasts,trade_state=trade_state)
                         else:
                             details["forecasts"]={"grading_only_no_retroactive_forecast":1}
-                        if fresh_tail and decision_context is not None:
-                            # The adapter is read-only and independently verifies
-                            # rule, actual inventory and risk/budget evidence.
-                            # Never manufacture a position or forecast on catch-up.
-                            exit_assessment=self._selected_exit(q,ctx,news_coverage,conditions)
-                            d=decide_from_forecasts(q,current_forecasts,
-                                as_of=self.ledger._now(),provenance=self.ledger.provenance,
-                                scope_id=self.scope.verification_id,costs=self.costs,
-                                max_gap=self.max_gap,exit_cutoff=self.exit_cutoff,context=ctx,
-                                contextual_exit=exit_assessment)
-                            details["decision"]=d
-                            result["decisions"].append(d)
+                        if fresh_tail and (decision_context is not None or candidate_context is not None):
+                            routes=self._route_contexts(q,contexts,current_forecasts,news_coverage,conditions,
+                                                        candidate_sink=candidate_sink)
+                            if candidate_context is None:
+                                details["decision"]=routes[0]
+                                result["decisions"].extend(routes)
+                            else:
+                                details["candidate_reviews"]=routes
+                                result["candidate_reviews"].extend(routes)
                 self._record(capture,disposition,details)
                 counts[disposition]+=1
                 for key,n in details["forecasts"].items():
@@ -460,9 +532,9 @@ class PatternLearningCycle:
                 cursor=received
                 result["processed"]+=1
             if (not more and not reviewed_tail and state["history"] and state["last"]
-                    and any(x is not None for x in (news_coverage,conditions,decision_context))):
+                    and any(x is not None for x in (news_coverage,conditions,decision_context,candidate_context))):
                 q=self._restore(state["last"])
-                self._reevaluate(q,state,result,news_coverage,conditions,decision_context)
+                self._reevaluate(q,state,result,news_coverage,conditions,decision_context,candidate_context,candidate_sink)
             if not more and upper==self.end:
                 result["unresolved_at_end"]=self._invalidate(state,"session_ended_without_verified_exit",
                                                             _id([self.stream,"session_end",_iso(self.end)]))
