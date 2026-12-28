@@ -439,3 +439,33 @@ The existing observation manifest's `patterns` cohort can include a `ContextTrig
 A context candidate requires an independently verified, fresh `Conditions` record matching its declared labels, and matching coverage of relevant canonical versions in the existing Cronkite news journal within the explicit lookback. Missing coverage or classification never becomes an assumed event. The first eligible fresh quote can issue the experiment, even with no preceding price movement. The selected exit sequence is the experimental outcome definition; entry does not depend on it. Same event versions cannot create repeated samples for the same candidate in the same instrument/session. The trigger definition remains part of the frozen forecast profile. The existing episode, net-return distribution, hold checkpoint, grading and Joe routing are reused; market-only comparison labels on such an episode refer to the already event-selected cohort, not an unconditional no-news baseline.
 
 This increment connects independent contextual entry forecasting and the existing conditional holding review at fresh quote observations. The existing session cutoff and risk/authorization controls are unchanged. It does **not** install a news or rumor classifier, verify live source coverage, wake on a news-only update without a fresh quote, implement contextual terminal exit conditions in the prospective ledger, or support cross-session prospective episodes. A contextual hold forecast may support selling through Joe's existing incremental-profit comparison; no direct automatic rumor order. Actual source/classification callbacks, selected historical rules, local runtime connection and forward validation remain pending.
+
+
+### Independent contextual terminal exits
+
+A research candidate may retain its price-sequence or contextual entry and
+declare a contextual exit instead of a price exit. The existing manifest
+accepts an exit object with `feature_version`, `labels` and
+`lookback_seconds` (for example, a verified negative-rumor classification).
+The rule is frozen before the observation; neither classification nor
+price movement alone establishes its profitability.
+
+The same prospective episode ledger tests the first matching exit on a
+fresh quote, records the canonical news coverage and feature evidence, and
+grades modeled net and incremental hold outcomes. Missing or late context
+makes the path unresolved rather than silently skipping a possible exit.
+Catch-up evaluation is limited to evidence available at receipt. Existing
+price-only rules remain unchanged.
+
+Joe also reviews a selected contextual terminal rule against independently
+verified actual holdings, even without an open modeled episode. A current
+matched exit can record an observation-only SELL recommendation without
+requiring a price reversal or inventing a new profit forecast. Rule lineage,
+holding profile, quantity, cost model, session window and fresh contextual
+evidence must match; unknown evidence requests review. Existing cutoff,
+account and order-authorization protections remain intact.
+
+This is code-level integration, not a selected trading rule or operational
+deployment. Real classification/coverage adapters, historical rule selection,
+live account inputs, news-only wakeup without a fresh quote and cross-session
+prospective learning remain separate unresolved dependencies.
