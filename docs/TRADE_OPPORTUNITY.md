@@ -721,3 +721,37 @@ partial/lot and cross-session learning, local deployment and first empirical
 rules remain outstanding. Unconfigured holdings are explicitly identified,
 not automatically subscribed to or assigned an invented probability. No
 orders, spending or changes to approved risk/holding policy.
+
+### Independent holding forecasts (no acquisition lineage required)
+
+The existing stock pattern manifest also accepts a holding candidate
+`{"hold_condition":"","exit":"D","incremental_cost":"0.50"}` (illustrative,
+not a selected strategy). The optional movement condition describes the
+current observed sequence, not the purchase trigger; an empty condition
+starts at any eligible fresh quote. The exit may also use the existing
+contextual exit definition. Incremental cost is the explicitly modeled
+additional expense of holding until the proposed exit rather than selling
+now, in USD for the exact quantity; common closing expenses cancel. It
+must be justified separately for each configured size (a shared value is
+appropriate only if the same incremental cost is supported for those sizes).
+No acquisition price or past realized profit is imputed.
+
+The existing Pi/Ben ledger freezes a hold forecast from the current
+executable bid and grades later matched exit bid minus that checkpoint's
+bid times shares, minus incremental expense. The result is additional
+net value versus selling now, not total profit from purchase. Profiles
+and grades distinguish this basis from purchase-linked episodes; unresolved
+paths and insufficient bid liquidity remain explicit. The same observation
+cycle supplies these forecasts to Joe, who checks independently verified
+inventory, matching frozen holding profile, quantity, costs and cutoff.
+An unknown acquisition history does not by itself prevent an independent
+holding comparison; profiles explicitly conditioned on confirmed prior
+actions still require matching trade state. No BUY is inferred. The
+existing mandatory closing restrictions take precedence.
+
+These are same-session counterfactual outcomes, not actual sale fills.
+Unknown entry lineage is not evidence of a flat account. Actual candidate
+selection and cost verification, independent hold-profile producer,
+local stock reconciliation, cross-session forecasts and operational
+deployment remain pending. No risk or overnight holding policy changes,
+orders or spending.
