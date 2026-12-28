@@ -602,7 +602,13 @@ class PatternProfitLearning:
                                         cfg["lookback_seconds"])
                     # A catch-up observation may grade only with context
                     # available at receipt; never borrow a later headline.
-                    assessment=exit_context(q,trigger) if exit_context else None
+                    inputs=exit_context(q,trigger) if exit_context else None
+                    if inputs is not None:
+                        try:
+                            assessment=self.evaluate_context_exit(q,trigger,**inputs)
+                        except (ValueError,TypeError,KeyError):
+                            # Invalid or late evidence cannot establish the first exit.
+                            assessment=None
                     if assessment is not None:
                         ep["last_exit_assessment"]=assessment
                     if assessment is None or assessment["status"]=="unknown":
