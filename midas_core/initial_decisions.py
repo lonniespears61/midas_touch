@@ -296,7 +296,16 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
         elif not overnight:
             return finish("unverified_exit_cutoff",review=bool(held))
         selected_profile=rule.get("profile") if isinstance(rule,dict) else None
-        if trade_state_required or (isinstance(selected_profile,dict) and "trade_state" in selected_profile):
+        independent_hold=(bool(held) and isinstance(selected_profile,dict)
+                          and selected_profile.get("holding_basis")=="sell_now"
+                          and selected_profile.get("stage")=="hold"
+                          and q.instrument_type=="stock")
+        # An already-owned stock may have no known acquisition lineage.
+        # Only an explicitly selected sell-now comparison without a prior
+        # action condition can use that unknown history. Inventory and
+        # matching hold evidence remain mandatory.
+        if (trade_state_required or (isinstance(selected_profile,dict) and "trade_state" in selected_profile)) and not (
+                independent_hold and trade_state is None and "trade_state" not in selected_profile):
             actual_profile=state_profile(trade_state,q,now,"hold" if held else "entry")
             if (actual_profile is None or trade_state["snapshot_id"]!=position["review_id"]
                     or trade_state["quantity"]!=held):
@@ -408,6 +417,8 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
         p=Decimal(str(estimate["probabilities"]["profit"]))
         if not net.is_finite() or not p.is_finite() or not 0<=p<=1:
             return finish("invalid_empirical_estimate",review=bool(held))
+        if profile.get("holding_basis")=="sell_now" and (not independent_hold or forecast.get("net_basis")!="incremental_vs_sell_now"):
+            return finish("independent_hold_basis_unverified",review=True)
         result.update(pattern=profile["pattern"],rule_id=rule["rule_id"],
                       forecast_id=forecast["forecast_id"],expected_net=str(net),
                       probability_net_profit=str(p),estimate_status="exploratory_not_calibrated",
@@ -427,6 +438,9 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
             chance=Decimal(str(comparison["probability_improves"]))
             if not delta.is_finite() or not chance.is_finite() or not 0<=chance<=1:
                 return finish("invalid_hold_estimate",review=True)
+            if independent_hold:
+                result.update(expected_net=None,probability_net_profit=None,
+                              net_basis="incremental_vs_sell_now")
             result.update(expected_incremental_net=str(delta),probability_holding_better=str(chance))
             result["evidence_ids"].append(position["hold_profile_evidence_id"])
             if delta<=0:
