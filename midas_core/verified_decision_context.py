@@ -7,6 +7,7 @@ snapshot, places an order, changes a risk limit or selects a trading rule
 from forecast outcomes. Account equity is NOT spendable cash.
 """
 import sqlite3
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from agents.agent_03_warren.risk import Warren
@@ -167,6 +168,16 @@ class VerifiedDecisionContext:
             audit.update(status="account_verified",mode_evidence_id=mode["evidence_id"],
                          quantity=held,available_quantity=available,
                          equity=str(equity),committed=str(committed),daily_realized_pnl=str(pnl))
+            if reference.instrument_type=="stock":
+                proof=evidence.get("stock_execution")
+                if (_bound(proof,self.account,sid,now)
+                        and proof.get("reference_id")==reference.evidence_id
+                        and proof.get("instrument")==reference.contract.instrument
+                        and _label(proof.get("provider_instrument_id"))
+                        and proof.get("session_kind")==reference.session_kind
+                        and utc(datetime.fromisoformat(proof["session_start"]))==reference.session_start
+                        and utc(datetime.fromisoformat(proof["session_end"]))==reference.session_end):
+                    audit["stock_execution"]=dict(proof)
             if self.read_trade_state is not None:
                 try:
                     history_kwargs=dict(closed_costs=evidence.get("closed_trade_costs"))

@@ -68,8 +68,9 @@ class DecisionTradeReader:
         fresh(d["as_of"],now)
         if d["action"] not in ("BUY","SELL"):
             raise ValueError("No executable action")
-        if d["trade_type"]!="spy_0dte" or d["quantity_unit"]!="contracts":
-            raise ValueError("Stock execution is not implemented")
+        stock=d["trade_type"] in ("fmp","buy_hold") and d["quantity_unit"]=="shares"
+        if not stock and (d["trade_type"]!="spy_0dte" or d["quantity_unit"]!="contracts"):
+            raise ValueError("Unsupported instrument or quantity unit")
         audit=route.get("context_evidence",{})
         sid=d["position_review_id"]
         snapshot=self.read_snapshot(sid)
@@ -116,8 +117,26 @@ class DecisionTradeReader:
                 raise ValueError("Prediction lineage mismatch")
         if route["reference_id"] not in d["evidence_ids"]:
             raise ValueError("Original observation missing")
+        extra={}
+        if stock:
+            # Listing mapping and session bounds must come from independently
+            # verified context; never infer a provider ID from a ticker.
+            proof=audit.get("stock_execution")
+            if (not isinstance(proof,dict) or proof.get("verified") is not True
+                    or proof.get("instrument")!=d["instrument"]
+                    or proof.get("snapshot_id")!=sid or proof.get("reference_id")!=route["reference_id"]
+                    or not isinstance(proof.get("provider_instrument_id"),str)
+                    or not proof["provider_instrument_id"].strip()
+                    or proof.get("session_kind") not in ("regular","premarket","afterhours")
+                    or not datetime.fromisoformat(proof["session_start"])<=now<datetime.fromisoformat(proof["session_end"])):
+                raise ValueError("Independent stock execution scope missing")
+            fresh(proof["observed_at"],now)
+            extra=dict(instrument_type="stock",instrument_identity=d["instrument"],
+                       provider_instrument_id=proof["provider_instrument_id"],
+                       session_kind=proof["session_kind"],session_start=proof["session_start"],
+                       session_end=proof["session_end"])
         return dict(id=decision_id,timestamp=d["as_of"],snapshot_id=sid,
                     paper_account_id=self.account,origin="forward_paper",paper_only=True,
                     contract_id=d["symbol"],quantity=quantity,action="enter" if buying else "exit",
                     limit_price=str(price),reason=d["reason"],rules_version=d["version"],
-                    prediction_ids=[fid] if fid else [],jones_ids=[route["reference_id"]])
+                    prediction_ids=[fid] if fid else [],jones_ids=[route["reference_id"]],**extra)
