@@ -119,7 +119,14 @@ class CronkiteTriggerContext:
         # append must not be interpreted as a complete recorded cohort.
         if self.source.execute("SELECT 1 FROM observations WHERE id>? LIMIT 1",(cursor,)).fetchone():
             return None,None
-        statuses={row["payload"]["status"] for row in canonical}
+        # A newer distinct version of the same story supersedes its earlier
+        # credibility state for classification; both remain in the evidence.
+        latest={}
+        for row in canonical:
+            key=row["story"]
+            if key not in latest or (row["seen_at"],row["id"])>(latest[key]["seen_at"],latest[key]["id"]):
+                latest[key]=row
+        statuses={row["payload"]["status"] for row in latest.values()}
         labels=(("news",_bucket(statuses&NEWS)),
                 ("rumor",_bucket(statuses&CLAIMS)),
                 ("source_health",health),("recorded_scope",self.scope))
