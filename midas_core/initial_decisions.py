@@ -211,6 +211,8 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                     result["evidence_ids"].append(forecast["forecast_id"])
             except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation):
                 pass
+        if result["expected_net"] is not None and Decimal(result["expected_net"])<=0:
+            return finish("observed_expected_net_nonpositive")
         result["entry_limit"]=str(q.ask)
         return finish("down_up_experimental_entry","BUY",quantity=1)
     except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,OverflowError):
