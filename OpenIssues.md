@@ -7,6 +7,8 @@ Updated: December 22, 2026
 
 Generate profit through predictions derived from our actual data, continuously improving those predictions by learning from outcomes. Owner emphasis December 27: learn to act; collection and analysis must lead to an authorized paper experiment, not indefinite observation. Evaluate actual trades and abstentions, including missed profitable opportunities, while distinguishing hypothetical outcomes from realized profit. Do not force trades or waive existing safety and release gates. Each task must directly advance this objective or remove a necessary blocker; use existing evidence first.
 
+**Owner direction: manage risk, do not seek to eliminate it.** Ordinary uncertainty and the possibility of an experimental paper loss are not, by themselves, reasons to reject every opportunity or delay authorized paper learning. Warren applies the approved risk limits and mandatory safety gates, not invented additional prohibitions. Within those limits, prefer the best evidence-supported actionable experiment; measure rejected and missed opportunities as well as executed outcomes. Do not force trades or bypass any existing approval, data, risk, or execution control. Preserve the current suspension until authorized release; no risk-limit changes or order authority are granted.
+
 ## Primary development priorities — Decide, Trade, Learn
 
 Owner direction December 27, 2026: prioritize building the following three capabilities, in this order. This supersedes earlier sequencing that treats supporting work as independent business objectives.
