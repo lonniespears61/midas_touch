@@ -11,7 +11,7 @@ from midas_core.pattern_learning_cycle import PatternLearningCycle
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
 from midas_core.trade_opportunity_bridge import SnapshotScope
 from midas_core.trade_pattern_research import Pattern
-from midas_core.pattern_profit_learning import ContextTrigger
+from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern
 from midas_core.prospective_outcome_ledger import _iso,_json
 from midas_core.market_archive import cutoff
 from midas_core.equity_learning_sessions import equity_windows
@@ -67,11 +67,19 @@ def _plan(row):
     for p in row["patterns"]:
         if not isinstance(p,dict):
             raise ValueError("Explicit candidate object required")
+        exit_rule=p.get("exit")
+        if isinstance(exit_rule,dict):
+            if (set(exit_rule)!={"feature_version","labels","lookback_seconds"}
+                    or not isinstance(exit_rule["labels"],dict)):
+                raise ValueError("Explicit contextual exit definition required")
+            exit_rule=ContextExit(exit_rule["feature_version"],tuple(exit_rule["labels"].items()),
+                                  exit_rule["lookback_seconds"])
         if set(p)=={"entry","exit"}:
-            candidates.append(Pattern(**p))
+            candidates.append(ContextExitPattern(p["entry"],exit_rule) if isinstance(exit_rule,ContextExit)
+                              else Pattern(p["entry"],exit_rule))
         elif set(p)=={"feature_version","labels","lookback_seconds","exit"} and isinstance(p["labels"],dict):
             candidates.append(ContextTrigger(p["feature_version"],tuple(p["labels"].items()),
-                                             p["lookback_seconds"],p["exit"]))
+                                             p["lookback_seconds"],exit_rule))
         else:
             raise ValueError("Unknown candidate definition")
     patterns=tuple(candidates)
