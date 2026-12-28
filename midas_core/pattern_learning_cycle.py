@@ -109,6 +109,8 @@ class PatternLearningCycle:
             config['quantity_costs']=[c.record() for c in self.quantity_costs[1:]]
         if self.continuation is not None:
             config.update(continuation=self.continuation,next_market=self.next_market)
+        self.continuity_id=_id({k:config.get(k) for k in ("source","provider_id","size_unit",
+                        "patterns","costs","quantity_costs","max_gap_seconds","window","minimum","continuation")})
         self.config=_json(config)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS pattern_cycle_streams(
@@ -398,7 +400,7 @@ class PatternLearningCycle:
             # permits a multi-session HOLD review. Missing permission keeps
             # the original mandatory session cutoff.
             if (self.continuation is not None and isinstance(profile,dict)
-                    and isinstance(pos,dict) and pos.get("quantity",0)>0
+                    and isinstance(pos,dict) and type(pos.get("quantity")) is int and pos["quantity"]>0
                     and profile.get("holding_scope")=="multi_session"
                     and profile.get("continuation_scope")==self.continuation["scope"]
                     and profile.get("carry_per_session")==self.continuation["carry_per_session"]
@@ -537,7 +539,9 @@ class PatternLearningCycle:
                         # Catch-up exit outcomes require receipt-time context.
                         resumed=[]
                         if previous is None and self.continuation is not None:
-                            resumed=self.book.resume_stock_session(q,continuation=self.continuation,evidence_id=evidence)
+                            resumed=self.book.resume_stock_session(q,continuation=self.continuation,evidence_id=evidence,
+                                continuity_id=self.continuity_id,exit_context=lambda ref,trigger:
+                                self._exit_inputs(ref,trigger,news_coverage,conditions,at if fresh_tail else ref.available_at))
                         details["outcomes"]=resumed+self.book.observe(q,exit_context=lambda ref,trigger:
                             self._exit_inputs(ref,trigger,news_coverage,conditions,
                                               at if fresh_tail else ref.available_at))
@@ -580,7 +584,8 @@ class PatternLearningCycle:
                 end_id=_id([self.stream,"session_end",_iso(self.end)])
                 if self.continuation is not None and state["last"]:
                     outcome=self.book.close_stock_session(self.market,continuation=self.continuation,
-                                                          next_market=self.next_market,evidence_id=end_id)
+                                                          next_market=self.next_market,evidence_id=end_id,
+                                                          continuity_id=self.continuity_id)
                     result["carried_at_end"]=outcome["carried"]
                     result["unresolved_at_end"]=outcome["unresolved"]
                 else:
