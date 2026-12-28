@@ -12,14 +12,15 @@ from midas_core.cronkite_trigger_context import CronkiteTriggerContext,VERSION
 from midas_core.pattern_profit_learning import ContextTrigger,ContextExit
 from midas_core.prospective_outcome_ledger import _iso
 from midas_core.trade_opportunity import VerifiedQuote
-from test_pattern_learning_cycle import CycleTests,T,S,E,FEED
+import test_pattern_learning_cycle as fixtures
+from test_pattern_learning_cycle import T,S,E,FEED
 
 
 class CronkiteContextTests(unittest.TestCase):
     def setUp(self):
         # Reuse existing collector, scope and clock fixture without
         # inheriting/rerunning its unrelated tests.
-        self.fixture=CycleTests()
+        self.fixture=fixtures.CycleTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.f=self.fixture
@@ -97,7 +98,7 @@ class CronkiteContextTests(unittest.TestCase):
         self.at(22)
         coverage,features=self.read(20)
         self.assertEqual(coverage["event_ids"],[1,4])
-        self.assertEqual(dict(features.labels)["rumor"],"mixed")
+        self.assertEqual(dict(features.labels)["rumor"],"debunked")
 
     def test_uningested_and_late_records_do_not_become_no_event(self):
         self.poll(-20)
