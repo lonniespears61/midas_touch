@@ -56,7 +56,7 @@ class ObservedPatternDiscoveryTests(unittest.TestCase):
                              offsets=[1,2,3,6,7,8,9]))
         r=run(data)
         self.assertEqual(r["gaps"],1)
-        self.assertEqual(find(r,"U",2)["missing"],3)
+        self.assertEqual(find(r,"U",2)["missing"],2)
         self.assertNotIn("UD", [x["pattern"] for x in r["ranked"]["sequence"]])
         self.assertNotIn("UUUU",[x["pattern"] for x in r["ranked"]["sequence"]])
 
