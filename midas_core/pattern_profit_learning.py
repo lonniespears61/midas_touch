@@ -33,6 +33,30 @@ def _label(x):
     return isinstance(x,str) and 0<len(x.strip())<=128
 
 
+def validate_continuation(value):
+    if (not isinstance(value,dict) or set(value)!={"scope","carry_per_session","max_sessions"}
+            or not _label(value["scope"]) or type(value["max_sessions"]) is not int
+            or not 2<=value["max_sessions"]<=16):
+        raise ValueError("Explicit bounded stock continuation required")
+    carry=Decimal(str(value["carry_per_session"]))
+    if not carry.is_finite() or carry<0:
+        raise ValueError("Explicit nonnegative overnight carry cost required")
+    return dict(value,carry_per_session=str(carry))
+
+
+def adjacent_market(market):
+    instrument,feed,kind,opened,closed=json.loads(market)
+    day=_instant(opened).astimezone(ET).date()
+    bounds=session_hours(day)
+    if (not instrument.startswith("equity:") or kind!="regular" or
+            not bounds or tuple(map(utc,bounds))!=(_instant(opened),_instant(closed))):
+        raise ValueError("Expected exact regular stock session")
+    following=day+timedelta(days=1)
+    while session_hours(following) is None:
+        following+=timedelta(days=1)
+    return _json([instrument,feed,kind,*map(_iso,session_hours(following))])
+
+
 def _market(q):
     return _json([q.contract.instrument,q.feed,q.session_kind,
                   _iso(q.session_start),_iso(q.session_end)])
@@ -471,15 +495,9 @@ class PatternProfitLearning:
         if independent and q.instrument_type!="stock":
             raise ValueError("Independent holding candidate requires stock evidence")
         if continuation is not None:
-            if (not independent or q.session_kind!="regular" or
-                    not isinstance(continuation,dict) or set(continuation)!={"scope","carry_per_session","max_sessions"}
-                    or not _label(continuation["scope"]) or type(continuation["max_sessions"]) is not int
-                    or not 2<=continuation["max_sessions"]<=16):
+            if not independent or q.session_kind!="regular":
                 raise ValueError("Explicit bounded regular-stock continuation required")
-            carry=Decimal(str(continuation["carry_per_session"]))
-            if not carry.is_finite() or carry<0:
-                raise ValueError("Explicit nonnegative overnight carry cost required")
-            continuation=dict(continuation,carry_per_session=str(carry))
+            continuation=validate_continuation(continuation)
         if (any(_market(x)!=market for x in history)
                 or len({x.evidence_id for x in history})!=len(history)):
             raise ValueError("Mixed or duplicate entry evidence")
@@ -523,7 +541,9 @@ class PatternProfitLearning:
             for existing,encoded in duplicate:
                 prior=json.loads(encoded)
                 if prior["costs"]==costs.record():
-                    if (prior["entry_history"]!=[x.record() for x in history]
+                    if ((prior.get("continuation_scope"),prior.get("carry_per_session"),prior.get("max_sessions"))!=
+                        ((continuation["scope"],continuation["carry_per_session"],continuation["max_sessions"]) if continuation else (None,None,None))
+                            or prior["entry_history"]!=[x.record() for x in history]
                             or prior["gap_seconds"]!=max_gap.total_seconds()
                             or prior["cutoff"]!=_iso(cutoff_at) or prior["window"]!=window_sessions
                             or prior["minimum"]!=min_support):
@@ -883,11 +903,7 @@ class PatternProfitLearning:
                     or now<_instant(closed)):
                 raise ValueError("Verified completed stock session required")
             if next_market is not None:
-                following=day+timedelta(days=1)
-                while session_hours(following) is None:
-                    following+=timedelta(days=1)
-                expected=_json([instrument,feed,kind,*map(_iso,session_hours(following))])
-                if next_market!=expected:
+                if next_market!=adjacent_market(market):
                     raise ValueError("Expected adjacent exchange session")
             rows=self.db.execute("SELECT id,payload FROM pattern_episodes WHERE market=? AND status='open' ORDER BY id LIMIT ?",
                                  (market,MAX_PROFILES+1)).fetchall()
