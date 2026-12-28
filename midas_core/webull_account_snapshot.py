@@ -1,5 +1,7 @@
 """Account-scoped Webull reads for the trusted local paper runtime."""
 import copy
+import json
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from midas_core.approved_paper_execution import fresh, snapshot_id
@@ -45,8 +47,16 @@ class AccountSnapshotReader:
         # Provider holdings must agree with reconciled lots in both directions.
         from midas_core.webull_position_observation import _contract_id
         held={}
+        stocks={}
         for row in rows:
             contract=_contract_id(row)
+            if row.get("instrument_type") in ("EQUITY","STOCK"):
+                symbol=row.get("symbol")
+                if (not isinstance(symbol,str) or not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}",symbol)
+                        or row.get("currency")!="USD" or not row.get("instrument_id")):
+                    raise ValueError("Unverified stock holding identity")
+                contract=symbol
+                stocks[symbol]=str(row["instrument_id"])
             qty=Decimal(str(row["quantity"]))
             if not contract or contract in held or not qty.is_finite() or qty<=0 or qty!=qty.to_integral_value():
                 raise ValueError("Unsupported broker holding")
@@ -58,6 +68,13 @@ class AccountSnapshotReader:
             if (k in mapped or p["account"]!=self.account or type(p["quantity"]) is not int
                 or type(p["available_quantity"]) is not int or not 0<=p["available_quantity"]<=p["quantity"]):
                 raise ValueError("Unverified closeable quantity")
+            if k in stocks:
+                identity=p.get("instrument_identity","")
+                if not identity.startswith("equity:") or p.get("provider_instrument_id")!=stocks[k]:
+                    raise ValueError("Stock listing reconciliation missing")
+                category,symbol,security_id=json.loads(identity[len("equity:"):])
+                if category!="US_STOCK" or symbol!=k or not security_id:
+                    raise ValueError("Stock listing identity mismatch")
             mapped[k]=p["quantity"]
         if mapped!=held:
             raise ValueError("Broker and owned holdings disagree")
