@@ -305,6 +305,9 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                     or rule["provenance"]!=provenance or not _time(rule["frozen_at"])<q.event_at
                     or selected["instrument"]!=q.contract.instrument or selected["feed"]!=q.feed
                     or selected["session_kind"]!=q.session_kind or selected["stage"]!="hold"
+                    or cutoff is None or selected.get("cutoff_offset_seconds")!=(q.session_end-cutoff).total_seconds()
+                    or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
+                    or selected.get("gap_seconds")!=max_gap.total_seconds()
                     or not isinstance(costs,CostEstimate) or costs.quantity!=held
                     or selected["costs"]!=costs.record()
                     or position.get("hold_profile")!=selected
@@ -322,12 +325,13 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
             event=contextual_exit["context"]["news"]
             feature=contextual_exit["context"]["market"]
             trigger=selected["exit_trigger"]
+            evaluated=_time(contextual_exit["evaluated_at"])
             if (not isinstance(event,dict) or not label(event["coverage_id"])
                     or not _time(event["start"])<=q.event_at-timedelta(seconds=trigger["lookback_seconds"])
-                    or not q.event_at<=_time(event["through"])<=_time(event["available_at"])<=now
+                    or not q.event_at<=_time(event["through"])<=_time(event["available_at"])<=evaluated
                     or feature["version"]!=trigger["feature_version"]
                     or feature["reference_id"]!=q.evidence_id
-                    or not q.available_at<=_time(feature["available_at"])<=now
+                    or not q.available_at<=_time(feature["available_at"])<=evaluated
                     or any(k not in feature["labels"] or feature["labels"][k]=="unknown"
                            for k in trigger["labels"])):
                 return finish("contextual_exit_evidence_unknown",review=True)
