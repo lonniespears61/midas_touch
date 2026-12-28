@@ -425,6 +425,9 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                       comparison_profile={k:v for k,v in profile.items() if k!="instrument"},
                       costs=costs.record(),overnight_authorization_id=overnight_authorization_id)
         result["evidence_ids"].extend([rule["evidence_id"],forecast["forecast_id"]])
+        if independent_hold:
+            result.update(expected_net=None,probability_net_profit=None,
+                          net_basis="incremental_vs_sell_now")
         if held:
             # Compare incremental value, not historical purchase profit. The
             # verifier must match the modeled holding state to actual inventory
@@ -438,9 +441,6 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
             chance=Decimal(str(comparison["probability_improves"]))
             if not delta.is_finite() or not chance.is_finite() or not 0<=chance<=1:
                 return finish("invalid_hold_estimate",review=True)
-            if independent_hold:
-                result.update(expected_net=None,probability_net_profit=None,
-                              net_basis="incremental_vs_sell_now")
             result.update(expected_incremental_net=str(delta),probability_holding_better=str(chance))
             result["evidence_ids"].append(position["hold_profile_evidence_id"])
             if delta<=0:
