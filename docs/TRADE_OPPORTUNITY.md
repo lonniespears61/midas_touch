@@ -755,3 +755,43 @@ selection and cost verification, independent hold-profile producer,
 local stock reconciliation, cross-session forecasts and operational
 deployment remain pending. No risk or overnight holding policy changes,
 orders or spending.
+
+### Consecutive-session holding research
+
+For independently verified regular-session stock/ETF holding-only plans,
+the existing manifest accepts an explicit continuation policy, for example
+`"continuation":{"scope":"verified-stock-research-scope","carry_per_session":"1.25","max_sessions":3}`.
+Values are illustrative, not selected rules or approved costs. Carry is
+the modeled additional USD expense for the exact position per exchange
+session crossed; the existing incremental holding expense is charged
+once when comparing the future exit to each sell-now checkpoint.
+The bounded horizon limits a research path, not an instruction to hold
+or liquidate after a predetermined duration.
+
+Adjacent matching plans (same exact listing, provider/size semantics,
+candidate definitions, costs, window and continuity policy) must be
+explicitly configured. The first plan can start intraday; each successor
+starts at its verified regular opening. Session edges must be observed
+within the existing gap bound. Weekends and exchange holidays do not
+constitute missing sessions. The same episode and forecasts persist
+through a verified next opening, including restart. The intraday movement
+sequence resets at the boundary, but the price difference contributes
+to incremental value, not a fabricated intraday candle. Contextual exits
+can match at the first verified opening observation.
+
+Each forecast retains its checkpoint's session, elapsed session state,
+and modeled cost basis. Grades use the future exit bid less the checkpoint
+bid, less additional holding expense and carry since that checkpoint.
+Actual elapsed seconds and exchange sessions crossed are reported.
+Missing edges, unmatched plans, gaps, and exhaustion of the research
+horizon without an observed exit remain unresolved; no synthetic sale.
+Same-session/option plans retain their existing behavior.
+
+Only the existing independently verified overnight authorization in
+Joe's actual holding context permits the multi-session decision route.
+The research scope or a manifest flag cannot authorize an overnight
+holding; without permission multi-session forecasts are not used for
+a HOLD recommendation. Existing mandatory option and unauthorized stock
+cutoff checks remain in place. Forecasts are still observation-only
+and not actual fills. Real data support, carry-cost verification,
+selected rules, account reconciliation and deployment remain outstanding.
