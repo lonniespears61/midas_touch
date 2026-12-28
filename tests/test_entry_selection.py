@@ -80,6 +80,22 @@ class EntrySelectionTests(unittest.TestCase):
         self.assertFalse(r["selected"]["order_authorized"])
         self.assertEqual(r,self.compare(too_large,smaller,larger,smaller))
 
+    def test_probability_precedes_expected_net(self):
+        a=self.candidate(quantity=2,net="2")
+        b=self.candidate(quantity=4,net="5")
+        a["forecasts"][0]["estimate"]["probabilities"]["profit"]=".9"
+        b["forecasts"][0]["estimate"]["probabilities"]["profit"]=".8"
+        result=self.compare(a,b)
+        self.assertEqual(result["selected"]["quantity"],2)
+        self.assertEqual(Decimal(result["selected"]["probability_net_profit"]),Decimal(".9"))
+        self.assertFalse(result["order_authorized"])
+        # Exact net and exposure ties must still prefer the higher probability.
+        other=EquityInstrument("XYZ","US_STOCK","fixture-other")
+        c=self.candidate(quantity=2,net="2",instrument=other)
+        c["forecasts"][0]["estimate"]["probabilities"]["profit"]=".8"
+        self.assertEqual(self.compare(a,c)["selected"]["quantity"],2)
+        self.assertEqual(Decimal(self.compare(a,c)["selected"]["probability_net_profit"]),Decimal(".9"))
+
     def test_lower_quantity_can_have_higher_net_not_linear_scaling(self):
         r=self.compare(self.candidate(quantity=2,net="4"),
                        self.candidate(quantity=4,net="2"))
