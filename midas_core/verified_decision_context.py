@@ -6,14 +6,14 @@ only reads an immutable snapshot by ID. It never requests a fresh broker
 snapshot, places an order, changes a risk limit or selects a trading rule
 from forecast outcomes. Account equity is NOT spendable cash.
 """
-from datetime import datetime
+import sqlite3
 from decimal import Decimal, InvalidOperation
 
 from agents.agent_03_warren.risk import Warren
 from midas_core.approved_paper_execution import fresh,snapshot_id
 from midas_core.execution_mode import ExecutionMode,require_paper_mode
 from midas_core.initial_decisions import TYPES
-from midas_core.trade_opportunity import VerifiedQuote,CostEstimate,_decimal
+from midas_core.trade_opportunity import VerifiedQuote,CostEstimate
 from midas_core.pythagoras import utc
 
 VERSION="verified-decision-context.v1"
@@ -178,6 +178,9 @@ class VerifiedDecisionContext:
                 audit["budget_status"]="available_funds_unverified"
                 return ctx
             cash=_money(funds["available_funds"])
+            if costs.total<fees:
+                audit["budget_status"]="forecast_costs_below_verified_fees"
+                return ctx
             # The entry budget covers the exact candidate, not an invented
             # maximum. Use the larger verified cost amount for pre-screening.
             debit=reference.ask*reference.contract.multiplier*costs.quantity
@@ -205,7 +208,7 @@ class VerifiedDecisionContext:
             audit["budget_status"]="candidate_funded_and_risk_screened"
             return ctx
         except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,OverflowError,
-                RuntimeError,OSError):
+                RuntimeError,OSError,sqlite3.Error):
             # A failed account read must not stop capture/learning or invent
             # spendable funds. Preserve a verified position if one exists.
             audit["status"]="decision_context_incomplete"
