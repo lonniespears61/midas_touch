@@ -632,3 +632,48 @@ multi-size forecast producer or a portfolio optimizer. Actual historical
 size-specific support, selected rules, candidate enumeration and current
 runtime dispatch of the batch comparator remain pending; the current
 single-quantity learning stream is unchanged. No assertion of actual profit.
+
+
+### Multi-quantity forecast connection
+
+The existing pattern session manifest may supply optional `quantity_costs`
+alongside its original `costs` object. Each additional object has exactly
+the same cost fields and a distinct positive quantity. Maximum eight total
+quantities per instrument/session; the pattern-by-quantity cohort must fit
+the existing 64-episode bound. These are explicit research candidates,
+not an approved sizing policy. Existing single-quantity manifests, primary
+episode IDs, and stream IDs are preserved. Do not change an unfinished
+stream's configuration; reconcile and use a new eligible session instead.
+
+One existing capture stream processes each quote once. It evaluates each
+declared size using its own round-trip cost estimate, displayed liquidity,
+immutable entry/hold forecasts and subsequent modeled outcomes. Correlated
+quantity alternatives on one signal are separate conditional profiles, not
+independent extra observations within one profile. A fill consuming one
+sibling forecast consumes that same entry observation for other quantities.
+A verified held position is reviewed only at its exact quantity; no scale-in
+or partial exit is authorized.
+
+For decision review call the existing service with
+`tick(candidate_context=adapter, ...)` instead of `decision_context`.
+The existing `VerifiedDecisionContext` accepts a third argument,
+`requested_costs`, and its trusted read-only evidence producer must accept
+`(reference, now, requested_costs)` and supply the independently selected
+rule/profile for that exact cost record. Joe rechecks the current account,
+risk, funds, quote and forecast. Different quantities must describe the same
+reconciled inventory and confirmed action state. The service sends changed
+current candidates across its configured streams to the existing
+`compare_entry_alternatives` once per tick, at a common decision clock.
+Individual routes are candidate reviews only; the batch records at most one
+next entry recommendation. Its evidence is retained in
+`pattern_entry_batches` with the existing retention boundary. No new
+recommendation is generated on an unchanged tick. This batch covers current
+changed streams, not an exhaustive ranking of all unobserved or unchanged
+opportunities. An exact current forecast must exist for each supported size;
+no extrapolation of profits or probabilities is allowed.
+
+Without the trusted size-specific context callback the service continues
+observation-only learning. Local configuration, actual historical size
+evidence, selected rules, full holdings enumeration, current-state producer
+and deployment remain outstanding. No orders, spending or risk-policy
+changes.
