@@ -140,3 +140,27 @@ class MultiQuantityForecastTests(unittest.TestCase):
                 quantity_alternative=True)
         self.assertEqual(r["status"],"already_recorded")
         self.assertEqual(len(self.f.episodes()),3)
+
+    def test_consumed_entry_blocks_all_sibling_quantities(self):
+        from midas_core.confirmed_trade_state import VERSION as STATE_VERSION
+        self.f.entry()
+        self.tick(122)
+        cycle=next(iter(self.service.cycles.values()))
+        reports=self.reports()
+        report=next(r for r in reports if r["episode"]["costs"]["quantity"]==2)
+        entry=report["forecasts"][0]["forecast"]
+        q=cycle._restore(entry["reference"])
+        state=dict(version=STATE_VERSION,profile=dict(version=STATE_VERSION,
+                    phase="flat_after_sell",prior_realized="profit"),
+                    actual_fill_evidence=True,order_authorized=False,
+                    instrument=E.instrument,reference_id=q.evidence_id,
+                    observed_at=_iso(self.f.now),quantity=0,
+                    consumed_prediction_ids=[entry["forecast_id"]])
+        history=[cycle._restore(v) for v in report["episode"]["entry_history"]]
+        for costs in self.costs:
+            result=cycle.book.issue(history,P,costs=costs,max_gap=cycle.max_gap,
+                      exit_cutoff=cycle.exit_cutoff,window_sessions=cycle.window,
+                      min_support=cycle.minimum,trade_state=state,reevaluate=True,
+                      quantity_alternative=costs!=cycle.costs)
+            self.assertEqual(result["status"],"entry_trigger_already_consumed")
+        self.assertEqual(len(self.f.episodes()),3)
