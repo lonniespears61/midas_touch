@@ -552,3 +552,42 @@ prediction IDs, elapsed-time cohort discovery, and post-fill/news reevaluation
 on an unchanged fresh quote remain pending. The existing modeled episode
 continuity and pending-path restrictions remain in force. No order execution,
 risk-policy or deployment changes. No actual market profitability is asserted.
+
+
+### Reevaluation after confirmed fills or new information
+
+The existing pattern cycle checks meaningful changes to its current verified
+decision context and the recorded Cronkite evidence even when no new quote
+event was captured. It may reuse the **original** quote only while that
+quote remains within the existing five-second freshness bound, with no
+unresolved capture conflict. The actual decision clock, original quote
+clock, current account evidence and canonical news coverage are distinct.
+News observed and ingested after that quote may be considered at the actual
+decision time; no future evidence is backdated. A verified fill confirmed
+after the quote can likewise change the conditioning state.
+
+The cycle records each distinct meaningful same-quote reevaluation
+atomically, with its forecasts, modeled outcomes and observation-only
+decision, in the existing learning database. Repeat timestamps, duplicate
+news versions and identical state do not create another sample or decision.
+Reevaluation does not append a price candle or rerun movement grading.
+An entry checkpoint may use a changed conditional profile in the same open
+experiment, but cannot create a second episode from the consumed entry
+forecast. A linked confirmed BUY permits an immediate hold comparison even
+before another price observation. A SELL changes the state for new eligible
+entry candidates. New conditional checkpoints still need actual independent
+support; an old immutable forecast is not a new decision. Matched contextual
+terminal exits can be reviewed on unchanged fresh quotes, but a model grade
+without a post-forecast exit quote remains unresolved. Mandatory exits,
+position reconciliation, existing risk rules and order authorization are
+unchanged.
+
+The explicitly configured Cronkite/pattern CLI checks the existing local
+journals between ordinary five-second broad learning passes, using
+one-second pauses. There is no new worker or provider request. This is
+bounded polling, not a guaranteed event-delivery latency; processing delays
+or an expired quote require a fresh executable quote, not a fabricated
+movement. The local context producer still must supply verified trade-state
+and account evidence. Actual deployment, real latency, selected empirical
+rules, actual-fill outcome learning, partial/stock lots and cross-session
+prospective learning remain unverified or incomplete.
