@@ -107,7 +107,7 @@ class CronkiteTriggerContext:
         cursor=self.db.execute("SELECT cursor FROM news_evidence_config WHERE singleton=1").fetchone()[0]
         if self.source.execute("SELECT 1 FROM observations WHERE id>? LIMIT 1",(cursor,)).fetchone():
             return None,None
-        canonical=canonical_news_observations(self.db,reference,start,reference.event_at,as_of,
+        canonical=canonical_news_observations(self.db,reference,start,as_of,as_of,
                                               require_ingested=True)
         if any(row["payload"].get("source") not in self.sources
                or row["payload"].get("status") not in STATUSES for row in canonical):
@@ -134,7 +134,7 @@ class CronkiteTriggerContext:
         evidence_id=_id([VERSION,self.scope,_iso(start),_iso(reference.event_at),
                          _iso(as_of),ids,receipts])
         coverage=dict(scope=self.scope,coverage_id=evidence_id,start=start,
-                      through=reference.event_at,available_at=as_of,event_ids=ids)
+                      through=as_of,available_at=as_of,event_ids=ids)
         conditions=Conditions(VERSION,labels,
                     tuple([evidence_id]+[_id([self.scope,row["id"],row["version"]])
                                          for row in canonical]),reference.evidence_id,as_of)
