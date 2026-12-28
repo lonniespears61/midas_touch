@@ -172,6 +172,8 @@ class VerifiedDecisionContext:
                     history_kwargs=dict(closed_costs=evidence.get("closed_trade_costs"))
                     if reference.instrument_type=="stock" and "stock_history" in evidence:
                         history_kwargs["stock_history"]=evidence["stock_history"]
+                    if "lot_evidence" in evidence:
+                        history_kwargs["lot_evidence"]=evidence["lot_evidence"]
                     history=self.read_trade_state(reference,snapshot,now,**history_kwargs)
                     profile=state_profile(history,reference,now,"hold" if held else "entry")
                     if (profile is None or history["snapshot_id"]!=sid
