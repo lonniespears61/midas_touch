@@ -66,6 +66,11 @@ class DecisionTradeTests(unittest.TestCase):
                    available_quantity=0 if buying else 1)
         route=dict(decision=d,context_evidence=audit,reference_id="q",review_required=False,
                    actual_fills=False,order_authorized=False,candidate_only=candidate)
+        if d["trade_type"] in ("fmp","buy_hold") and d["symbol"]=="ABC":
+            audit["stock_execution"]=dict(verified=True,instrument=d["instrument"],snapshot_id=sid,
+                reference_id="q",provider_instrument_id="123",session_kind="regular",
+                observed_at=_iso(self.now),session_start=_iso(self.now-timedelta(minutes=1)),
+                session_end=_iso(self.now+timedelta(hours=1)))
         forecast=dict(forecast_id="f",profile=dict(instrument=d["instrument"],costs=dict(quantity=1)),
                       reference=dict(evidence_id="q",provenance="forward_observation",
                                      available_at=_iso(self.now),event_at=_iso(self.now)),
@@ -122,3 +127,23 @@ class DecisionTradeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.runtime.execute(key)
         self.broker._submit_approved.assert_not_called()
+
+    def test_both_stock_strategies_share_execution(self):
+        from importlib import import_module
+        payload=import_module("agents.06-barry.webull_paper_orders")._stock_payload
+        for kind in ("fmp","buy_hold"):
+            with self.subTest(kind=kind):
+                key=self.record(trade_type=kind,quantity_unit="shares",symbol="ABC",
+                                instrument='equity:["US_STOCK","ABC","verified"]',entry_limit="2")
+                order=self.runtime.execute(key)
+                self.assertEqual(order["instrument_type"],"stock")
+                self.assertEqual(payload(order,"fixture")["instrument_type"],"EQUITY")
+                self.assertEqual(payload(order,"fixture")["side"],"BUY")
+                self.assertEqual(payload(order,"fixture")["quantity"],"1")
+                self.snap["positions"]=[dict(account="fixture",contract_id="ABC",quantity=1,
+                    available_quantity=1,instrument_identity='equity:["US_STOCK","ABC","verified"]')]
+                key=self.record("SELL",trade_type=kind,quantity_unit="shares",symbol="ABC",
+                    instrument='equity:["US_STOCK","ABC","verified"]',exit_reference_bid="2")
+                order=self.runtime.execute(key)
+                self.assertEqual(payload(order,"fixture")["side"],"SELL")
+                self.snap["positions"]=[]
