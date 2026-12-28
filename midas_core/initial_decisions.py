@@ -544,6 +544,7 @@ def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
     return dict(status=("ambiguous_forecast" if len(matching)>1 else
                         "decision_recorded" if chosen is not None or d["reason"]=="selected_contextual_exit_matched" else "no_matching_forecast"),
                 reference_id=reference.evidence_id,matching_forecasts=len(matching),
+                matched_forecast_id=chosen["forecast_id"] if chosen is not None else None,
                 review_required=d["review_required"] or len(matching)>1,decision=d,
                 **({"context_evidence":context["context_evidence"]}
                    if isinstance(context.get("context_evidence"),dict) else {}),
