@@ -335,7 +335,10 @@ class PatternLearningCycle:
                 trade_state=dict(profile=history.get("profile"),quantity=history.get("quantity"),
                                  last_fill=history.get("last_fill"),
                                  consumed_prediction_ids=history.get("consumed_prediction_ids"),
-                                 prior_realized_net=history.get("prior_realized_net"))
+                                 prior_realized_net=history.get("prior_realized_net"),
+                                 remaining_lots=history.get("remaining_lots"),
+                                 remaining_gross_basis=history.get("remaining_gross_basis"),
+                                 last_sale=history.get("last_sale"))
                             if isinstance(history,dict) else None,
                 audit={k:audit.get(k) for k in ("status","budget_status","trade_state_status",
                        "available_funds","daily_realized_pnl","committed","risk_screen_approved","risk_screen_reason")}

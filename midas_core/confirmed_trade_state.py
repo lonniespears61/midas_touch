@@ -1,8 +1,8 @@
 """Read existing reconciled paper fills, without broker calls or journal writes.
 
 Supports exact option contracts and independently scoped stock listings with
-fully filled single-entry/single-exit cycles. Unsupported partial or scaled positions remain unknown
-rather than inventing a completed cycle. Actual net costs are supplied only
+fully filled single-entry/single-exit cycles, plus explicitly reconciled
+terminal partial fills and multiple lots. Unverified allocation remains unknown. Actual net costs are supplied only
 by independently verified reconciliation, not guessed from provider fields.
 """
 from contextlib import closing
@@ -20,6 +20,7 @@ from midas_core.trade_opportunity import VerifiedQuote,FRESH,_id
 
 VERSION="confirmed-trade-state.v1"
 MAX_ORDERS=10000
+MAX_EXECUTIONS=20000
 
 
 def _time(v):
@@ -52,7 +53,7 @@ class ConfirmedTradeStateReader:
         self.account=account
         self.account_key=sha256(account.encode()).hexdigest()
 
-    def __call__(self,reference,snapshot,now,*,closed_costs=None,stock_history=None):
+    def __call__(self,reference,snapshot,now,*,closed_costs=None,stock_history=None,lot_evidence=None):
         now=utc(now)
         if (not isinstance(reference,VerifiedQuote) or reference.instrument_type not in ("option","stock")
                 or snapshot["account"]!=self.account or snapshot["ownership_verified"] is not True
@@ -112,14 +113,19 @@ class ConfirmedTradeStateReader:
             if recorded>observed:
                 raise ValueError("Snapshot predates reconciled terminal state")
             amount=_amount(detail["filled_quantity"])
+            if amount<0 or amount!=amount.to_integral_value() or detail["status"] not in ("FILLED","CANCELLED","FAILED"):
+                raise ValueError("Invalid terminal fill evidence")
             if amount==0:
                 if detail["status"]=="FILLED":
                     raise ValueError("Contradictory terminal fill")
                 continue
             sides=("buy","sell") if stock else ("buy_to_open","sell_to_close")
             if (contract is None or side not in sides
-                    or type(quantity) is not int or quantity<=0 or amount!=quantity
-                    or detail["status"]!="FILLED" or detail.get("client_order_id")!=cid):
+                    or type(quantity) is not int or quantity<=0 or amount>quantity
+                    or detail["status"]=="FAILED"
+                    or (detail["status"]=="FILLED" and amount!=quantity)
+                    or (lot_evidence is None and (amount!=quantity or detail["status"]!="FILLED"))
+                    or detail.get("client_order_id")!=cid):
                 raise ValueError("Partial or unsupported fill needs reconciliation")
             price=_amount(detail["filled_price"])
             when=_time(detail["filled_time"])
@@ -137,8 +143,15 @@ class ConfirmedTradeStateReader:
             consumed.update(predictions)
             fills.append(dict(order_id=oid,decision_id=approval["joe_decision_id"],
                         prediction_ids=predictions,action="BUY" if side==sides[0] else "SELL",
-                        quantity=quantity,price=str(price),filled_at=_iso(when),
+                        quantity=int(amount),price=str(price),filled_at=_iso(when),
                         confirmed_at=_iso(recorded),evidence_id=_id([self.account_key,oid,detail,seen,approval])))
+            if lot_evidence is not None:
+                fills[-1].update(requested_quantity=quantity,approved_at=_iso(_time(approved)),terminal_status=detail["status"])
+        if lot_evidence is not None:
+            if closed_costs is not None:
+                raise ValueError("Use allocated lot cost evidence, not a single round-trip cost")
+            return self._lot_state(reference,snapshot,now,observed,held,fills,consumed,
+                                   stock_history,lot_evidence)
         fills.sort(key=lambda f:f["filled_at"])
         entry=None
         prior=None
@@ -199,6 +212,140 @@ class ConfirmedTradeStateReader:
                     actual_fill_evidence=True,order_authorized=False)
 
 
+    def _lot_state(self,reference,snapshot,now,observed,held,orders,consumed,stock_history,proof):
+        """Reconcile independent execution/lot detail to terminal order totals.
+
+        Execution order is strictly chronological; ambiguous equal timestamps
+        remain unknown. A SELL specifies exact previously acquired execution
+        lots and any independently reconciled allocated expense. No FIFO,
+        average-cost allocation, rounding tolerance, or fee inference.
+        """
+        sid=snapshot_id(snapshot)
+        if (not isinstance(proof,dict) or proof.get("verified") is not True
+                or proof.get("account")!=self.account or proof.get("snapshot_id")!=sid
+                or proof.get("instrument")!=reference.contract.instrument
+                or not isinstance(proof.get("evidence_id"),str) or not proof["evidence_id"].strip()
+                or fresh(proof["observed_at"],now)>observed
+                or not isinstance(proof.get("executions"),list)
+                or len(proof["executions"])>MAX_EXECUTIONS):
+            raise ValueError("Verified complete execution allocation required")
+        proof_at=_time(proof["observed_at"])
+        # Bound the total allocation work, not just individual rows.
+        allocation_count=0
+        by_order={o["order_id"]:o for o in orders}
+        totals={k:[0,Decimal(0),None] for k in by_order}
+        ids=set()
+        lots={}
+        executions=[]
+        last_time=None
+        last_sale=None
+        last_gross=None
+        last_net=None
+        multiplier=reference.contract.multiplier
+        for x in proof["executions"]:
+            if not isinstance(x,dict) or set(x)!={"execution_id","order_id","quantity","price","filled_at","allocations","allocated_cost"}:
+                raise ValueError("Explicit execution detail required")
+            xid=x["execution_id"]
+            oid=x["order_id"]
+            qty=x["quantity"]
+            price=_amount(x["price"])
+            when=_time(x["filled_at"])
+            order=by_order.get(oid)
+            if (not isinstance(xid,str) or not xid.strip() or xid in ids
+                    or order is None or type(qty) is not int or qty<=0 or price<=0
+                    or not _time(order["approved_at"])<=when<=_time(order["filled_at"])<=_time(order["confirmed_at"])<=proof_at
+                    or (last_time is not None and when<=last_time)):
+                raise ValueError("Unverified execution identity, amount or chronology")
+            ids.add(xid)
+            last_time=when
+            total=totals[oid]
+            total[0]+=qty
+            total[1]+=price*qty
+            total[2]=when
+            if total[0]>order["quantity"]:
+                raise ValueError("Execution exceeds confirmed fill")
+            alloc=x["allocations"]
+            cost=x["allocated_cost"]
+            if not isinstance(alloc,list):
+                raise ValueError("Explicit bounded lot allocation required")
+            allocation_count+=len(alloc)
+            if allocation_count>MAX_EXECUTIONS:
+                raise ValueError("Explicit bounded lot allocation required")
+            if order["action"]=="BUY":
+                if alloc or cost is not None:
+                    raise ValueError("Buy execution cannot allocate a realized sale expense")
+                lots[xid]=dict(execution_id=xid,order_id=oid,quantity=qty,price=str(price),
+                              filled_at=_iso(when),prediction_ids=order["prediction_ids"])
+            else:
+                used=set()
+                matched=0
+                basis=Decimal(0)
+                for a in alloc:
+                    if not isinstance(a,dict) or set(a)!={"buy_execution_id","quantity"}:
+                        raise ValueError("Exact buy execution allocation required")
+                    key=a["buy_execution_id"]
+                    count=a["quantity"]
+                    lot=lots.get(key)
+                    if (lot is None or key in used or type(count) is not int or
+                            not 0<count<=lot["quantity"]):
+                        raise ValueError("Unmatched or excess lot allocation")
+                    used.add(key)
+                    matched+=count
+                    basis+=Decimal(lot["price"])*count
+                    lot["quantity"]-=count
+                    if not lot["quantity"]:
+                        del lots[key]
+                if matched!=qty:
+                    raise ValueError("Sale allocation does not cover executed quantity")
+                last_gross=(price*qty-basis)*multiplier
+                last_net=None
+                if cost is not None:
+                    charge=_amount(cost)
+                    if charge<0:
+                        raise ValueError("Invalid allocated actual expense")
+                    last_net=last_gross-charge
+                last_sale=dict(execution_id=xid,order_id=oid,quantity=qty,
+                               gross=str(last_gross),net=None if last_net is None else str(last_net),
+                               allocations=alloc,allocated_cost=cost)
+            executions.append(dict(x,action=order["action"],decision_id=order["decision_id"],
+                         prediction_ids=order["prediction_ids"],confirmed_at=order["confirmed_at"],
+                         order_evidence_id=order["evidence_id"],price=str(price),filled_at=_iso(when),
+                         order_filled_quantity=order["quantity"],requested_quantity=order["requested_quantity"],
+                         terminal_status=order["terminal_status"]))
+        for oid,order in by_order.items():
+            qty,value,last=totals[oid]
+            if (qty!=order["quantity"] or value!=Decimal(order["price"])*qty
+                    or last!=_time(order["filled_at"])):
+                raise ValueError("Execution detail does not match terminal cumulative fill")
+        remaining=list(lots.values())
+        if sum(lot["quantity"] for lot in remaining)!=held:
+            raise ValueError("Residual lots disagree with reconciled holdings")
+        prior=executions[-1] if executions else None
+        profile=dict(version=VERSION,lot_basis="verified_execution_allocations.v1",
+                     phase=("held_after_partial_sale" if prior and prior["action"]=="SELL" else "held_after_buy")
+                         if held else "flat_after_sell" if prior else "flat_no_history",
+                     prior_realized="unknown" if last_sale else "not_applicable",
+                     lot_count="multiple" if len(remaining)>1 else "single" if remaining else "none")
+        if prior:
+            profile["last_order_fill"]="partial" if prior["order_filled_quantity"]<prior["requested_quantity"] else "full"
+        if last_sale:
+            profile["prior_gross"]=_sign(last_gross)
+            if last_net is not None:
+                profile["prior_realized"]=_sign(last_net)
+        gross_basis=sum((Decimal(lot["price"])*lot["quantity"]*multiplier for lot in remaining),Decimal(0))
+        if held:
+            profile["entry_price_relation"]=_sign(reference.bid*held*multiplier-gross_basis)
+        return dict(version=VERSION,profile=profile,reference_id=reference.evidence_id,
+                    instrument=reference.contract.instrument,snapshot_id=sid,observed_at=_iso(now),
+                    quantity=held,last_fill=prior,remaining_lots=remaining,
+                    remaining_gross_basis=str(gross_basis),last_sale=last_sale,
+                    realized_basis="last_sale_execution",
+                    consumed_prediction_ids=sorted(consumed),prior_realized_net=None if last_net is None else str(last_net),
+                    elapsed_since_fill_seconds=(now-last_time).total_seconds() if prior else None,
+                    evidence_id=_id([self.account_key,sid,orders,stock_history,proof]),
+                    actual_fill_evidence=True,order_authorized=False)
+
+
 def state_profile(state,reference,now,stage):
     """Only stable state labels pool; raw IDs/prices/times remain evidence."""
     if state is None:
@@ -215,6 +362,6 @@ def state_profile(state,reference,now,stage):
     phase=state["profile"]["phase"]
     if stage=="entry" and state["quantity"]==0 and phase in ("flat_after_sell","flat_no_history"):
         return state["profile"]
-    if stage=="hold" and state["quantity"]>0 and phase=="held_after_buy":
+    if stage=="hold" and state["quantity"]>0 and phase in ("held_after_buy","held_after_partial_sale"):
         return state["profile"]
     return None
