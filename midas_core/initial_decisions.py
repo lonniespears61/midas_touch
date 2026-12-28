@@ -27,11 +27,11 @@ def _time(value):
     return utc(datetime.fromisoformat(value))
 
 
-def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
+def compare_fixed_pattern(trade_type,quotes,*,as_of,provenance,position,scope_id,
            exit_cutoff=None,max_gap=None,costs=None,entry_budget=None,
            admission=None,daily_closes=(),daily_scope_id=None,
            overnight_authorization_id=None,forecast=None):
-    """Return one candidate's timestamped BUY/HOLD/SELL/NO TRADE.
+    """Inactive fixed-pattern research comparator, never the default decision path.
 
     A positive one-unit entry budget is independently established by the
     caller (available funds AND remaining approved risk, not an account
@@ -217,6 +217,182 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
         return finish("down_up_experimental_entry","BUY",quantity=1)
     except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,OverflowError):
         return finish("incomplete_or_inconsistent_evidence",review=True)
+
+
+
+EVIDENCE_VERSION="evidence-driven-decision.v1"
+
+
+def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
+           exit_cutoff=None,max_gap=None,costs=None,entry_budget=None,
+           admission=None,overnight_authorization_id=None,forecast=None,
+           rule=None,**legacy_context):
+    """Compare estimated incremental net outcomes using a frozen Pi forecast.
+
+    The trusted caller verifies instrument/position/rule lineage and chooses
+    the predeclared context profile, not whichever forecast looks best.
+    No fixed market sequence, broker operation or permission to trade.
+    Forecast quantities and costs are exact; no linear scaling of evidence.
+    The legacy comparator is available ONLY through compare_fixed_pattern.
+    """
+    now=utc(as_of)
+    if trade_type not in TYPES or provenance not in ("synthetic","forward_observation"):
+        raise ValueError("Explicit trade type and provenance required")
+    result=dict(version=EVIDENCE_VERSION,trade_type=trade_type,as_of=_iso(now),
+                provenance=provenance,paper_only=True,order_authorized=False,
+                actual_fills=False,action="NO TRADE",reason="",instrument=None,
+                symbol=None,quantity=None,quantity_unit=None,entry_limit=None,
+                exit_reference_bid=None,exit_cutoff=None,pattern=None,
+                expected_net=None,probability_net_profit=None,
+                expected_incremental_net=None,probability_holding_better=None,
+                evidence_ids=[],position_review_id=None,review_required=False,
+                candidate_scope_id=scope_id,rule_id=None)
+    def finish(reason,action="NO TRADE",review=False,quantity=None):
+        result.update(action=action,reason=reason,review_required=review,quantity=quantity)
+        result["decision_id"]=_id(result)
+        return result
+    def label(value):
+        return isinstance(value,str) and bool(value.strip())
+    held=None
+    try:
+        if not label(scope_id) or not isinstance(quotes,(list,tuple)) or not quotes:
+            return finish("missing_verified_scope_or_quote",review=True)
+        q=quotes[-1]
+        if not isinstance(q,VerifiedQuote):
+            return finish("missing_verified_quote",review=True)
+        result.update(instrument=q.contract.instrument,symbol=q.contract.provider_id,
+                      quantity_unit=q.quantity_unit,evidence_ids=[q.evidence_id])
+        if q.instrument_type!=("option" if trade_type=="spy_0dte" else "stock"):
+            return finish("instrument_type_mismatch",review=True)
+        if (not isinstance(position,dict) or position["paper_only"] is not True
+                or position["provenance"]!=provenance or position["instrument"]!=q.contract.instrument
+                or not label(position["review_id"]) or position["coverage_verified"] is not True
+                or not now-FRESH<=_time(position["observed_at"])<=now):
+            return finish("unverified_position",review=True)
+        held,available=position["quantity"],position["available_quantity"]
+        if type(held) is not int or type(available) is not int or not 0<=available<=held:
+            return finish("invalid_position_quantity",review=True)
+        result["position_review_id"]=position["review_id"]
+        if (q.provenance!=provenance or not q.available_at<=now<=q.event_at+FRESH
+                or not q.session_start<=now<q.session_end):
+            return finish("stale_or_outside_session",review=bool(held))
+        result["exit_reference_bid"]=str(q.bid)
+        def sell(reason):
+            if not held or available!=held or q.bid_size<held:
+                return finish("exit_unavailable:"+reason,review=True)
+            return finish(reason,"SELL",quantity=held)
+        # Existing mandatory closing restrictions override forecasts. A
+        # multi-day stock scope requires specific independent authorization.
+        overnight=(trade_type!="spy_0dte" and label(overnight_authorization_id))
+        cutoff=None
+        if exit_cutoff is not None:
+            cutoff=utc(exit_cutoff)
+            if not q.session_start<cutoff<=q.session_end:
+                return finish("invalid_exit_cutoff",review=bool(held))
+            result["exit_cutoff"]=_iso(cutoff)
+            if now>=cutoff:
+                return sell("mandatory_exit_cutoff") if held else finish("entry_cutoff_reached")
+        elif not overnight:
+            return finish("unverified_exit_cutoff",review=bool(held))
+        # No selected rule means no speculative fallback. The declared
+        # profile must have been frozen before the current observation.
+        if not isinstance(rule,dict) or not isinstance(forecast,dict):
+            return finish("selected_rule_or_forecast_missing",review=bool(held))
+        if (not label(rule["rule_id"]) or not label(rule["evidence_id"])
+                or rule["trade_type"]!=trade_type or rule["instrument"]!=q.contract.instrument
+                or rule["provenance"]!=provenance or not _time(rule["frozen_at"])<q.event_at
+                or rule["profile"]!=forecast["profile"]):
+            return finish("unverified_frozen_rule_profile",review=bool(held))
+        profile=forecast["profile"]
+        estimate=forecast["estimate"]
+        if (forecast["order_authorized"] is not False or forecast["actual_fills"] is not False
+                or not label(forecast["forecast_id"]) or forecast["reference"]!=q.record()
+                or not q.available_at<=_time(forecast["recorded_at"])<=now
+                or profile["instrument"]!=q.contract.instrument or profile["feed"]!=q.feed
+                or profile["session_kind"]!=q.session_kind
+                or profile["stage"]!=("hold" if held else "entry")
+                or profile["comparison"] not in ("market_all","matched_market","market_plus_news")
+                or not isinstance(costs,CostEstimate) or profile["costs"]!=costs.record()
+                or not label(profile["pattern"]) or estimate["status"]!="exploratory"
+                or type(estimate["unresolved"]) is not int or estimate["unresolved"]!=0
+                or type(estimate["resolved"]) is not int or type(profile["minimum"]) is not int
+                or not 0<profile["minimum"]<=estimate["resolved"]):
+            return finish("forecast_evidence_incompatible_or_insufficient",review=bool(held))
+        if cutoff is not None:
+            if (profile.get("cutoff_offset_seconds")!=(q.session_end-cutoff).total_seconds()
+                    or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
+                    or profile.get("gap_seconds")!=max_gap.total_seconds()):
+                return finish("forecast_window_mismatch",review=bool(held))
+        else:
+            # Do not interpret same-session estimates as overnight evidence.
+            if not overnight or profile.get("holding_scope")!="multi_session":
+                return finish("multi_session_forecast_unverified",review=bool(held))
+        if profile["comparison"] in ("matched_market","market_plus_news"):
+            news=forecast["context"]["news"]
+            if (not isinstance(news,dict) or not label(news["coverage_id"])
+                    or news["scope"]!=profile["news_scope"]
+                    or not _time(news["through"])<=_time(news["available_at"])<=_time(forecast["recorded_at"])
+                    or _time(news["through"])<q.event_at):
+                return finish("news_context_unverified",review=bool(held))
+            if profile["comparison"]=="market_plus_news" and news["state"]!=profile["news_state"]:
+                return finish("news_context_mismatch",review=bool(held))
+        net=Decimal(str(estimate["expected_net"]))
+        p=Decimal(str(estimate["probabilities"]["profit"]))
+        if not net.is_finite() or not p.is_finite() or not 0<=p<=1:
+            return finish("invalid_empirical_estimate",review=bool(held))
+        result.update(pattern=profile["pattern"],rule_id=rule["rule_id"],
+                      forecast_id=forecast["forecast_id"],expected_net=str(net),
+                      probability_net_profit=str(p),estimate_status="exploratory_not_calibrated",
+                      comparison_profile={k:v for k,v in profile.items() if k!="instrument"},
+                      costs=costs.record(),overnight_authorization_id=overnight_authorization_id)
+        result["evidence_ids"].extend([rule["evidence_id"],forecast["forecast_id"]])
+        if held:
+            # Compare incremental value, not historical purchase profit. The
+            # verifier must match the modeled holding state to actual inventory
+            # (including quantity, exit progress and liquidation-profit state).
+            if (costs.quantity!=held or available!=held or q.bid_size<held
+                    or position.get("hold_profile")!=profile
+                    or not label(position.get("hold_profile_evidence_id"))):
+                return finish("held_position_forecast_scope_unverified",review=True)
+            comparison=estimate["hold_comparison"]
+            delta=Decimal(str(comparison["expected_incremental_net"]))
+            chance=Decimal(str(comparison["probability_improves"]))
+            if not delta.is_finite() or not chance.is_finite() or not 0<=chance<=1:
+                return finish("invalid_hold_estimate",review=True)
+            result.update(expected_incremental_net=str(delta),probability_holding_better=str(chance))
+            result["evidence_ids"].append(position["hold_profile_evidence_id"])
+            if delta<=0:
+                return sell("holding_has_no_positive_expected_increment")
+            return finish("positive_expected_hold_increment","HOLD",quantity=held)
+        # Admission applies to new FMP buys, not to sales or hold reviews.
+        if trade_type=="fmp":
+            if (not isinstance(admission,dict) or admission["verified"] is not True
+                    or admission["instrument"]!=q.contract.instrument or admission["provenance"]!=provenance
+                    or admission["quote_id"]!=q.evidence_id
+                    or admission["session"]!=now.astimezone(ET).date().isoformat()
+                    or admission["previous_session"]!=_previous_session(now.astimezone(ET).date()).isoformat()
+                    or not label(admission["evidence_id"]) or _time(admission["available_at"])>now):
+                return finish("unverified_fmp_admission")
+            fl=admission["public_float"]
+            prior=_decimal(admission["previous_close"])
+            if (type(fl) is not int or not 0<fl<=1000000 or prior<=0
+                    or q.ask>=4 or q.bid<prior*Decimal("1.20")):
+                return finish("fmp_eligibility_failed")
+            result["evidence_ids"].append(admission["evidence_id"])
+        if entry_budget is None:
+            return finish("unverified_entry_budget")
+        budget=_decimal(entry_budget)
+        quantity=costs.quantity
+        exposure=q.ask*q.contract.multiplier*quantity+costs.total
+        result.update(estimated_purchase_plus_costs=str(exposure),entry_budget=str(budget))
+        if exposure>budget or min(q.ask_size,q.bid_size)<quantity:
+            return finish("forecast_quantity_exceeds_budget_or_liquidity")
+        if net<=0:
+            return finish("observed_expected_net_nonpositive")
+        result["entry_limit"]=str(q.ask)
+        return finish("positive_expected_net_entry","BUY",quantity=quantity)
+    except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,OverflowError):
+        return finish("incomplete_or_inconsistent_evidence",review=held is None or bool(held))
 
 
 def choose_entry(decisions):
