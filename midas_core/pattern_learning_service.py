@@ -158,6 +158,7 @@ def load_plans(path):
             if (next_scope.provider_instrument_id==scope.provider_instrument_id
                     and next_scope.size_unit==scope.size_unit
                     and next_kw["start"]==_instant(json.loads(successor)[3])
+                    and utc(next_scope.verified_at)<=next_kw["start"]
                     and all(next_kw.get(k)==kw.get(k) for k in
                             ("continuation","patterns","costs","quantity_costs",
                              "max_gap","window_sessions","min_support"))):
@@ -199,6 +200,15 @@ class PatternLearningService:
                         break
                 if not matched:
                     raise ValueError("Unfinished pattern stream missing from manifest")
+        if ledger.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pattern_episodes'").fetchone():
+            pending=ledger.db.execute("""SELECT DISTINCT json_extract(payload,'$.awaiting_market')
+                FROM pattern_episodes WHERE status='open' AND json_extract(payload,'$.awaiting_market') IS NOT NULL""")
+            for (encoded,) in pending:
+                market=json.loads(encoded)
+                if not any(scope.instrument.instrument==market[0] and kw["session_kind"]==market[2]
+                           and _iso(end)==market[4] and "continuation" in kw
+                           for scope,kw,end in self.plans.values()):
+                    raise ValueError("Pending stock continuation missing from manifest")
 
     def tick(self,*,news_coverage=None,conditions=None,decision_context=None,candidate_context=None,
              inventory_context=None):
