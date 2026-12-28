@@ -17,7 +17,7 @@ from midas_core.trade_opportunity_bridge import (
     SnapshotScope,FEED,Ineligible,_normalize,_same_market_fields,
 )
 from midas_core.trade_pattern_research import Pattern,movement,MAX_PATTERN,MAX_CANDIDATES
-from midas_core.pattern_profit_learning import PatternProfitLearning,ContextTrigger,ContextExit,ContextExitPattern,_market
+from midas_core.pattern_profit_learning import PatternProfitLearning,ContextTrigger,ContextExit,ContextExitPattern,MAX_PROFILES,_market
 from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso,_json
 from midas_core.equity_learning_sessions import equity_windows
 from midas_core.session_calendar import ET
@@ -59,6 +59,7 @@ class PatternLearningCycle:
             raise ValueError("Verified bounded learning-cycle configuration required")
         if (not isinstance(quantity_costs,(tuple,list))
                 or len(quantity_costs)>=MAX_QUANTITIES
+                or len(patterns)*(1+len(quantity_costs))>MAX_PROFILES
                 or any(not isinstance(c,CostEstimate) for c in quantity_costs)
                 or len({c.quantity for c in (costs,*quantity_costs)})!=1+len(quantity_costs)):
             raise ValueError("Distinct explicit quantity costs required")
