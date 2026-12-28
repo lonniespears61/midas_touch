@@ -69,13 +69,13 @@ def canonical_news_observations(db,reference,start,through,as_of,*,require_inges
     exclude a relevant row whose actual ingestion was after its decision.
     """
     instrument=getattr(reference.contract,"underlying",reference.contract.provider_id)
-    rows=db.execute("""SELECT id,version,payload,ingested_at FROM news_observations
+    rows=db.execute("""SELECT id,version,payload,ingested_at,story,seen_at FROM news_observations
         WHERE seen_at>? AND seen_at<=? ORDER BY id LIMIT ?""",
         (_iso(start),_iso(through),MAX_SAMPLES+1)).fetchall()
     if len(rows)>MAX_SAMPLES:
         raise ValueError("Unbounded news context")
     versions={}
-    for ident,version,encoded,ingested in rows:
+    for ident,version,encoded,ingested,story,seen in rows:
         item=json.loads(encoded)
         if (item.get("source")!="manual" and item.get("clock_consistent") is True
                 and item.get("relevance_status")=="candidate" and item.get("freshness")=="fresh"
@@ -86,7 +86,7 @@ def canonical_news_observations(db,reference,start,through,as_of,*,require_inges
                     raise ValueError("Relevant news not ingested at the decision clock")
                 continue
             versions.setdefault(version,dict(id=ident,version=version,payload=item,
-                                             ingested_at=ingested))
+                                             ingested_at=ingested,story=story,seen_at=seen))
     return list(versions.values())
 
 
