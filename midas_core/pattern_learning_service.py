@@ -14,7 +14,7 @@ from midas_core.trade_opportunity import _id
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
 from midas_core.trade_opportunity_bridge import SnapshotScope
 from midas_core.trade_pattern_research import Pattern
-from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern,MAX_PROFILES
+from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern,HoldingCandidate,MAX_PROFILES
 from midas_core.prospective_outcome_ledger import _iso,_json
 from midas_core.market_archive import cutoff
 from midas_core.equity_learning_sessions import equity_windows
@@ -77,7 +77,11 @@ def _plan(row):
                 raise ValueError("Explicit contextual exit definition required")
             exit_rule=ContextExit(exit_rule["feature_version"],tuple(exit_rule["labels"].items()),
                                   exit_rule["lookback_seconds"])
-        if set(p)=={"entry","exit"}:
+        if set(p)=={"hold_condition","exit","incremental_cost"}:
+            if scope.category=="US_OPTION":
+                raise ValueError("Independent holding candidates require stock evidence")
+            candidates.append(HoldingCandidate(p["hold_condition"],exit_rule,p["incremental_cost"]))
+        elif set(p)=={"entry","exit"}:
             candidates.append(ContextExitPattern(p["entry"],exit_rule) if isinstance(exit_rule,ContextExit)
                               else Pattern(p["entry"],exit_rule))
         elif set(p)=={"feature_version","labels","lookback_seconds","exit"} and isinstance(p["labels"],dict):
