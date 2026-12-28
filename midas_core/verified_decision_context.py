@@ -68,9 +68,10 @@ class VerifiedDecisionContext:
         self.warren=warren
         self.read_trade_state=read_trade_state
 
-    def __call__(self,reference,now):
-        if not isinstance(reference,VerifiedQuote):
-            raise ValueError("Verified quote required")
+    def __call__(self,reference,now,requested_costs=None):
+        if (not isinstance(reference,VerifiedQuote) or
+                (requested_costs is not None and not isinstance(requested_costs,CostEstimate))):
+            raise ValueError("Verified quote and explicit cost alternative required")
         now=utc(now)
         audit=dict(version=VERSION,status="account_context_unavailable",
                    budget_status="unknown",actual_fills=False,order_authorized=False)
@@ -79,7 +80,8 @@ class VerifiedDecisionContext:
         if self.read_trade_state is not None:
             ctx["trade_state"]=None
         try:
-            evidence=self.read_evidence(reference,now)
+            evidence=(self.read_evidence(reference,now) if requested_costs is None
+                      else self.read_evidence(reference,now,requested_costs))
             if not isinstance(evidence,dict):
                 return ctx
             kind=evidence["trade_type"]
@@ -159,6 +161,11 @@ class VerifiedDecisionContext:
                         RuntimeError,OSError,sqlite3.Error):
                     audit["trade_state_status"]="unknown"
             rule=evidence.get("rule")
+            if (requested_costs is not None and isinstance(rule,dict) and
+                    (not isinstance(rule.get("profile"),dict) or
+                     rule["profile"].get("costs")!=requested_costs.record())):
+                audit["budget_status"]="selected_rule_cost_alternative_mismatch"
+                rule=None
             if isinstance(rule,dict):
                 ctx["rule"]=rule
             # A separately authorized overnight scope must identify this
@@ -184,7 +191,8 @@ class VerifiedDecisionContext:
             if kind=="fmp" and isinstance(evidence.get("admission"),dict):
                 ctx["admission"]=evidence["admission"]
             if not isinstance(rule,dict) or not isinstance(rule.get("profile"),dict):
-                audit["budget_status"]="selected_rule_missing"
+                if audit["budget_status"]!="selected_rule_cost_alternative_mismatch":
+                    audit["budget_status"]="selected_rule_missing"
                 return ctx
             cost=rule["profile"]["costs"]
             costs=CostEstimate(cost["version"],cost["quantity"],cost["fees"],

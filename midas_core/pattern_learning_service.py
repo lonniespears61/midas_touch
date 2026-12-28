@@ -7,11 +7,12 @@ from datetime import datetime,timedelta
 import json
 from pathlib import Path
 
-from midas_core.pattern_learning_cycle import PatternLearningCycle
+from midas_core.pattern_learning_cycle import PatternLearningCycle,MAX_QUANTITIES
+from midas_core.entry_selection import compare_entry_alternatives,MAX_ALTERNATIVES
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
 from midas_core.trade_opportunity_bridge import SnapshotScope
 from midas_core.trade_pattern_research import Pattern
-from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern
+from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern,MAX_PROFILES
 from midas_core.prospective_outcome_ledger import _iso,_json
 from midas_core.market_archive import cutoff
 from midas_core.equity_learning_sessions import equity_windows
@@ -33,7 +34,7 @@ def _plan(row):
     required={"instrument","provider_instrument_id","valid_from","verified_at",
               "verification_id","size_unit","session_kind","start","exit_cutoff",
               "patterns","costs","max_gap_seconds","window_sessions","min_support"}
-    if not required<=row.keys() or row.keys()-required-{"session_policy"}:
+    if not required<=row.keys() or row.keys()-required-{"session_policy","quantity_costs"}:
         raise ValueError("Incomplete or unknown pattern session plan fields")
     item=row["instrument"]
     if not isinstance(item,dict):
@@ -89,14 +90,26 @@ def _plan(row):
             {"version","quantity","fees","slippage","allocated_operating"}):
         raise ValueError("Explicit versioned cost estimate required")
     costs=CostEstimate(**row["costs"])
+    extra=row.get("quantity_costs",[])
+    if (not isinstance(extra,list) or len(extra)>=MAX_QUANTITIES
+            or any(not isinstance(c,dict) or set(c)!=set(row["costs"]) for c in extra)):
+        raise ValueError("Explicit bounded extra quantity costs required")
+    quantity_costs=tuple(CostEstimate(**c) for c in extra)
+    if len(patterns)*(1+len(quantity_costs))>MAX_PROFILES:
+        raise ValueError("Quantity/pattern cohort exceeds existing episode bound")
+    if len({c.quantity for c in (costs,*quantity_costs)})!=1+len(quantity_costs):
+        raise ValueError("Duplicate quantity alternative")
     gap,window,minimum=(row[k] for k in ("max_gap_seconds","window_sessions","min_support"))
     if (type(gap) is not int or not 1<=gap<=1800 or type(window) is not int
             or not 1<=window<=90 or type(minimum) is not int or not 1<=minimum<=10000):
         raise ValueError("Explicit bounded continuity and support policy required")
     key=(scope.category,scope.symbol,row["session_kind"],_iso(bounds[0]))
-    return key,scope,dict(session_kind=row["session_kind"],start=start,exit_cutoff=end,
+    kwargs=dict(session_kind=row["session_kind"],start=start,exit_cutoff=end,
         patterns=patterns,costs=costs,max_gap=timedelta(seconds=gap),
-        window_sessions=window,min_support=minimum),bounds[1]
+        window_sessions=window,min_support=minimum)
+    if quantity_costs:
+        kwargs["quantity_costs"]=quantity_costs
+    return key,scope,kwargs,bounds[1]
 
 
 def load_plans(path):
@@ -133,6 +146,10 @@ class PatternLearningService:
         self.plans=load_plans(manifest)
         self.cycles={}
         self.last_prune=None
+        if sum(1+len(kw.get("quantity_costs",())) for _,kw,_ in self.plans.values())>MAX_ALTERNATIVES:
+            raise ValueError("Bounded total quantity alternatives required")
+        self.ledger.db.execute("""CREATE TABLE IF NOT EXISTS pattern_entry_batches(
+            id TEXT PRIMARY KEY,evaluated_at TEXT NOT NULL,payload TEXT NOT NULL)""")
         # Existing unfinished scopes must remain represented after restart.
         if ledger.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pattern_cycle_streams'").fetchone():
             for encoded,state in ledger.db.execute("SELECT configuration,state FROM pattern_cycle_streams"):
@@ -151,8 +168,13 @@ class PatternLearningService:
                 if not matched:
                     raise ValueError("Unfinished pattern stream missing from manifest")
 
-    def tick(self,*,news_coverage=None,conditions=None,decision_context=None):
+    def tick(self,*,news_coverage=None,conditions=None,decision_context=None,candidate_context=None):
+        if candidate_context is not None and (not callable(candidate_context) or decision_context is not None):
+            raise ValueError("Use one verified context callback")
+        if decision_context is not None and any(kw.get("quantity_costs") for _,kw,_ in self.plans.values()):
+            raise ValueError("Multi-quantity decision review requires candidate_context")
         now=utc(self.ledger.clock())
+        candidates=[]
         boundary=_instant(cutoff(now))
         reports=[]
         for key,(scope,kw,end) in self.plans.items():
@@ -165,13 +187,31 @@ class PatternLearningService:
             if key not in self.cycles:
                 self.cycles[key]=PatternLearningCycle(self.ledger,self.source,scope,**kw)
             # Finished streams return a lightweight status and no further reads.
-            reports.append(self.cycles[key].tick(news_coverage=news_coverage,conditions=conditions,
-                                                 decision_context=decision_context))
+            kwargs=dict(news_coverage=news_coverage,conditions=conditions,
+                        decision_context=decision_context)
+            if candidate_context is not None:
+                kwargs.update(candidate_context=candidate_context,candidate_sink=candidates)
+            reports.append(self.cycles[key].tick(**kwargs))
+        comparison=None
+        if candidates:
+            # Evaluate one batch at a common actual clock. Each candidate is
+            # rechecked by Joe at that time. This batch contains only streams
+            # with current changes during this tick, not an exhaustive scan.
+            comparison=compare_entry_alternatives(candidates,as_of=utc(self.ledger.clock()),
+                                                  provenance=self.ledger.provenance)
+            with self.ledger.db:
+                self.ledger.db.execute("INSERT OR IGNORE INTO pattern_entry_batches VALUES(?,?,?)",
+                    (comparison["comparison_id"],comparison["as_of"],_json(comparison)))
         if self.cycles and self.last_prune!=now.date():
             next(iter(self.cycles.values())).prune()
+            with self.ledger.db:
+                self.ledger.db.execute("PRAGMA secure_delete=ON")
+                self.ledger.db.execute("DELETE FROM pattern_entry_batches WHERE evaluated_at<?",(_iso(boundary),))
             self.last_prune=now.date()
         return dict(component="pattern_learning",status="observing" if reports else "no_active_verified_session",
                     streams=reports,configured=len(self.plans),
                     news_coverage="callback" if news_coverage else "unknown",
                     market_features="callback" if conditions else "quote_pattern_only",
+                    **({"entry_comparison":comparison,"comparison_scope":"changed_streams_this_tick"}
+                       if candidate_context is not None else {}),
                     actual_fills=False,order_authorized=False,method_selected=False)
