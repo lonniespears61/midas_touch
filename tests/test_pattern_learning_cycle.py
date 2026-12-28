@@ -164,6 +164,82 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(d["reason"],"mandatory_exit_cutoff")
         self.assertFalse(d["order_authorized"])
 
+    def test_independent_rumor_trigger_without_price_movement_and_shared_decision(self):
+        from midas_core.pattern_profit_learning import Conditions,ContextTrigger
+        trigger=ContextTrigger("fixture-context.v1",(("rumor","positive"),),120,"D")
+        # Separate database and scope for the explicit contextual plan.
+        self.ledger.db.close()
+        self.path=Path(self.temp.name)/"context-learning.sqlite3"
+        self.open()
+        # Replace the unused initial stream before processing any captures.
+        self.ledger.db.execute("DELETE FROM pattern_cycle_streams")
+        self.ledger.db.commit()
+        self.cycle=self.make_cycle(patterns=[trigger])
+        self.ledger.db.executescript("""CREATE TABLE news_observations(
+            id INTEGER PRIMARY KEY,story TEXT,version TEXT,seen_at TEXT,ingested_at TEXT,payload TEXT)""")
+        payload=_json(dict(source="feed",clock_consistent=True,relevance_status="candidate",
+                           freshness="fresh",affected_symbols=["ABCD"],scope=[]))
+        def event(ident,sec):
+            with self.ledger.db:
+                self.ledger.db.execute("INSERT INTO news_observations VALUES(?,?,?,?,?,?)",
+                    (ident,f"story-{ident}",f"version-{ident}",_iso(T+sec*S),_iso(T+(sec+1)*S),payload))
+        def coverage(q,start,now):
+            return dict(scope="verified-news-scope",coverage_id="fixture-proof",
+                        start=start,through=q.event_at,available_at=q.available_at)
+        def features(q,start,now):
+            return Conditions("fixture-context.v1",(("rumor","positive"),),
+                              ("fixture-feature",),q.evidence_id,q.available_at)
+        # No entry price sequence at all: the first fresh quote suffices.
+        event(1,-10)
+        self.capture(0,"2.20")
+        first=self.tick(2,news_coverage=coverage,conditions=features)
+        self.assertEqual(first["forecast_statuses"]["issued"],1)
+        ident=self.episodes()[0]
+        saved=self.cycle.book.report(ident)
+        forecast=next(x["forecast"] for x in saved["forecasts"]
+                      if x["forecast"]["profile"]["comparison"]=="market_plus_news")
+        self.assertEqual(forecast["profile"]["entry_trigger"],trigger.record())
+        self.assertEqual(len(saved["episode"]["entry_history"]),1)
+        self.capture(60,"2.40")
+        self.tick(62,news_coverage=coverage,conditions=features)
+        self.capture(100,"2.35")
+        self.tick(102,news_coverage=coverage,conditions=features)
+        self.assertEqual(self.cycle.book.report(ident)["status"],"resolved")
+        # The same rumor must not inflate empirical support.
+        self.capture(105,"2.35")
+        repeat=self.tick(107,news_coverage=coverage,conditions=features)
+        self.assertEqual(repeat["forecast_statuses"]["context_trigger_already_sampled"],1)
+        event(2,290)
+        self.capture(300,"2.35")
+        rule=dict(rule_id="fixture-rule",evidence_id="fixture-development",trade_type="buy_hold",
+                  instrument=E.instrument,provenance="synthetic",frozen_at=_iso(T+105*S),
+                  profile=forecast["profile"])
+        def context(q,now):
+            return dict(trade_type="buy_hold",rule=rule,entry_budget="300",
+                        position=dict(paper_only=True,provenance="synthetic",instrument=E.instrument,
+                        review_id="fixture-flat",coverage_verified=True,observed_at=_iso(now),
+                        quantity=0,available_quantity=0))
+        second=self.tick(302,news_coverage=coverage,conditions=features,decision_context=context)
+        self.assertEqual(second["forecast_statuses"]["issued"],1)
+        d=second["decisions"][0]["decision"]
+        self.assertEqual(d["action"],"BUY")
+        self.assertEqual(Decimal(d["expected_net"]),12)
+        self.assertFalse(d["order_authorized"])
+
+    def test_context_trigger_missing_coverage_never_issues(self):
+        from midas_core.pattern_profit_learning import Conditions,ContextTrigger
+        trigger=ContextTrigger("fixture-context.v1",(("news","positive"),),120,"D")
+        self.ledger.db.execute("DELETE FROM pattern_cycle_streams")
+        self.ledger.db.commit()
+        self.cycle=self.make_cycle(patterns=[trigger])
+        def features(q,start,now):
+            return Conditions("fixture-context.v1",(("news","positive"),),
+                              ("fixture-feature",),q.evidence_id,q.available_at)
+        self.capture(0,"2.20")
+        r=self.tick(2,conditions=features)
+        self.assertEqual(r["forecast_statuses"]["context_trigger_unknown"],1)
+        self.assertEqual(self.episodes(),[])
+
     def test_catch_up_only_grades_no_retroactive_entry(self):
         self.entry()
         self.capture(181,"2.40")

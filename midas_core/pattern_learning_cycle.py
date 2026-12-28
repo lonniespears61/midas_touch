@@ -17,7 +17,7 @@ from midas_core.trade_opportunity_bridge import (
     SnapshotScope,FEED,Ineligible,_normalize,_same_market_fields,
 )
 from midas_core.trade_pattern_research import Pattern,movement,MAX_PATTERN,MAX_CANDIDATES
-from midas_core.pattern_profit_learning import PatternProfitLearning,_market
+from midas_core.pattern_profit_learning import PatternProfitLearning,ContextTrigger,_market
 from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso,_json
 from midas_core.equity_learning_sessions import equity_windows
 from midas_core.session_calendar import ET
@@ -49,7 +49,7 @@ class PatternLearningCycle:
                  patterns,costs,max_gap,window_sessions,min_support):
         if (not isinstance(ledger,ProspectiveLedger) or not isinstance(scope,SnapshotScope)
                 or not isinstance(patterns,(list,tuple)) or not 1<=len(patterns)<=MAX_CANDIDATES
-                or any(not isinstance(p,Pattern) for p in patterns) or len(set(patterns))!=len(patterns)
+                or any(not isinstance(p,(Pattern,ContextTrigger)) for p in patterns) or len(set(patterns))!=len(patterns)
                 or not isinstance(costs,CostEstimate)
                 or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
                 or type(window_sessions) is not int or not 1<=window_sessions<=90
@@ -180,14 +180,16 @@ class PatternLearningCycle:
         moves="".join(movement(a,b) for a,b in zip(history,history[1:]))
         matched=False
         for pattern in self.patterns:
-            if not moves.endswith(pattern.entry):
+            contextual=isinstance(pattern,ContextTrigger)
+            if not contextual and not moves.endswith(pattern.entry):
                 continue
             matched=True
             if not q.available_at<=self.ledger._now()<=q.event_at+FRESH or self.ledger._now()>=self.exit_cutoff:
                 statuses["stale_decision"]+=1
                 break
-            selected=history[-len(pattern.entry)-1:]
-            ctx=self._context(q,selected[0].event_at,news_coverage,conditions)
+            selected=[q] if contextual else history[-len(pattern.entry)-1:]
+            start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else selected[0].event_at
+            ctx=self._context(q,start,news_coverage,conditions)
             now=self.ledger._now()
             if now>q.event_at+FRESH or now>=self.exit_cutoff:
                 statuses["stale_decision"]+=1

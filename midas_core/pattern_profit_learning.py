@@ -91,6 +91,45 @@ class Conditions:
                     reference_id=self.reference_id,available_at=_iso(self.available_at))
 
 
+
+@dataclass(frozen=True)
+class ContextTrigger:
+    """A declared research candidate with a contextual entry, not a price gate.
+
+    The trusted Conditions adapter classifies a known relevant news/rumor
+    event. Canonical relevant Cronkite versions must independently exist.
+    The exit sequence is the candidate's predeclared outcome rule, not a
+    mandatory price confirmation at entry or an order instruction.
+    """
+    feature_version:str
+    labels:tuple
+    lookback_seconds:int
+    exit:str
+
+    def __post_init__(self):
+        if (not _label(self.feature_version)
+                or not isinstance(self.labels,tuple) or not 1<=len(self.labels)<=16
+                or any(not isinstance(p,tuple) or len(p)!=2
+                       or not all(_label(v) for v in p)
+                       or p[1] in ("unknown","covered_no_event","none")
+                       for p in self.labels)
+                or len({k for k,v in self.labels})!=len(self.labels)
+                or not {"news","rumor"}&{k for k,v in self.labels}
+                or type(self.lookback_seconds) is not int
+                or not 1<=self.lookback_seconds<=86400):
+            raise ValueError("Explicit news or rumor trigger and bounded lookback required")
+        Pattern("U",self.exit)  # validate only the proposed exit sequence
+        object.__setattr__(self,"labels",tuple(sorted(self.labels)))
+
+    def record(self):
+        return dict(feature_version=self.feature_version,labels=dict(self.labels),
+                    lookback_seconds=self.lookback_seconds,exit=self.exit)
+
+    @property
+    def name(self):
+        return "context:"+_id(self.record())+"/"+self.exit
+
+
 class PatternProfitLearning:
     """Use the current learning database and monotonic clock, not a new archive.
 
@@ -249,6 +288,8 @@ class PatternProfitLearning:
                   cutoff_offset_seconds=episode["cutoff_offset_seconds"],
                   window=episode["window"],minimum=episode["minimum"],
                   stage=stage,market=dict(version=feature["version"],labels=feature["labels"]))
+        if "entry_trigger" in episode:
+            base["entry_trigger"]=episode["entry_trigger"]
         exit_now=None
         if stage=="hold":
             exit_now=_net(episode,reference.bid)
@@ -296,8 +337,10 @@ class PatternProfitLearning:
         strategy selection. A single episode cannot overlap another of the same
         exact instrument/session/entry-exit candidate.
         """
-        if (not isinstance(pattern,Pattern) or not isinstance(costs,CostEstimate)
-                or not isinstance(history,(list,tuple)) or len(history)!=len(pattern.entry)+1
+        contextual=isinstance(pattern,ContextTrigger)
+        if (not isinstance(pattern,(Pattern,ContextTrigger)) or not isinstance(costs,CostEstimate)
+                or not isinstance(history,(list,tuple))
+                or len(history)!=(1 if contextual else len(pattern.entry)+1)
                 or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
                 or type(window_sessions) is not int or not 1<=window_sessions<=90
                 or type(min_support) is not int or not 1<=min_support<=MAX_SAMPLES):
@@ -310,7 +353,7 @@ class PatternProfitLearning:
             raise ValueError("Mixed or duplicate entry evidence")
         if any(not a.available_at<b.event_at or b.event_at-a.event_at>max_gap for a,b in zip(history,history[1:])):
             raise ValueError("Entry sequence has a gap or nonchronological quote")
-        if "".join(movement(a,b) for a,b in zip(history,history[1:]))!=pattern.entry:
+        if not contextual and "".join(movement(a,b) for a,b in zip(history,history[1:]))!=pattern.entry:
             raise ValueError("Entry pattern not observed")
         cutoff_at=utc(exit_cutoff)
         if not q.available_at<cutoff_at<=q.session_end:
@@ -340,13 +383,37 @@ class PatternProfitLearning:
                                   (market,pattern.name)).fetchone()
             if prior and history[0].event_at<_instant(json.loads(prior[0])["last"]["event_at"]):
                 return dict(status="overlapping_entry_sequence",order_authorized=False)
-            context=self._context(q,history[0].event_at,conditions,news,now)
+            start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else history[0].event_at
+            if contextual and (conditions is None or news is None):
+                return dict(status="context_trigger_unknown",order_authorized=False)
+            context=self._context(q,start,conditions,news,now)
+            if contextual:
+                feature=context["market"]
+                event=context["news"]
+                if (feature["version"]!=pattern.feature_version
+                        or any(k not in feature["labels"] or feature["labels"][k]=="unknown"
+                               for k,v in pattern.labels)):
+                    return dict(status="context_trigger_unknown",order_authorized=False)
+                if (any(feature["labels"][k]!=v for k,v in pattern.labels)
+                        or event is None or not event["event_ids"]):
+                    return dict(status="context_trigger_not_matched",order_authorized=False)
+                # A single news version cannot create repeated samples for
+                # the same candidate in this instrument/session.
+                for (encoded,) in self.db.execute(
+                        "SELECT payload FROM pattern_episodes WHERE market=? AND pattern=?",
+                        (market,pattern.name)):
+                    old_ids=json.loads(encoded).get("trigger_news_ids",[])
+                    if set(old_ids)&set(event["event_ids"]):
+                        return dict(status="context_trigger_already_sampled",order_authorized=False)
             episode=dict(pattern=pattern.name,exit_pattern=pattern.exit,entry=q.record(),
                          entry_history=[x.record() for x in history],last=q.record(),progress="",
                          session=current_session(q.event_at),factor=q.contract.multiplier*costs.quantity,
                          cutoff=_iso(cutoff_at),cutoff_offset_seconds=(q.session_end-cutoff_at).total_seconds(),
                          gap_seconds=max_gap.total_seconds(),costs=costs.record(),window=window_sessions,
                          minimum=min_support,recorded_at=_iso(now),observations=0)
+            if contextual:
+                episode.update(entry_trigger=pattern.record(),trigger_news_ids=context["news"]["event_ids"],
+                               trigger_context=context)
             self.db.execute("INSERT INTO pattern_episodes VALUES(?,?,?,?,?,?,?)",
                             (ident,market,pattern.name,episode["session"],_iso(now),"open",_json(episode)))
             forecasts=self._freeze(ident,episode,q,context,"entry",now)
