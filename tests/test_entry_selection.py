@@ -96,6 +96,36 @@ class EntrySelectionTests(unittest.TestCase):
         self.assertEqual(self.compare(a,c)["selected"]["quantity"],2)
         self.assertEqual(Decimal(self.compare(a,c)["selected"]["probability_net_profit"]),Decimal(".9"))
 
+    def test_duration_breaks_probability_and_net_tie_before_exposure(self):
+        slow=self.candidate(quantity=2,net="4")
+        fast=self.candidate(quantity=4,net="4")
+        slow["forecasts"][0]["estimate"]["expected_holding_seconds"]="600"
+        fast["forecasts"][0]["estimate"]["expected_holding_seconds"]="120"
+        r=self.compare(slow,fast)
+        self.assertEqual(r["selected"]["quantity"],4)
+        self.assertEqual(r["selected"]["expected_holding_seconds"],"120")
+        from midas_core.initial_decisions import choose_entry
+        decisions=[row["evaluation"]["decision"] for row in r["candidates"]]
+        # Direct selector requires the same comparison profile; use same-size
+        # distinct instruments for that path below.
+        other=EquityInstrument("XYZ","US_STOCK","fixture-other")
+        same=self.candidate(quantity=2,net="4",instrument=other)
+        same["forecasts"][0]["estimate"]["expected_holding_seconds"]="120"
+        r=self.compare(slow,same)
+        decisions=[row["evaluation"]["decision"] for row in r["candidates"]]
+        self.assertEqual(choose_entry(decisions)["symbol"],"XYZ")
+        # Probability remains primary even if the higher probability is slower.
+        slow["forecasts"][0]["estimate"]["probabilities"]["profit"]=".99"
+        self.assertEqual(self.compare(slow,fast)["selected"]["quantity"],2)
+
+    def test_missing_duration_retains_existing_tie_break(self):
+        a=self.candidate(quantity=2,net="4")
+        b=self.candidate(quantity=4,net="4")
+        b["forecasts"][0]["estimate"]["expected_holding_seconds"]="120"
+        self.assertEqual(self.compare(a,b)["selected"]["quantity"],2)
+        a["forecasts"][0]["estimate"]["expected_holding_seconds"]="NaN"
+        self.assertEqual(self.compare(a,b)["selected"]["quantity"],2)
+
     def test_lower_quantity_can_have_higher_net_not_linear_scaling(self):
         r=self.compare(self.candidate(quantity=2,net="4"),
                        self.candidate(quantity=4,net="2"))
