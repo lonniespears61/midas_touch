@@ -1,5 +1,18 @@
 # Midas development efficiency rules
 
+## Governing objective — profit from data-driven predictions and learning
+
+**Owner direction December 27, 2026: Generate profit through predictions derived from our actual data, continuously improving those predictions by learning from outcomes.**
+
+This objective governs every worker, assignment, research effort, code change, handoff and acceptance decision. Decide → Trade → Learn is the business process; collection, infrastructure, testing and reporting are supporting means, not independent objectives.
+
+Before starting any task, establish (1) how it directly improves evidence-based predictions, executes trading decisions, learns from outcomes, or provides mandatory safety protection; (2) what measurable result advances net profitability or establishes an essential prerequisite; and (3) why it is necessary now. If the task cannot meet this test, defer it and prioritize a qualifying assignment. Do not invent a new approval checkpoint: apply this test within existing authorized scope.
+
+Use already collected data and recover prior analytical findings before adding infrastructure, purchasing data or choosing strategies. Derive initial trading hypotheses from actual evidence, not available code, synthetic examples or conventional wisdom. Select the best supported minimally learnable rule, execute only after existing paper release and safety requirements are met, compare actual outcomes including abstentions and losses, and improve the next decision. Do not require perfection before an authorized paper experiment or mistake a passing regression, larger dataset, active service, or forecast accuracy alone for demonstrated net profit.
+
+Every handoff and completion report must state the result toward this objective, remaining evidence gap and next directly useful action. Preserve all existing risk, authorization, no-forced-trade, stock-holding and no-overnight/exercise-options restrictions, retention rules, trading suspension and spending limits. Nothing here grants order or restart authority.
+
+
 These instructions supplement existing approved project rules, including docs/MIDAS_BEHAVIOR_RULES.md and docs/INVESTMENT_RULES.md. They do not authorize changes to trading policy, spending, or safety requirements. Resolve conflicts in favor of existing approved safety rules.
 
 1. Read the assigned entry in [OpenIssues.md](OpenIssues.md), relevant plan requirements, repository/local status and overlapping open pull requests before beginning. Do not inventory unrelated work.
