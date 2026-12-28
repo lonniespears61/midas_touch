@@ -395,6 +395,58 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
         return finish("incomplete_or_inconsistent_evidence",review=held is None or bool(held))
 
 
+
+def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
+                          costs,max_gap,exit_cutoff,context):
+    """Route a fresh learner observation into Joe; do not select on outcomes.
+
+    Context is a trusted, read-only adapter's independently verified position,
+    selected frozen rule and entry/overnight/admission evidence. Forecasts
+    must come from the current learning tick, never from the context adapter.
+    Exact profile and reference matching prevents using an attractive but
+    inapplicable forecast, or a stale checkpoint from a previous observation.
+    """
+    def unavailable(reason):
+        return dict(status=reason,reference_id=reference.evidence_id,
+                    review_required=True,decision=None,
+                    actual_fills=False,order_authorized=False)
+    if not isinstance(reference,VerifiedQuote):
+        raise ValueError("Expected verified current observation")
+    if context is None:
+        return unavailable("decision_context_missing")
+    if (not isinstance(context,dict)
+            or not {"trade_type","position","rule"}<=context.keys()
+            or context.keys()-{"trade_type","position","rule","entry_budget",
+                               "admission","overnight_authorization_id"}
+            or context["trade_type"] not in TYPES):
+        return unavailable("decision_context_invalid")
+    rule=context["rule"]
+    profile=rule.get("profile") if isinstance(rule,dict) else None
+    matching={}
+    if isinstance(profile,dict):
+        for f in forecasts:
+            if (isinstance(f,dict) and f.get("profile")==profile
+                    and f.get("reference")==reference.record()
+                    and isinstance(f.get("forecast_id"),str) and f["forecast_id"]):
+                fid=f["forecast_id"]
+                if fid in matching and matching[fid]!=f:
+                    return unavailable("conflicting_forecast_identity")
+                matching[fid]=f
+    # Never choose by the size or sign of the predicted return. Ambiguous
+    # profile matches receive no forecast, but still evaluate required exits.
+    chosen=next(iter(matching.values())) if len(matching)==1 else None
+    d=decide(context["trade_type"],[reference],as_of=as_of,provenance=provenance,
+             scope_id=scope_id,costs=costs,max_gap=max_gap,exit_cutoff=exit_cutoff,
+             position=context["position"],rule=rule,forecast=chosen,
+             entry_budget=context.get("entry_budget"),admission=context.get("admission"),
+             overnight_authorization_id=context.get("overnight_authorization_id"))
+    return dict(status=("ambiguous_forecast" if len(matching)>1 else
+                        "decision_recorded" if chosen is not None else "no_matching_forecast"),
+                reference_id=reference.evidence_id,matching_forecasts=len(matching),
+                review_required=d["review_required"] or len(matching)>1,decision=d,
+                actual_fills=False,order_authorized=False)
+
+
 def choose_entry(decisions):
     """One eligible candidate is an experimental baseline, not proven best.
 
