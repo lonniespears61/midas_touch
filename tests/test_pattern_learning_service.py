@@ -95,6 +95,14 @@ class ServiceTests(unittest.TestCase):
         result=service.tick()
         self.assertEqual(self.ledger.db.execute("SELECT status FROM pattern_episodes").fetchone()[0],"resolved")
         self.assertEqual(self.ledger.db.execute("SELECT count(*) FROM pattern_grades").fetchone()[0],2)
+        feedback=result["ben_feedback"]
+        self.assertEqual(len(feedback["rows"]),2)
+        entry=next(r for r in feedback["rows"] if r["forecast"]["profile"]["stage"]=="entry")
+        self.assertEqual(entry["opportunity"],"unlinked_prediction")
+        self.assertEqual(entry["grade"]["net"],"12.00")
+        self.assertFalse(entry["actual_fills"])
+        self.now=T+245*S
+        self.assertEqual(service.tick()["ben_feedback"]["rows"],[])
         self.assertFalse(result["order_authorized"])
 
     def test_contextual_exit_manifest_for_price_or_context_entry(self):
