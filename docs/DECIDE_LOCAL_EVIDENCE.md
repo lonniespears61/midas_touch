@@ -28,40 +28,44 @@ Field rejections overlap: {"invalid_displayed_size": 58111, "invalid_quote_sides
 ## Precise dependencies and correction handoff
 
 - SPY options: independently verified displayed-size units, explicit versioned trade costs and broker exit cutoff, compatible current instrument/quantity-specific net-profit forecast with reliability, frozen rule and separate chronological evaluation scope. Webull reference https://developer.webull.com/apis/docs/reference/option-snapshot/ identifies best bid/ask but the retrieved response description does not establish size units; do not infer from futures documentation.
-- Existing trade_opportunity_bridge._integer rejects provider multiplier string `100.0000000000`, although it is an exact integer. Audit recognizes that representation for FIELD SCREENING ONLY. ChatGPT-owned adapter needs a narrow integral-decimal correction with fractional/nonfinite rejection before eligible option replay. No raw source metadata was rewritten.
+- Existing trade_opportunity_bridge._integer rejects provider multiplier string `100.0000000000`, although it is an exact integer. Audit recognizes that representation for FIELD SCREENING ONLY. Resolved in merged PR #97: exact integral decimals accepted; fractional/nonfinite values rejected. Remaining scope verification is independent of this code fix. No raw source metadata was rewritten.
 - FMP: no individual-stock snapshots in this run and no dated public-float/previous-close admission evidence. Earlier historical scanner is not current FMP eligibility.
 - Multi-day stocks: no eligible stock quote path or admitted listing/corporate-action continuity in this run; specific overnight authority is still unresolved. Do not infer from SPY OHLCV.
 - Net: no reconciled current cost model or operating allocation. Historical $20.59/month estimate is not a current verified invoice. No fabricated dollars or probabilities.
 
-## All 26 DECIDE lessons — actual replay acceptance
+## All 26 DECIDE lessons — actual acceptance matrix
 
-| Lesson | Evidence / remaining requirement |
-|---|---|
-| 1 | BUY/HOLD/SELL/add/reduce alternatives unexercised; audit abstains. |
-| 2 | Replacement probability and complete cost/risk sequence unavailable. |
-| 3 | Existing probability-first selector recovered; compatible actual probabilities missing. |
-| 4 | No threshold invented; reliability-aware forecast still needed. |
-| 5 | Evidence-based duration tie-break remains unverified. |
-| 6 | No forced trades for the $10 target. |
-| 7 | Existing daily loss arithmetic reused; no profit-funded limit increase. |
-| 8 | No quantity extrapolation; learned supported quantity missing. |
-| 9 | Allocation and successive opportunity reevaluation await compatible forecasts. |
-| 10 | Current relevant news/rumor context is not independently matched to these quote decisions. |
-| 11 | Underlying directional forecasts were not substituted for instrument net profit. |
-| 12 | No simulated holdings; incremental hold-versus-sell comparison untested. |
-| 13 | No purchase-cost anchoring introduced; held-position replay pending. |
-| 14 | Quality gaps and unknown reliability explicit; no invented confidence. |
-| 15 | Historical frequency was not relabeled current probability. |
-| 16 | No pending orders created; changed confirmed order state untested. |
-| 17 | Entry timing and subsequent executable exit evidence pending. |
-| 18 | Expiry identities screened; independently verified broker cutoff missing. |
-| 19 | Every inspected snapshot has a preserved abstention; missed-profit outcomes unresolved. |
-| 20 | Timestamped snapshots screened chronologically; continuous eligible opportunity comparison pending. |
-| 21 | No modeled fill occurred; post-fill state reevaluation untested. |
-| 22 | Planned $500 bank and existing Warren limits reused. |
-| 23 | Growth arithmetic retained but not exercised because no fills. |
-| 24 | Declining-bank arithmetic retained but not exercised because no fills. |
-| 25 | Three-type shared-bank acceptance pending; stock quote/admission evidence absent. |
-| 26 | Replay cash explicit; no actual balance, unsettled funds or commitments inferred. |
+Updated after PRs #97–99. GREEN requires actual acceptance of the full requirement, not merely corresponding code or a zero-trade audit. None is fully exercised by the abstention-only audit; RED does not mean the listed implementation is absent. Existing no-order and no-invented-data restrictions were preserved.
 
-Next: resolve the narrow quote adapter correction and independently verified scope/cost/cutoff inputs, then connect existing discovery and frozen current forecasts to offline Joe replay. Do not activate TRADE or LEARN. Until then a full profit-policy result is blocked; these zero-trade figures must not be presented as completed DECIDE.
+| Lesson | Actual acceptance | Existing implementation | Actual evidence / remaining dependency |
+|---|---|---|---|
+| 1 | RED | initial_decisions; independent holding forecasts; partial-lot context | NO TRADE audited; BUY/HOLD/SELL/ADD/REDUCE action-specific profit forecasts unexercised. |
+| 2 | RED | Entry ranking and confirmed-state contexts | Full replacement sequence with strictly greater probability, costs and risk not evaluated. |
+| 3 | RED | PR #95 probability-first entry_selection | No comparable actual net-profit forecasts to rank. |
+| 4 | RED | PatternProfitLearning and conditional evidence | No fixed threshold invented; acceptable probability/reliability not empirically established. |
+| 5 | RED | PR #98 observed expected holding duration tie-break | Code merged; no actual equal-probability/net eligible comparison. |
+| 6 | RED | Warren/Joe target-independent gates | No forced trade in audit; target-above-profit behavior unexercised. |
+| 7 | RED | Existing daily-loss/commitment calculation | Fresh-bank lower-bound screening only; accumulated-profit path unexercised. |
+| 8 | RED | Exact quantity_costs forecasts and routing | No learned actual optimal size; no automatic scaling used. |
+| 9 | RED | Shared entry selector and next-entry comparison | No eligible allocation followed by reevaluation. |
+| 10 | RED | Cronkite context adapter, versioned credibility and matched profiles | Actual news ingestion verified; relevant net-profit impact and quote/context scope incomplete. |
+| 11 | RED | Exact-instrument quote-profit/pattern learning | Local forecasts predict SPY direction only; no substitution for profit made. |
+| 12 | RED | Independent holding-benefit forecasts | No actual incremental hold-versus-sell profit comparison. |
+| 13 | RED | Current-bid holding route without purchase-cost anchoring | Real held-state/action-specific forecast absent. |
+| 14 | RED | Data/time/identity guards, profile support and diagnostics | Real gaps recorded; calibrated current net-profit reliability unavailable. |
+| 15 | RED | Immutable current forecast matching | Earlier descriptive frequencies not relabeled current profit probabilities. |
+| 16 | RED | Confirmed-state and consumed-trigger guards | Pending-order changes and action forecasts not exercised; no broker orders authorized. |
+| 17 | RED | Entry/exit pattern discovery | Eligible price/timing path, costs and distinct subsequent fill evidence missing. |
+| 18 | RED | Session calendar, exact expiry and cutoff checks | Stored contract expiry verified at field level; broker closing cutoff and holding scope missing. |
+| 19 | RED | Original Ben review plus proposed PR #100 lineage | Actual directional successes/failures/warm-up grades exported; profit selected/rejected/missed lineage absent. |
+| 20 | RED | Same-quote material-context reevaluation | Continuous actual profit-ranked opportunities not demonstrated. |
+| 21 | RED | Confirmed single/partial trade state and fresh-state reevaluation | No modeled transaction occurred; subsequent-state decision not exercised. |
+| 22 | RED | Warren exposure, commitments and available-funds checks | Approved simulated $500 used; fee-inclusive actual eligible trade absent. |
+| 23 | RED | Current-equity percentage arithmetic | No modeled bank-growth sequence. No new formula invented. |
+| 24 | RED | Current-equity loss/exposure arithmetic | No modeled shrinking-bank sequence. |
+| 25 | RED | Shared selector, three trade-type routes and risk context | No eligible FMP/multi-day stock quote/admission dataset; shared-bank multi-type replay pending. |
+| 26 | RED | Verified decision-context funds and confirmed trade state | Replay cash explicit; actual settled/unsettled/committed amounts not inferred. |
+
+Actual audit daily trading return is 0% with unchanged $500 simulated cash because nothing was bought or sold. Daily true-net return is UNKNOWN, not 0%, while operating allocation is unreconciled. No actual broker balance or fill is asserted.
+
+[Recovered research, data boundaries, actual prospective feedback and dependencies](DECIDE_RESEARCH_RECOVERY.md) includes negative findings and exact local artifact locations. Next: independently verify quote units, cost/cutoff scope and stock admission; use existing discovery and current forecasts for full offline replay. Keep evaluation reserve sealed until candidate rules and evaluation protocol are frozen. Do not activate trading or duplicate learning.
