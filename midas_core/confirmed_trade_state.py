@@ -142,11 +142,12 @@ class ConfirmedTradeStateReader:
             raise ValueError("Quote predates confirmed trade")
         profile=dict(version=VERSION,phase="held_after_buy" if entry else
                      "flat_after_sell" if prior else "flat_no_history",
-                     prior_realized="unknown" if prior else "not_applicable")
+                     prior_realized="unknown" if (not entry and prior) or (entry and len(fills)>=3) else "not_applicable")
         net=None
-        if prior and prior["action"]=="SELL":
-            buy=fills[-2]
-            gross=(Decimal(prior["price"])-Decimal(buy["price"]))*prior["quantity"]*reference.contract.multiplier
+        closed=fills[-2] if entry and len(fills)>=3 else prior if not entry else None
+        if closed and closed["action"]=="SELL":
+            buy=fills[-3] if entry else fills[-2]
+            gross=(Decimal(closed["price"])-Decimal(buy["price"]))*closed["quantity"]*reference.contract.multiplier
             profile["prior_gross"]=_sign(gross)
             # Explicit separately reconciled actual cost evidence, exact
             # round-trip IDs and snapshot. Broker fee-field semantics are
@@ -155,7 +156,8 @@ class ConfirmedTradeStateReader:
                 if (closed_costs["snapshot_id"]!=snapshot_id(snapshot)
                         or closed_costs["verified"] is not True
                         or closed_costs["buy_order_id"]!=buy["order_id"]
-                        or closed_costs["sell_order_id"]!=prior["order_id"]
+                        or closed_costs["sell_order_id"]!=closed["order_id"]
+                        or not _time(closed["confirmed_at"])<=fresh(closed_costs["observed_at"],now)<=observed
                         or not closed_costs["evidence_id"]):
                     raise ValueError("Closed cost evidence mismatch")
                 cost=_amount(closed_costs["actual_total_cost"])
@@ -170,6 +172,7 @@ class ConfirmedTradeStateReader:
                     observed_at=_iso(now),quantity=held,last_fill=prior,
                     consumed_prediction_ids=sorted(consumed),
                     prior_realized_net=None if net is None else str(net),
+                    elapsed_since_fill_seconds=(now-_time(prior["filled_at"])).total_seconds() if prior else None,
                     evidence_id=_id([self.account_key,snapshot_id(snapshot),fills,closed_costs]),
                     actual_fill_evidence=True,order_authorized=False)
 
