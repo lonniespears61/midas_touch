@@ -230,6 +230,8 @@ class ConfirmedTradeStateReader:
                 or len(proof["executions"])>MAX_EXECUTIONS):
             raise ValueError("Verified complete execution allocation required")
         proof_at=_time(proof["observed_at"])
+        # Bound the total allocation work, not just individual rows.
+        allocation_count=0
         by_order={o["order_id"]:o for o in orders}
         totals={k:[0,Decimal(0),None] for k in by_order}
         ids=set()
@@ -264,7 +266,10 @@ class ConfirmedTradeStateReader:
                 raise ValueError("Execution exceeds confirmed fill")
             alloc=x["allocations"]
             cost=x["allocated_cost"]
-            if not isinstance(alloc,list) or len(alloc)>MAX_EXECUTIONS:
+            if not isinstance(alloc,list):
+                raise ValueError("Explicit bounded lot allocation required")
+            allocation_count+=len(alloc)
+            if allocation_count>MAX_EXECUTIONS:
                 raise ValueError("Explicit bounded lot allocation required")
             if order["action"]=="BUY":
                 if alloc or cost is not None:
@@ -304,7 +309,9 @@ class ConfirmedTradeStateReader:
                                allocations=alloc,allocated_cost=cost)
             executions.append(dict(x,action=order["action"],decision_id=order["decision_id"],
                          prediction_ids=order["prediction_ids"],confirmed_at=order["confirmed_at"],
-                         order_evidence_id=order["evidence_id"],price=str(price),filled_at=_iso(when)))
+                         order_evidence_id=order["evidence_id"],price=str(price),filled_at=_iso(when),
+                         order_filled_quantity=order["quantity"],requested_quantity=order["requested_quantity"],
+                         terminal_status=order["terminal_status"]))
         for oid,order in by_order.items():
             qty,value,last=totals[oid]
             if (qty!=order["quantity"] or value!=Decimal(order["price"])*qty
@@ -319,6 +326,8 @@ class ConfirmedTradeStateReader:
                          if held else "flat_after_sell" if prior else "flat_no_history",
                      prior_realized="unknown" if last_sale else "not_applicable",
                      lot_count="multiple" if len(remaining)>1 else "single" if remaining else "none")
+        if prior:
+            profile["last_order_fill"]="partial" if prior["order_filled_quantity"]<prior["requested_quantity"] else "full"
         if last_sale:
             profile["prior_gross"]=_sign(last_gross)
             if last_net is not None:
@@ -330,6 +339,7 @@ class ConfirmedTradeStateReader:
                     instrument=reference.contract.instrument,snapshot_id=sid,observed_at=_iso(now),
                     quantity=held,last_fill=prior,remaining_lots=remaining,
                     remaining_gross_basis=str(gross_basis),last_sale=last_sale,
+                    realized_basis="last_sale_execution",
                     consumed_prediction_ids=sorted(consumed),prior_realized_net=None if last_net is None else str(last_net),
                     elapsed_since_fill_seconds=(now-last_time).total_seconds() if prior else None,
                     evidence_id=_id([self.account_key,sid,orders,stock_history,proof]),
