@@ -208,3 +208,49 @@ class ConfirmedTradeStateTests(unittest.TestCase):
         self.now=T+126*S
         with self.assertRaises(ValueError):
             self.state(q,0)
+
+    def test_existing_cycle_reevaluates_confirmed_fill_without_new_capture(self):
+        import test_trade_opportunity_bridge as fixtures
+        from midas_core.pattern_learning_cycle import PatternLearningCycle
+        source=fixtures.SnapshotBridgeTests()
+        source.setUp()
+        self.addCleanup(source.doCleanups)
+        scope=source.scope(O)
+        cycle=PatternLearningCycle(self.ledger,source.path,scope,
+                    session_kind="regular",start=T,exit_cutoff=T+3600*S,
+                    patterns=[P],costs=C,max_gap=timedelta(minutes=5),
+                    window_sessions=5,min_support=1)
+        for minute,bid,ask in [(0,".10",".11"),(1,".08",".09"),(2,".10",".11")]:
+            source.capture(minute,bid,ask,scope=scope)
+        quantity=0
+        def context(q,now):
+            state=self.reader(q,self.snapshot(quantity),now)
+            return dict(trade_type="spy_0dte",rule=None,trade_state=state,
+                        position=dict(paper_only=True,provenance="synthetic",
+                            instrument=O.instrument,review_id=state["snapshot_id"],
+                            coverage_verified=True,observed_at=_iso(now),
+                            quantity=quantity,available_quantity=quantity))
+        self.now=T+122*S
+        initial=cycle.tick(decision_context=context)
+        self.assertEqual(initial["processed"],3)
+        ident=self.ledger.db.execute("SELECT id FROM pattern_episodes").fetchone()[0]
+        original=cycle.book.report(ident)
+        forecast=original["forecasts"][0]["forecast"]
+        self.assertEqual(forecast["profile"]["trade_state"]["phase"],"flat_no_history")
+        self.fill("buy","BUY",123,".11",prediction_ids=[forecast["forecast_id"]])
+        quantity=1
+        self.now=T+124*S
+        r=cycle.tick(decision_context=context)
+        self.assertEqual(r["processed"],0)
+        self.assertEqual(len(r["reevaluations"]),1)
+        self.assertEqual(r["forecast_statuses"]["hold_comparison"],1)
+        report=cycle.book.report(ident)
+        holds=[x["forecast"] for x in report["forecasts"] if x["forecast"]["profile"]["stage"]=="hold"]
+        self.assertEqual(len(holds),1)
+        self.assertEqual(holds[0]["profile"]["trade_state"]["phase"],"held_after_buy")
+        self.assertEqual(holds[0]["reference"],forecast["reference"])
+        self.assertEqual(report["episode"]["observations"],0)
+        self.assertFalse(r["decisions"][0]["order_authorized"])
+        self.now=T+125*S
+        self.assertEqual(cycle.tick(decision_context=context)["decisions"],[])
+        self.assertEqual(self.ledger.db.execute("SELECT count(*) FROM pattern_cycle_dispositions").fetchone()[0],3)
