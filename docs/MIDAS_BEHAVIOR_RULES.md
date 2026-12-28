@@ -11,6 +11,10 @@ These rules govern how Midas handles information, authority, orders and records.
 | Position monitoring | Joe must review open positions at least every five minutes. Confirm a close from fills and the remaining position. Escalate an unfilled or failed close to Lonnie through News Boy. | The scheduled monitor reads the account every five minutes. Autonomous exit management and alert delivery are still open. |
 | Accounting and evaluation | Ben records the rule version, scores forecasts separately from trades, and includes fees, subscriptions and attributable Codex usage in true net. A missing bill keeps the result provisional. | Ben supports these costs. Paper experiments require separate evaluation data. [Financial baseline](FINANCIAL_PERFORMANCE_BASELINE.md) · [Evaluation record](EVALUATION_RECORD.md) |
 
+## Governing objective — learn through trading action
+
+Owner direction December 27, 2026: generate profit through predictions derived from actual data and improve those predictions through learning. Move from the best evidence-supported initial prediction to an authorized paper buy/sell experiment without unnecessary delay; evaluate realized net results, missed opportunities and decisions to abstain. Observation and prediction alone are not trading profit. Hypothetical outcomes remain separate from actual fills and costs. Preserve all existing risk, no-forced-trade and authorization rules; no new permission to place orders or restart is granted.
+
 ## Four-stage market data and learning cycle
 
 Owner approved December 7, 2026. Shared market data serves four distinct purposes:
