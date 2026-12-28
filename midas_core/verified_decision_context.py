@@ -191,7 +191,8 @@ class VerifiedDecisionContext:
             if kind=="fmp" and isinstance(evidence.get("admission"),dict):
                 ctx["admission"]=evidence["admission"]
             if not isinstance(rule,dict) or not isinstance(rule.get("profile"),dict):
-                audit["budget_status"]="selected_rule_missing"
+                if audit["budget_status"]!="selected_rule_cost_alternative_mismatch":
+                    audit["budget_status"]="selected_rule_missing"
                 return ctx
             cost=rule["profile"]["costs"]
             costs=CostEstimate(cost["version"],cost["quantity"],cost["fees"],
