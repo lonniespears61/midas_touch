@@ -86,6 +86,7 @@ class PatternProfitTests(unittest.TestCase):
         self.assertEqual(e["resolved"],2)
         self.assertEqual(Decimal(e["probabilities"]["profit"]),Decimal(".5"))
         self.assertEqual(Decimal(e["expected_net"]),2)
+        self.assertEqual(Decimal(e["expected_holding_seconds"]),122)
         self.assertFalse(third["order_authorized"])
         self.assertFalse(r2["actual_fills"])
         self.assertEqual(self.book.report(a["episode_id"]),r)
