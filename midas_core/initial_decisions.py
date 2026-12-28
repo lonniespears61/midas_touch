@@ -568,8 +568,9 @@ def choose_entry(decisions):
             and all(d.get("estimate_status")=="exploratory_not_calibrated"
                     and d.get("comparison_profile")==eligible[0].get("comparison_profile")
                     for d in eligible)):
-        ranked=sorted(eligible,key=lambda d:Decimal(d["expected_net"]),reverse=True)
-        if Decimal(ranked[0]["expected_net"])>Decimal(ranked[1]["expected_net"]):
+        rank_key=lambda d:(Decimal(d["probability_net_profit"]),Decimal(d["expected_net"]))
+        ranked=sorted(eligible,key=rank_key,reverse=True)
+        if rank_key(ranked[0])>rank_key(ranked[1]):
             return ranked[0]
     result=dict(version=VERSION,trade_type=first["trade_type"],as_of=first["as_of"],
                 provenance=first["provenance"],paper_only=True,order_authorized=False,
