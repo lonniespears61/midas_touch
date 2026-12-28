@@ -3,6 +3,10 @@ Updated: December 22, 2026
 
 **Only pending work.** This is the sole authoritative work queue. Remove verified completed items immediately after each task; retain completion evidence in commits, tests, and PR review, not here. Amend remaining scope, ownership, dependencies and next action with each handoff. GitHub numbered issues are archived reference material only, not assignments. PRs remain code-review records. Do not launch a deferred item or switch assignments without direction. Trading runtime remains suspended; no paper or live orders, restart or new spending authorized. Use the latest main, preserve local/unmerged changes and coordinate concurrent edits.
 
+## Governing objective — profit from data-driven predictions and learning
+
+Generate profit through predictions derived from our actual data, continuously improving those predictions by learning from outcomes. Owner emphasis December 27: learn to act; collection and analysis must lead to an authorized paper experiment, not indefinite observation. Evaluate actual trades and abstentions, including missed profitable opportunities, while distinguishing hypothetical outcomes from realized profit. Do not force trades or waive existing safety and release gates. Each task must directly advance this objective or remove a necessary blocker; use existing evidence first.
+
 ## Primary development priorities — Decide, Trade, Learn
 
 Owner direction December 27, 2026: prioritize building the following three capabilities, in this order. This supersedes earlier sequencing that treats supporting work as independent business objectives.
