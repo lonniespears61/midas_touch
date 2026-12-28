@@ -85,7 +85,8 @@ def review_inventory(inventory,reviews,*,now):
             for route in reviews:
                 d=route.get("decision")
                 if (not isinstance(d,dict) or d.get("position_review_id")!=sid
-                        or d.get("symbol","").replace(" ","")!=row["symbol"]
+                        or not isinstance(d.get("symbol"),str)
+                        or d["symbol"].replace(" ","")!=row["symbol"]
                         or (row["instrument"] is not None and d.get("instrument")!=row["instrument"])
                         or d.get("order_authorized") is not False
                         or not d.get("decision_id")):
@@ -94,7 +95,7 @@ def review_inventory(inventory,reviews,*,now):
                     fresh(d["as_of"],now)
                 except (KeyError,TypeError,ValueError):
                     continue
-                matches[d["decision_id"]]=d
+                matches[d["decision_id"]]=dict(d,review_required=bool(d.get("review_required") or route.get("review_required")))
         item=dict(row,status="no_current_review",decision=None)
         if row["instrument_type"]=="unknown":
             item["status"]="identity_unverified"
