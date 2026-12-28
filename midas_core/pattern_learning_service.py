@@ -11,6 +11,7 @@ from midas_core.pattern_learning_cycle import PatternLearningCycle
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
 from midas_core.trade_opportunity_bridge import SnapshotScope
 from midas_core.trade_pattern_research import Pattern
+from midas_core.pattern_profit_learning import ContextTrigger
 from midas_core.prospective_outcome_ledger import _iso,_json
 from midas_core.market_archive import cutoff
 from midas_core.equity_learning_sessions import equity_windows
@@ -60,10 +61,20 @@ def _plan(row):
                 or instrument.multiplier!=100 or instrument.underlying!="SPY"
                 or row["session_kind"]!="regular" or scope.session_policy is not None)):
         raise ValueError("Invalid verified session or cutoff")
-    if (not isinstance(row["patterns"],list) or not 1<=len(row["patterns"])<=64
-            or any(not isinstance(p,dict) or set(p)!={"entry","exit"} for p in row["patterns"])):
-        raise ValueError("Explicit bounded pattern cohort required")
-    patterns=tuple(Pattern(**p) for p in row["patterns"])
+    if (not isinstance(row["patterns"],list) or not 1<=len(row["patterns"])<=64):
+        raise ValueError("Explicit bounded candidate cohort required")
+    candidates=[]
+    for p in row["patterns"]:
+        if not isinstance(p,dict):
+            raise ValueError("Explicit candidate object required")
+        if set(p)=={"entry","exit"}:
+            candidates.append(Pattern(**p))
+        elif set(p)=={"feature_version","labels","lookback_seconds","exit"} and isinstance(p["labels"],dict):
+            candidates.append(ContextTrigger(p["feature_version"],tuple(p["labels"].items()),
+                                             p["lookback_seconds"],p["exit"]))
+        else:
+            raise ValueError("Unknown candidate definition")
+    patterns=tuple(candidates)
     if len(set(patterns))!=len(patterns):
         raise ValueError("Duplicate pattern candidate")
     if (not isinstance(row["costs"],dict) or set(row["costs"])!=
