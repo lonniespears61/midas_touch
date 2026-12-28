@@ -458,7 +458,8 @@ class PatternProfitLearning:
                 # Count one checkpoint per episode/profile, not every tick.
                 result.append(json.loads(old[0]))
                 continue
-            estimate=self._estimate(profile,episode["session"],episode["window"],episode["minimum"],now)
+            forecast_session=current_session(reference.event_at) if "continuation_scope" in episode else episode["session"]
+            estimate=self._estimate(profile,forecast_session,episode["window"],episode["minimum"],now)
             saved=dict(forecast_id=fid,episode_id=ident,profile=variant,reference=reference.record(),
                        recorded_at=_iso(now),context=context,estimate=estimate,
                        exit_now_net=None if exit_now is None else str(exit_now),
@@ -466,7 +467,7 @@ class PatternProfitLearning:
             if independent:
                 saved["net_basis"]="incremental_vs_sell_now"
             self.db.execute("INSERT INTO pattern_forecasts VALUES(?,?,?,?,?,?)",
-                            (fid,ident,profile,episode["session"],_iso(now),_json(saved)))
+                            (fid,ident,profile,forecast_session,_iso(now),_json(saved)))
             result.append(saved)
         return result
 
@@ -887,7 +888,7 @@ class PatternProfitLearning:
                     self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
             return outcomes
 
-    def close_stock_session(self,market,*,continuation,next_market,evidence_id):
+    def close_stock_session(self,market,*,continuation,next_market,evidence_id,continuity_id):
         """Preserve only eligible research episodes at a verified session edge.
 
         The manifest supplies the next exact market; the calendar verifies
@@ -924,6 +925,7 @@ class PatternProfitLearning:
                     # of the next opening quote. No overnight quote invented.
                     ep["awaiting_market"]=next_market
                     ep["close_coverage_id"]=evidence_id
+                    ep["continuity_id"]=continuity_id
                     self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
                     result["carried"]+=1
                 else:
@@ -932,7 +934,7 @@ class PatternProfitLearning:
                     result["unresolved"]+=1
             return result
 
-    def resume_stock_session(self,q,*,continuation,evidence_id):
+    def resume_stock_session(self,q,*,continuation,evidence_id,continuity_id,exit_context=None):
         """Join only the first observed quote of a matching next session.
 
         Cross-session price differences affect net value and carry; they
@@ -951,6 +953,7 @@ class PatternProfitLearning:
             for ident,encoded in rows:
                 ep=json.loads(encoded)
                 if (continuation is None or q.instrument_type!="stock" or q.session_kind!="regular"
+                        or ep.get("continuity_id")!=continuity_id
                         or ep.get("continuation_scope")!=continuation["scope"]
                         or ep["carry_per_session"]!=continuation["carry_per_session"]
                         or ep["max_sessions"]!=continuation["max_sessions"]
@@ -971,6 +974,31 @@ class PatternProfitLearning:
                 ep["cutoff"]=_iso(q.session_end)
                 ep["observations"]+=1
                 self.db.execute("UPDATE pattern_episodes SET market=?,payload=? WHERE id=?", (market,_json(ep),ident))
+                # Context can terminate at the opening quote without a
+                # price movement. Apply the same causal evidence rules.
+                if "exit_trigger" in ep:
+                    cfg=ep["exit_trigger"]
+                    trigger=ContextExit(cfg["feature_version"],tuple(cfg["labels"].items()),cfg["lookback_seconds"])
+                    assessment=None
+                    try:
+                        inputs=exit_context(q,trigger) if exit_context else None
+                        if inputs is not None:
+                            assessment=self.evaluate_context_exit(q,trigger,**inputs)
+                    except (ValueError,TypeError,KeyError):
+                        pass
+                    if assessment is not None:
+                        ep["last_exit_assessment"]=assessment
+                    if assessment is None or assessment["status"]=="unknown":
+                        self._finish(ident,ep,now,"unresolved","context_exit_unknown")
+                        result.append(dict(episode_id=ident,status="unresolved",reason="context_exit_unknown"))
+                        continue
+                    if assessment["status"]=="matched":
+                        status="resolved" if q.bid_size>=ep["costs"]["quantity"] else "unresolved"
+                        reason="first_contextual_exit" if status=="resolved" else "insufficient_exit_size"
+                        self._finish(ident,ep,now,status,reason,q)
+                        result.append(dict(episode_id=ident,status=status,reason=reason))
+                        continue
+                    self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
                 result.append(dict(episode_id=ident,status="open",reason="verified_session_continuation"))
             return result
 
