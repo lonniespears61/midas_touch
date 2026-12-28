@@ -12,7 +12,7 @@ from midas_core.entry_selection import compare_entry_alternatives,MAX_ALTERNATIV
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
 from midas_core.trade_opportunity_bridge import SnapshotScope
 from midas_core.trade_pattern_research import Pattern
-from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern
+from midas_core.pattern_profit_learning import ContextTrigger,ContextExit,ContextExitPattern,MAX_PROFILES
 from midas_core.prospective_outcome_ledger import _iso,_json
 from midas_core.market_archive import cutoff
 from midas_core.equity_learning_sessions import equity_windows
@@ -95,6 +95,8 @@ def _plan(row):
             or any(not isinstance(c,dict) or set(c)!=set(row["costs"]) for c in extra)):
         raise ValueError("Explicit bounded extra quantity costs required")
     quantity_costs=tuple(CostEstimate(**c) for c in extra)
+    if len(patterns)*(1+len(quantity_costs))>MAX_PROFILES:
+        raise ValueError("Quantity/pattern cohort exceeds existing episode bound")
     if len({c.quantity for c in (costs,*quantity_costs)})!=1+len(quantity_costs):
         raise ValueError("Duplicate quantity alternative")
     gap,window,minimum=(row[k] for k in ("max_gap_seconds","window_sessions","min_support"))
