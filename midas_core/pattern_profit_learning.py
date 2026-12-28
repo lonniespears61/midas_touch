@@ -93,6 +93,51 @@ class Conditions:
 
 
 @dataclass(frozen=True)
+class ContextExit:
+    """Independently verified contextual terminal condition, not a price gate."""
+    feature_version:str
+    labels:tuple
+    lookback_seconds:int
+
+    def __post_init__(self):
+        if (not _label(self.feature_version)
+                or not isinstance(self.labels,tuple) or not 1<=len(self.labels)<=16
+                or any(not isinstance(p,tuple) or len(p)!=2
+                       or not all(_label(v) for v in p)
+                       or v_is_unknown(p[1]) for p in self.labels)
+                or len({k for k,v in self.labels})!=len(self.labels)
+                or not {"news","rumor"}&{k for k,v in self.labels}
+                or type(self.lookback_seconds) is not int
+                or not 1<=self.lookback_seconds<=86400):
+            raise ValueError("Explicit contextual exit and bounded lookback required")
+        object.__setattr__(self,"labels",tuple(sorted(self.labels)))
+
+    def record(self):
+        return dict(feature_version=self.feature_version,labels=dict(self.labels),
+                    lookback_seconds=self.lookback_seconds)
+
+
+def v_is_unknown(value):
+    return value in ("unknown","covered_no_event","none")
+
+
+@dataclass(frozen=True)
+class ContextExitPattern:
+    """Observed price entry with an independently contextual exit."""
+    entry:str
+    exit:ContextExit
+
+    def __post_init__(self):
+        if not isinstance(self.exit,ContextExit):
+            raise ValueError("Explicit contextual exit required")
+        Pattern(self.entry,"U")
+
+    @property
+    def name(self):
+        return self.entry+"/context:"+_id(self.exit.record())
+
+
+@dataclass(frozen=True)
 class ContextTrigger:
     """A declared research candidate with a contextual entry, not a price gate.
 
@@ -104,7 +149,7 @@ class ContextTrigger:
     feature_version:str
     labels:tuple
     lookback_seconds:int
-    exit:str
+    exit:str|ContextExit
 
     def __post_init__(self):
         if (not _label(self.feature_version)
@@ -118,16 +163,18 @@ class ContextTrigger:
                 or type(self.lookback_seconds) is not int
                 or not 1<=self.lookback_seconds<=86400):
             raise ValueError("Explicit news or rumor trigger and bounded lookback required")
-        Pattern("U",self.exit)  # validate only the proposed exit sequence
+        if not isinstance(self.exit,ContextExit):
+            Pattern("U",self.exit)  # validate only the proposed exit sequence
         object.__setattr__(self,"labels",tuple(sorted(self.labels)))
 
     def record(self):
         return dict(feature_version=self.feature_version,labels=dict(self.labels),
-                    lookback_seconds=self.lookback_seconds,exit=self.exit)
+                    lookback_seconds=self.lookback_seconds,
+                    exit=self.exit.record() if isinstance(self.exit,ContextExit) else self.exit)
 
     @property
     def name(self):
-        return "context:"+_id(self.record())+"/"+self.exit
+        return "context:"+_id(self.record())+"/"+("context" if isinstance(self.exit,ContextExit) else self.exit)
 
 
 class PatternProfitLearning:
@@ -290,6 +337,8 @@ class PatternProfitLearning:
                   stage=stage,market=dict(version=feature["version"],labels=feature["labels"]))
         if "entry_trigger" in episode:
             base["entry_trigger"]=episode["entry_trigger"]
+        if "exit_trigger" in episode:
+            base["exit_trigger"]=episode["exit_trigger"]
         exit_now=None
         if stage=="hold":
             exit_now=_net(episode,reference.bid)
@@ -338,7 +387,7 @@ class PatternProfitLearning:
         exact instrument/session/entry-exit candidate.
         """
         contextual=isinstance(pattern,ContextTrigger)
-        if (not isinstance(pattern,(Pattern,ContextTrigger)) or not isinstance(costs,CostEstimate)
+        if (not isinstance(pattern,(Pattern,ContextTrigger,ContextExitPattern)) or not isinstance(costs,CostEstimate)
                 or not isinstance(history,(list,tuple))
                 or len(history)!=(1 if contextual else len(pattern.entry)+1)
                 or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
@@ -405,12 +454,14 @@ class PatternProfitLearning:
                     old_ids=json.loads(encoded).get("trigger_news_ids",[])
                     if set(old_ids)&set(event["event_ids"]):
                         return dict(status="context_trigger_already_sampled",order_authorized=False)
-            episode=dict(pattern=pattern.name,exit_pattern=pattern.exit,entry=q.record(),
+            episode=dict(pattern=pattern.name,exit_pattern=None if isinstance(pattern.exit,ContextExit) else pattern.exit,entry=q.record(),
                          entry_history=[x.record() for x in history],last=q.record(),progress="",
                          session=current_session(q.event_at),factor=q.contract.multiplier*costs.quantity,
                          cutoff=_iso(cutoff_at),cutoff_offset_seconds=(q.session_end-cutoff_at).total_seconds(),
                          gap_seconds=max_gap.total_seconds(),costs=costs.record(),window=window_sessions,
                          minimum=min_support,recorded_at=_iso(now),observations=0)
+            if isinstance(pattern.exit,ContextExit):
+                episode["exit_trigger"]=pattern.exit.record()
             if contextual:
                 episode.update(entry_trigger=pattern.record(),trigger_news_ids=context["news"]["event_ids"],
                                trigger_context=context)
@@ -476,7 +527,38 @@ class PatternProfitLearning:
                        exit=exit_record,actual_fills=False,order_authorized=False)
             self.db.execute("INSERT INTO pattern_grades VALUES(?,?,?)",(fid,_iso(now),_json(grade)))
 
-    def observe(self,q):
+    def evaluate_context_exit(self,reference,trigger,*,as_of,conditions=None,news=None):
+        """Return a causal, research-only assessment bound to the exact quote.
+
+        Caller verifies the classifier labels describe the canonical relevant
+        news versions. Missing/incompatible evidence cannot count as no exit.
+        The clock is explicitly bounded by the actual decision clock.
+        """
+        self._quote(reference)
+        if not isinstance(trigger,ContextExit):
+            raise ValueError("Expected explicit contextual exit")
+        now=utc(as_of)
+        if not reference.available_at<=now<=min(self.ledger._now(),reference.event_at+FRESH):
+            raise ValueError("Context exit requires a fresh decision clock")
+        result=dict(status="unknown",reference=reference.record(),trigger=trigger.record(),
+                    evaluated_at=_iso(now),context=None,actual_fills=False,order_authorized=False)
+        if conditions is None or news is None:
+            return result
+        start=reference.event_at-timedelta(seconds=trigger.lookback_seconds)
+        context=self._context(reference,start,conditions,news,now)
+        result["context"]=context
+        feature=context["market"]
+        if (feature["version"]!=trigger.feature_version
+                or any(k not in feature["labels"] or feature["labels"][k]=="unknown"
+                       for k,v in trigger.labels)):
+            return result
+        matched=all(feature["labels"][k]==v for k,v in trigger.labels)
+        if matched and not context["news"]["event_ids"]:
+            return result  # conflicting feature and canonical event evidence
+        result["status"]="matched" if matched else "not_matched"
+        return result
+
+    def observe(self,q,*,exit_context=None):
         """Consume next verified quote, including after abstentions.
 
         Caller supplies the full ordered eligible stream; no future or
@@ -513,12 +595,37 @@ class PatternProfitLearning:
                 ep["progress"]=(ep["progress"]+movement(_prices(prev),q))[-MAX_PATTERN:]
                 ep["last"]=q.record()
                 ep["observations"]+=1
-                if ep["progress"].endswith(ep["exit_pattern"]):
+                assessment=None
+                if "exit_trigger" in ep:
+                    cfg=ep["exit_trigger"]
+                    trigger=ContextExit(cfg["feature_version"],tuple(cfg["labels"].items()),
+                                        cfg["lookback_seconds"])
+                    # A catch-up observation may grade only with context
+                    # available at receipt; never borrow a later headline.
+                    inputs=exit_context(q,trigger) if exit_context else None
+                    if inputs is not None:
+                        try:
+                            assessment=self.evaluate_context_exit(q,trigger,**inputs)
+                        except (ValueError,TypeError,KeyError):
+                            # Invalid or late evidence cannot establish the first exit.
+                            assessment=None
+                    if assessment is not None:
+                        ep["last_exit_assessment"]=assessment
+                    if assessment is None or assessment["status"]=="unknown":
+                        self._finish(ident,ep,now,"unresolved","context_exit_unknown")
+                        result.append(dict(episode_id=ident,status="unresolved",reason="context_exit_unknown"))
+                        continue
+                    exiting=assessment["status"]=="matched"
+                    terminal_reason="first_contextual_exit"
+                else:
+                    exiting=ep["progress"].endswith(ep["exit_pattern"])
+                    terminal_reason="first_exit_pattern"
+                if exiting:
                     if q.bid_size<ep["costs"]["quantity"]:
                         self._finish(ident,ep,now,"unresolved","insufficient_exit_size",q)
                         result.append(dict(episode_id=ident,status="unresolved",reason="insufficient_exit_size"))
                     else:
-                        self._finish(ident,ep,now,"resolved","first_exit_pattern",q)
+                        self._finish(ident,ep,now,"resolved",terminal_reason,q)
                         result.append(dict(episode_id=ident,status="resolved"))
                 else:
                     self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))

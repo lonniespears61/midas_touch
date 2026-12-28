@@ -240,6 +240,117 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(r["forecast_statuses"]["context_trigger_unknown"],1)
         self.assertEqual(self.episodes(),[])
 
+    def setup_context_exit(self,*,entry="DU"):
+        from midas_core.pattern_profit_learning import ContextExit,ContextExitPattern
+        trigger=ContextExit("fixture-context.v1",(("rumor","negative"),),120)
+        candidate=ContextExitPattern(entry,trigger)
+        self.ledger.db.execute("DELETE FROM pattern_cycle_streams")
+        self.ledger.db.commit()
+        self.cycle=self.make_cycle(patterns=[candidate])
+        self.ledger.db.executescript("""CREATE TABLE news_observations(
+            id INTEGER PRIMARY KEY,story TEXT,version TEXT,seen_at TEXT,ingested_at TEXT,payload TEXT)""")
+        return candidate
+
+    def exit_event(self,sec):
+        payload=_json(dict(source="feed",clock_consistent=True,relevance_status="candidate",
+                           freshness="fresh",affected_symbols=["ABCD"],scope=[]))
+        with self.ledger.db:
+            self.ledger.db.execute("INSERT INTO news_observations VALUES(?,?,?,?,?,?)",
+                (1,"rumor-story","rumor-version",_iso(T+sec*S),_iso(T+(sec+1)*S),payload))
+
+    def exit_coverage(self,q,start,now):
+        return dict(scope="verified-news-scope",coverage_id="fixture-proof",
+                    start=start,through=q.event_at,available_at=q.available_at)
+
+    def exit_features(self,q,start,now):
+        from midas_core.pattern_profit_learning import Conditions
+        label="negative" if q.event_at>=T+180*S else "none"
+        return Conditions("fixture-context.v1",(("rumor",label),),
+                          ("fixture-classification",),q.evidence_id,q.available_at)
+
+    def test_contextual_exit_learns_first_matching_event_without_price_reversal(self):
+        candidate=self.setup_context_exit()
+        self.entry()
+        self.tick(122,news_coverage=self.exit_coverage,conditions=self.exit_features)
+        ident=self.episodes()[0]
+        r=self.cycle.book.report(ident)
+        self.assertEqual(r["episode"]["exit_trigger"],candidate.exit.record())
+        self.assertEqual(r["forecasts"][0]["forecast"]["profile"]["exit_trigger"],candidate.exit.record())
+        self.capture(150,"2.30")
+        self.tick(152,news_coverage=self.exit_coverage,conditions=self.exit_features)
+        self.exit_event(170)
+        # Rising rather than falling price; the rumor is the exit.
+        self.capture(180,"2.40")
+        self.tick(182,news_coverage=self.exit_coverage,conditions=self.exit_features)
+        report=self.cycle.book.report(ident)
+        self.assertEqual(report["status"],"resolved")
+        self.assertEqual(report["episode"]["terminal"]["reason"],"first_contextual_exit")
+        self.assertEqual(Decimal(report["episode"]["terminal"]["net"]),17)
+        self.assertEqual(report["episode"]["last_exit_assessment"]["context"]["news"]["event_ids"],[1])
+        holds=[x["grade"] for x in report["forecasts"] if x["forecast"]["profile"]["stage"]=="hold"]
+        self.assertTrue(holds)
+        self.assertTrue(all(Decimal(x["incremental_net"])==10 for x in holds))
+        self.assertFalse(report["actual_fills"])
+
+    def test_contextual_exit_unknown_or_late_is_not_a_resolved_profit(self):
+        self.setup_context_exit()
+        self.entry()
+        self.tick(122)
+        ident=self.episodes()[0]
+        self.capture(150,"2.30")
+        self.capture(180,"2.40")
+        self.exit_event(170)
+        def late(q,start,now):
+            return dict(scope="verified-news-scope",coverage_id="late-proof",start=start,
+                        through=q.event_at,available_at=T+182*S)
+        self.tick(182,news_coverage=late,conditions=self.exit_features)
+        r=self.cycle.book.report(ident)
+        self.assertEqual(r["status"],"unresolved")
+        self.assertEqual(r["episode"]["terminal"]["reason"],"context_exit_unknown")
+        self.assertTrue(all(x["grade"]["net"] is None for x in r["forecasts"]))
+
+    def test_contextual_exit_reviews_verified_holding_without_modeled_episode(self):
+        candidate=self.setup_context_exit()
+        self.exit_event(170)
+        self.capture(180,"2.40")
+        def context(q,now):
+            profile=dict(instrument=E.instrument,feed=q.feed,session_kind=q.session_kind,
+                         stage="hold",pattern=candidate.name,exit_trigger=candidate.exit.record(),
+                         costs=self.cycle.costs.record(),
+                         cutoff_offset_seconds=(q.session_end-self.cycle.exit_cutoff).total_seconds(),
+                         gap_seconds=self.cycle.max_gap.total_seconds())
+            rule=dict(rule_id="fixture-selected",evidence_id="fixture-historical",
+                      trade_type="buy_hold",instrument=E.instrument,provenance="synthetic",
+                      frozen_at=_iso(T),profile=profile)
+            return dict(trade_type="buy_hold",rule=rule,
+                        position=dict(paper_only=True,provenance="synthetic",
+                        instrument=E.instrument,review_id="fixture-held",coverage_verified=True,
+                        observed_at=_iso(now),quantity=100,available_quantity=100,
+                        hold_profile=profile,hold_profile_evidence_id="fixture-matched-holding"))
+        r=self.tick(182,news_coverage=self.exit_coverage,conditions=self.exit_features,
+                    decision_context=context)
+        self.assertEqual(self.episodes(),[])
+        d=r["decisions"][0]["decision"]
+        self.assertEqual(d["action"],"SELL")
+        self.assertEqual(d["reason"],"selected_contextual_exit_matched")
+        self.assertEqual(d["quantity"],100)
+        self.assertIsNone(d["expected_incremental_net"])
+        self.assertFalse(d["order_authorized"])
+        self.assertEqual(d["contextual_exit"]["context"]["news"]["event_ids"],[1])
+        self.capture(190,"2.41")
+        d=self.tick(192,conditions=self.exit_features,decision_context=context)["decisions"][0]["decision"]
+        self.assertEqual(d["action"],"NO TRADE")
+        self.assertTrue(d["review_required"])
+        self.capture(200,"2.42")
+        def unverified(q,now):
+            ctx=context(q,now)
+            del ctx["position"]["hold_profile_evidence_id"]
+            return ctx
+        d=self.tick(202,news_coverage=self.exit_coverage,conditions=self.exit_features,
+                    decision_context=unverified)["decisions"][0]["decision"]
+        self.assertEqual(d["action"],"NO TRADE")
+        self.assertTrue(d["review_required"])
+
     def test_catch_up_only_grades_no_retroactive_entry(self):
         self.entry()
         self.capture(181,"2.40")

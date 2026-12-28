@@ -75,6 +75,21 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.ledger.db.execute("SELECT count(*) FROM pattern_grades").fetchone()[0],2)
         self.assertFalse(result["order_authorized"])
 
+    def test_contextual_exit_manifest_for_price_or_context_entry(self):
+        from midas_core.pattern_profit_learning import ContextExit,ContextExitPattern,ContextTrigger
+        terminal=dict(feature_version="fixture-context.v1",labels={"rumor":"negative"},
+                      lookback_seconds=120)
+        entry=dict(feature_version="fixture-context.v1",labels={"news":"positive"},
+                   lookback_seconds=120,exit=terminal)
+        self.write(plans=[dict(self.plan,patterns=[dict(entry="DU",exit=terminal),entry])])
+        _,kwargs,_=next(iter(load_plans(self.manifest).values()))
+        exit_rule=ContextExit("fixture-context.v1",(("rumor","negative"),),120)
+        self.assertEqual(kwargs["patterns"],(ContextExitPattern("DU",exit_rule),
+                         ContextTrigger("fixture-context.v1",(("news","positive"),),120,exit_rule)))
+        self.write(plans=[dict(self.plan,patterns=[dict(entry="DU",exit=dict(terminal,labels={"rumor":"unknown"}))])])
+        with self.assertRaises(ValueError):
+            load_plans(self.manifest)
+
     def test_explicit_context_only_manifest_candidate(self):
         from midas_core.pattern_profit_learning import ContextTrigger
         candidate=dict(feature_version="fixture-context.v1",labels={"rumor":"positive"},
