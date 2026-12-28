@@ -618,7 +618,7 @@ class PatternProfitLearning:
             if not row or row[0]!=_market(reference) or row[1]!="open":
                 raise ValueError("Expected matching open research episode")
             ep=json.loads(row[2])
-            if (reference.record()!=ep["last"] or (ep["observations"]<1 and trade_state is None)
+            if (reference.record()!=ep["last"] or (ep["observations"]<1 and trade_state is None and ep.get("holding_basis")!="sell_now")
                     or not reference.available_at<=now<=reference.event_at+FRESH
                     or now>=_instant(ep["cutoff"])):
                 raise ValueError("Hold forecast requires latest fresh continuation")
@@ -652,6 +652,8 @@ class PatternProfitLearning:
         exit_record=exit_quote.record() if exit_quote else None
         ep["terminal"]=dict(status=status,reason=reason,exit=exit_record,
                             net=None if net is None else str(net),evaluated_at=_iso(now))
+        if ep.get("holding_basis")=="sell_now":
+            ep["terminal"]["net_basis"]="incremental_vs_initial_sell_now"
         self.db.execute("UPDATE pattern_episodes SET status=?,payload=? WHERE id=?",
                         (status,_json(ep),ident))
         for fid,encoded in self.db.execute("SELECT id,payload FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchall():
@@ -682,6 +684,7 @@ class PatternProfitLearning:
                        exit=exit_record,actual_fills=False,order_authorized=False)
             if independent:
                 grade["net_basis"]="incremental_vs_sell_now"
+                grade["holding_seconds"]=(exit_quote.available_at-_instant(f["reference"]["available_at"])).total_seconds() if valid else None
             self.db.execute("INSERT INTO pattern_grades VALUES(?,?,?)",(fid,_iso(now),_json(grade)))
 
     def evaluate_context_exit(self,reference,trigger,*,as_of,conditions=None,news=None):
