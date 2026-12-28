@@ -148,7 +148,7 @@ def load_plans(path):
     for scope,kw,end in result.values():
         if "continuation" in kw:
             bounds=equity_windows(kw["start"].astimezone(ET).date(),scope.session_policy)["regular"]
-            market=_json([scope.instrument.instrument,FEED,"regular",*map(_iso,bounds)])
+            market=_json([scope.instrument.instrument,FEED,"regular",*map(_iso,bounds[:2])])
             markets[market]=(scope,kw)
     for market,(scope,kw) in markets.items():
         successor=adjacent_market(market)
