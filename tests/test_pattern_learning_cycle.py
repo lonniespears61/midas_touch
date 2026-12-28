@@ -450,7 +450,7 @@ class CycleTests(unittest.TestCase):
         before=self.source.read_bytes()
         self.now=T+timedelta(days=190)
         r=self.cycle.prune()
-        self.assertEqual(r,dict(dispositions=3,streams=1,episodes=1))
+        self.assertEqual(r,dict(dispositions=3,reevaluations=0,streams=1,episodes=1))
         self.assertEqual(self.source.read_bytes(),before)
 
 
