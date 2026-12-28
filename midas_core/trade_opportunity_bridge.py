@@ -82,6 +82,19 @@ def _integer(value):
     raise Ineligible("unknown_quantity_or_multiplier")
 
 
+def _multiplier(value):
+    # Webull emits exact integral multipliers as decimal strings. Keep
+    # displayed-size parsing strict; this exception is for metadata only.
+    if type(value) is int:
+        return value
+    if (isinstance(value, str) and value.isascii() and len(value) <= 64
+            and value.split(".")[0].isdigit()
+            and (value.count(".") == 0 or (value.count(".") == 1
+                 and value.split(".")[1] and set(value.split(".")[1]) == {"0"}))):
+        return int(value.split(".")[0])
+    raise Ineligible("unknown_quantity_or_multiplier")
+
+
 def _event(value):
     # Existing quote_status verifies epoch milliseconds, not bar timestamps,
     # last-trade times, receipt times or a guessed seconds-to-ms conversion.
@@ -124,7 +137,7 @@ def _normalize(scope, received, status, raw, now):
                     str(contract.get("option_type","")).lower() not in
                         (instrument.right,instrument.right[0]) or
                     Decimal(str(contract.get("strike_price")))!=Decimal(instrument.strike) or
-                    _integer(contract.get("multiplier"))!=instrument.multiplier or
+                    _multiplier(contract.get("multiplier"))!=instrument.multiplier or
                     _identifier(contract.get("instrument_id"))!=scope.provider_instrument_id):
                 raise Ineligible("contract_metadata_mismatch")
             if data.get("instrument_id") is not None and _identifier(data["instrument_id"])!=scope.provider_instrument_id:
