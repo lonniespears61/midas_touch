@@ -62,6 +62,34 @@ def _distribution(values):
                 expected_net=str(total/n) if n else None)
 
 
+def canonical_news_observations(db,reference,start,through,as_of,*,require_ingested=False):
+    """Shared relevant, canonical point-in-time Cronkite cohort.
+
+    An adapter requiring recorded-journal completeness must not silently
+    exclude a relevant row whose actual ingestion was after its decision.
+    """
+    instrument=getattr(reference.contract,"underlying",reference.contract.provider_id)
+    rows=db.execute("""SELECT id,version,payload,ingested_at,story,seen_at FROM news_observations
+        WHERE seen_at>? AND seen_at<=? ORDER BY id LIMIT ?""",
+        (_iso(start),_iso(through),MAX_SAMPLES+1)).fetchall()
+    if len(rows)>MAX_SAMPLES:
+        raise ValueError("Unbounded news context")
+    versions={}
+    for ident,version,encoded,ingested,story,seen in rows:
+        item=json.loads(encoded)
+        if (item.get("source")!="manual" and item.get("clock_consistent") is True
+                and item.get("relevance_status")=="candidate" and item.get("freshness")=="fresh"
+                and (instrument in item.get("affected_symbols",[]) or
+                     instrument=="SPY" and instrument in item.get("scope",[]))):
+            if _instant(ingested)>as_of:
+                if require_ingested:
+                    raise ValueError("Relevant news not ingested at the decision clock")
+                continue
+            versions.setdefault(version,dict(id=ident,version=version,payload=item,
+                                             ingested_at=ingested,story=story,seen_at=seen))
+    return list(versions.values())
+
+
 @dataclass(frozen=True)
 class Conditions:
     """Verified point-in-time market feature state, not unverified weights.
@@ -258,20 +286,8 @@ class PatternProfitLearning:
             raise ValueError("News coverage incomplete or not yet available")
         if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_observations'").fetchone():
             raise ValueError("No ingested Cronkite evidence")
-        instrument=getattr(reference.contract,"underlying",reference.contract.provider_id)
-        rows=self.db.execute("""SELECT id,version,payload FROM news_observations
-            WHERE seen_at>? AND seen_at<=? AND ingested_at<=? ORDER BY id LIMIT ?""",
-            (_iso(start),_iso(through),_iso(now),MAX_SAMPLES+1)).fetchall()
-        if len(rows)>MAX_SAMPLES:
-            raise ValueError("Unbounded news context")
-        versions={}
-        for ident,version,encoded in rows:
-            item=json.loads(encoded)
-            if (item.get("source")!="manual" and item.get("clock_consistent") is True
-                    and item.get("relevance_status")=="candidate" and item.get("freshness")=="fresh"
-                    and (instrument in item.get("affected_symbols",[]) or
-                         instrument=="SPY" and instrument in item.get("scope",[]))):
-                versions.setdefault(version,ident)
+        canonical=canonical_news_observations(self.db,reference,start,through,now)
+        versions={row["version"]:row["id"] for row in canonical}
         # A trusted coverage adapter may request canonical IDs directly
         # from the existing ingested journal. None is not unknown coverage:
         # the explicit scope, interval and availability checks above apply.
