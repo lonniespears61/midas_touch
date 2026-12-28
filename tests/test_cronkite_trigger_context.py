@@ -142,3 +142,72 @@ class CronkiteContextTests(unittest.TestCase):
         self.assertEqual(report["episode"]["last_exit_assessment"]["context"]["news"]["event_ids"],[2])
         self.assertFalse(report["actual_fills"])
         self.assertFalse(report["order_authorized"])
+
+    def test_news_after_quote_reevaluates_without_new_price_and_survives_restart(self):
+        candidate=ContextTrigger(VERSION,(("rumor","unverified"),),30,"D")
+        self.f.ledger.db.execute("DELETE FROM pattern_cycle_streams")
+        self.f.ledger.db.commit()
+        self.f.cycle=self.f.make_cycle(patterns=[candidate])
+        self.poll(-20)
+        self.poll(-20,source="social")
+        self.f.capture(0,"2.20")
+        self.at(2)
+        cb=dict(news_coverage=self.adapter.coverage,conditions=self.adapter.conditions)
+        self.f.tick(2,**cb)
+        self.assertEqual(self.f.episodes(),[])
+        self.story(3,"unverified",source="social")
+        self.at(4)
+        r=self.f.tick(4,**cb)
+        self.assertEqual(r["processed"],0)
+        self.assertEqual(len(r["reevaluations"]),1)
+        self.assertEqual(r["forecast_statuses"]["issued"],1)
+        episode=self.f.cycle.book.report(self.f.episodes()[0])
+        self.assertEqual(episode["episode"]["observations"],0)
+        self.assertEqual(episode["episode"]["entry"]["event_at"],_iso(T))
+        self.assertEqual(episode["forecasts"][0]["forecast"]["recorded_at"],_iso(T+4*S))
+        self.assertEqual(episode["episode"]["trigger_news_ids"],[1])
+        self.f.cycle=self.f.make_cycle(patterns=[candidate])
+        self.assertEqual(self.f.tick(5,**cb).get("reevaluations",[]),[])
+        self.story(6,"debunked",source="social",title="Claim denied")
+        self.at(7)
+        self.assertEqual(self.f.tick(7,**cb).get("reevaluations",[]),[])
+        self.assertEqual(self.f.ledger.db.execute("SELECT count(*) FROM pattern_cycle_reevaluations").fetchone()[0],1)
+        self.assertEqual(self.f.ledger.db.execute("SELECT count(*) FROM pattern_cycle_dispositions").fetchone()[0],1)
+
+    def test_news_after_quote_can_exit_verified_holding_without_price_reversal(self):
+        from midas_core.pattern_profit_learning import ContextExitPattern
+        candidate=ContextExitPattern("DU",ContextExit(VERSION,(("news","official"),),30))
+        self.f.ledger.db.execute("DELETE FROM pattern_cycle_streams")
+        self.f.ledger.db.commit()
+        self.f.cycle=self.f.make_cycle(patterns=[candidate])
+        self.poll(-20)
+        self.poll(-20,source="social")
+        self.f.capture(0,"2.20")
+        def context(q,now):
+            profile=dict(instrument=E.instrument,feed=q.feed,session_kind=q.session_kind,
+                         stage="hold",pattern=candidate.name,exit_trigger=candidate.exit.record(),
+                         costs=self.f.cycle.costs.record(),
+                         cutoff_offset_seconds=(q.session_end-self.f.cycle.exit_cutoff).total_seconds(),
+                         gap_seconds=self.f.cycle.max_gap.total_seconds())
+            rule=dict(rule_id="fixture-selected",evidence_id="fixture-history",
+                      trade_type="buy_hold",instrument=E.instrument,provenance="synthetic",
+                      frozen_at=_iso(T-S),profile=profile)
+            return dict(trade_type="buy_hold",rule=rule,
+                        position=dict(paper_only=True,provenance="synthetic",
+                        instrument=E.instrument,review_id="fixture-held",coverage_verified=True,
+                        observed_at=_iso(now),quantity=100,available_quantity=100,
+                        hold_profile=profile,hold_profile_evidence_id="fixture-matched"))
+        cb=dict(news_coverage=self.adapter.coverage,conditions=self.adapter.conditions,
+                decision_context=context)
+        self.at(2)
+        self.assertEqual(self.f.tick(2,**cb)["decisions"][0]["decision"]["action"],"NO TRADE")
+        self.story(3,"official")
+        self.at(4)
+        r=self.f.tick(4,**cb)
+        self.assertEqual(r["processed"],0)
+        d=r["decisions"][0]["decision"]
+        self.assertEqual(d["action"],"SELL")
+        self.assertEqual(d["reason"],"selected_contextual_exit_matched")
+        self.assertFalse(d["order_authorized"])
+        self.assertEqual(d["contextual_exit"]["context"]["news"]["event_ids"],[1])
+        self.assertEqual(self.f.tick(5,**cb)["decisions"],[])
