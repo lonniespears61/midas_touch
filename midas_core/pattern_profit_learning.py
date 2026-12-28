@@ -448,6 +448,13 @@ class PatternProfitLearning:
                     (market,pattern.name,_iso(q.event_at)))
                 if any(fid in consumed for (fid,) in siblings):
                     return dict(status="entry_trigger_already_consumed",order_authorized=False)
+            duplicate=self.db.execute("""SELECT id,payload FROM pattern_episodes
+                WHERE market=? AND json_extract(payload,'$.pattern')=?
+                AND json_extract(payload,'$.entry.event_at')=? AND id!=?""",
+                (market,pattern.name,_iso(q.event_at),ident)).fetchall()
+            for existing,encoded in duplicate:
+                if json.loads(encoded)["costs"]==costs.record():
+                    return dict(status="already_recorded",episode_id=existing,order_authorized=False)
             old=self.db.execute("SELECT payload,status FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
             if old:
                 prior=json.loads(old[0])
