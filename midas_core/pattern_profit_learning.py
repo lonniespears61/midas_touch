@@ -19,6 +19,7 @@ from midas_core.probability_learning import outcome_contribution
 from midas_core.market_learning_bridge import current_session
 from midas_core.market_archive import cutoff
 from midas_core.pythagoras import utc
+from midas_core.confirmed_trade_state import state_profile
 
 VERSION="conditional-pattern-profit.v1"
 MAX_PROFILES=64
@@ -351,6 +352,8 @@ class PatternProfitLearning:
                   cutoff_offset_seconds=episode["cutoff_offset_seconds"],
                   window=episode["window"],minimum=episode["minimum"],
                   stage=stage,market=dict(version=feature["version"],labels=feature["labels"]))
+        if context.get("trade_state") is not None:
+            base["trade_state"]=context["trade_state"]["profile"]
         if "entry_trigger" in episode:
             base["entry_trigger"]=episode["entry_trigger"]
         if "exit_trigger" in episode:
@@ -395,7 +398,7 @@ class PatternProfitLearning:
         return result
 
     def issue(self,history,pattern,*,costs,max_gap,exit_cutoff,window_sessions,min_support,
-              conditions=None,news=None):
+              conditions=None,news=None,trade_state=None):
         """Issue a candidate-specific entry forecast, even with no probability.
 
         Research-only modeled entry at observed ask. No actual order, fill or
@@ -452,6 +455,10 @@ class PatternProfitLearning:
             if contextual and (conditions is None or news is None):
                 return dict(status="context_trigger_unknown",order_authorized=False)
             context=self._context(q,start,conditions,news,now)
+            if trade_state is not None:
+                if state_profile(trade_state,q,now,"entry") is None:
+                    return dict(status="trade_state_stage_mismatch",order_authorized=False)
+                context["trade_state"]=trade_state
             if contextual:
                 feature=context["market"]
                 event=context["news"]
@@ -486,7 +493,7 @@ class PatternProfitLearning:
             forecasts=self._freeze(ident,episode,q,context,"entry",now)
             return dict(status="issued",episode_id=ident,forecasts=forecasts,order_authorized=False)
 
-    def hold(self,ident,reference,*,conditions=None,news=None):
+    def hold(self,ident,reference,*,conditions=None,news=None,trade_state=None):
         """Freeze hold-versus-exit-now comparison at an observed open episode.
 
         One checkpoint per conditional profile per episode. Same-condition
@@ -507,6 +514,20 @@ class PatternProfitLearning:
             if reference.bid_size<ep["costs"]["quantity"]:
                 return dict(status="exit_now_size_unverified",order_authorized=False)
             context=self._context(reference,_instant(ep["entry"]["event_at"]),conditions,news,now)
+            if trade_state is not None:
+                profile=state_profile(trade_state,reference,now,"hold")
+                fill=trade_state.get("last_fill") or {}
+                # A modeled episode is not proof of actual ownership. Only
+                # condition a hold sample on a BUY linked to this episode's
+                # original entry prediction and exact quantity.
+                entries={fid for fid,encoded in self.db.execute(
+                    "SELECT id,payload FROM pattern_forecasts WHERE episode_id=?",(ident,))
+                    if json.loads(encoded)["profile"]["stage"]=="entry"}
+                if (profile is None or fill.get("action")!="BUY"
+                        or trade_state["quantity"]!=ep["costs"]["quantity"]
+                        or not entries.intersection(fill.get("prediction_ids",[]))):
+                    return dict(status="trade_state_episode_unmatched",order_authorized=False)
+                context["trade_state"]=trade_state
             count=self.db.execute("SELECT count(*) FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchone()[0]
             if count>MAX_PROFILES-3:
                 return dict(status="bounded_checkpoint_limit",order_authorized=False)

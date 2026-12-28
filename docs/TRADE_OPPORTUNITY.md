@@ -511,3 +511,44 @@ deployment and forward observations remain unverified. The existing Windows
 supervisor still needs the verified pattern manifest and CLI configuration;
 no schedules or trading authorization changed. Context triggers continue
 to be evaluated at eligible fresh quotes, not on standalone news arrival.
+
+
+### Confirmed trade state as a condition for the next prediction
+
+The optional `ConfirmedTradeStateReader` reads the existing authorized paper
+reconciliation journal and matches it to the independently verified account
+snapshot. It does not create a new journal, query a broker, or infer a fill
+from an order acknowledgement. For the initial supported exact-option,
+single-entry/single-full-exit cycle it distinguishes flat without history,
+held after a confirmed BUY, and flat after a confirmed SELL. It records the
+actual fill price, time, quantity, original prediction and decision IDs,
+confirmation time, and elapsed time. Prior gross outcome is calculated from
+the fills; realized net remains unknown unless separately reconciled actual
+cost evidence identifies the same closed round trip and snapshot. Pending
+claims, partial or scaled fills, incompatible clocks, and mismatched holdings
+are not assumed to be completed cycles.
+
+Supply this reader to the existing `VerifiedDecisionContext` through
+`read_trade_state`. The optional `closed_trade_costs` proof is independently
+verified, with snapshot ID, buy and sell order IDs, actual total cost,
+observation time, evidence ID and verified flag. The existing learning cycle
+uses the same current context for Pi and Joe. The forecast profile includes
+the trade phase, known prior outcome and actual entry-price relation; raw
+fill evidence and consumed prediction IDs remain in the forecast context.
+A hold checkpoint conditioned on an actual BUY must link that BUY's prediction
+IDs and exact quantity to the corresponding existing modeled episode. A
+reentry forecast uses a distinct empirical cohort after a full SELL; it does
+not borrow the prior flat-without-history probability. Joe checks the exact
+current trade-state evidence and rejects an already consumed forecast.
+Existing mandatory exits remain independent of this experimental condition.
+
+The learning grades are still modeled quote outcomes, not actual-fill profit
+grades. The actual prior fill and known realized outcome condition the next
+forecast; the original modeled purchase price is not silently replaced with
+an actual fill price in a historical grade. Further actual-fill outcome
+grading, partial/stock/lot and cross-session support, independently verified
+broker fill-clock and cost semantics, next-trigger lineage beyond the original
+prediction IDs, elapsed-time cohort discovery, and post-fill/news reevaluation
+on an unchanged fresh quote remain pending. The existing modeled episode
+continuity and pending-path restrictions remain in force. No order execution,
+risk-policy or deployment changes. No actual market profitability is asserted.

@@ -15,6 +15,7 @@ from midas_core.execution_mode import ExecutionMode,require_paper_mode
 from midas_core.initial_decisions import TYPES
 from midas_core.trade_opportunity import VerifiedQuote,CostEstimate
 from midas_core.pythagoras import utc
+from midas_core.confirmed_trade_state import state_profile
 
 VERSION="verified-decision-context.v1"
 
@@ -56,14 +57,16 @@ class VerifiedDecisionContext:
     A zero entry budget means this specific candidate failed, not a claim
     that all other sizes or instruments are forbidden.
     """
-    def __init__(self,*,account,read_snapshot,read_evidence,warren):
+    def __init__(self,*,account,read_snapshot,read_evidence,warren,read_trade_state=None):
         if (not _label(account) or not callable(read_snapshot)
-                or not callable(read_evidence) or not isinstance(warren,Warren)):
+                or not callable(read_evidence) or not isinstance(warren,Warren)
+                or (read_trade_state is not None and not callable(read_trade_state))):
             raise ValueError("Explicit trusted paper readers and configured Warren required")
         self.account=account
         self.read_snapshot=read_snapshot
         self.read_evidence=read_evidence
         self.warren=warren
+        self.read_trade_state=read_trade_state
 
     def __call__(self,reference,now):
         if not isinstance(reference,VerifiedQuote):
@@ -73,6 +76,8 @@ class VerifiedDecisionContext:
                    budget_status="unknown",actual_fills=False,order_authorized=False)
         kind="spy_0dte" if reference.instrument_type=="option" else "buy_hold"
         ctx=dict(trade_type=kind,position=None,rule=None,context_evidence=audit)
+        if self.read_trade_state is not None:
+            ctx["trade_state"]=None
         try:
             evidence=self.read_evidence(reference,now)
             if not isinstance(evidence,dict):
@@ -139,6 +144,20 @@ class VerifiedDecisionContext:
             audit.update(status="account_verified",mode_evidence_id=mode["evidence_id"],
                          quantity=held,available_quantity=available,
                          equity=str(equity),committed=str(committed),daily_realized_pnl=str(pnl))
+            if self.read_trade_state is not None:
+                try:
+                    history=self.read_trade_state(reference,snapshot,now,
+                                                  closed_costs=evidence.get("closed_trade_costs"))
+                    profile=state_profile(history,reference,now,"hold" if held else "entry")
+                    if (profile is None or history["snapshot_id"]!=sid
+                            or history["quantity"]!=held):
+                        raise ValueError("Trade history disagrees with reconciled holdings")
+                    ctx["trade_state"]=history
+                    audit["trade_state_status"]="verified"
+                    audit["trade_state_id"]=history["evidence_id"]
+                except (KeyError,TypeError,ValueError,AttributeError,InvalidOperation,
+                        RuntimeError,OSError,sqlite3.Error):
+                    audit["trade_state_status"]="unknown"
             rule=evidence.get("rule")
             if isinstance(rule,dict):
                 ctx["rule"]=rule
