@@ -417,7 +417,7 @@ def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
     if (not isinstance(context,dict)
             or not {"trade_type","position","rule"}<=context.keys()
             or context.keys()-{"trade_type","position","rule","entry_budget",
-                               "admission","overnight_authorization_id"}
+                               "admission","overnight_authorization_id","context_evidence"}
             or context["trade_type"] not in TYPES):
         return unavailable("decision_context_invalid")
     rule=context["rule"]
@@ -444,6 +444,8 @@ def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
                         "decision_recorded" if chosen is not None else "no_matching_forecast"),
                 reference_id=reference.evidence_id,matching_forecasts=len(matching),
                 review_required=d["review_required"] or len(matching)>1,decision=d,
+                **({"context_evidence":context["context_evidence"]}
+                   if isinstance(context.get("context_evidence"),dict) else {}),
                 actual_fills=False,order_authorized=False)
 
 
