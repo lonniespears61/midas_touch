@@ -132,7 +132,7 @@ class PatternLearningService:
                 if not matched:
                     raise ValueError("Unfinished pattern stream missing from manifest")
 
-    def tick(self,*,news_coverage=None,conditions=None):
+    def tick(self,*,news_coverage=None,conditions=None,decision_context=None):
         now=utc(self.ledger.clock())
         boundary=_instant(cutoff(now))
         reports=[]
@@ -146,7 +146,8 @@ class PatternLearningService:
             if key not in self.cycles:
                 self.cycles[key]=PatternLearningCycle(self.ledger,self.source,scope,**kw)
             # Finished streams return a lightweight status and no further reads.
-            reports.append(self.cycles[key].tick(news_coverage=news_coverage,conditions=conditions))
+            reports.append(self.cycles[key].tick(news_coverage=news_coverage,conditions=conditions,
+                                                 decision_context=decision_context))
         if self.cycles and self.last_prune!=now.date():
             next(iter(self.cycles.values())).prune()
             self.last_prune=now.date()
