@@ -366,6 +366,8 @@ def main():
     parser.add_argument('--verified-news-journal',type=Path,
                         help='Existing authorized Cronkite SQLite observation journal, verified locally')
     parser.add_argument('--news-horizon',type=int,default=15)
+    parser.add_argument('--cronkite-context-config',type=Path,
+                        help='Actual independently verified Cronkite source config for recorded-journal triggers')
     parser.add_argument('--pattern-config',type=Path,
                         help='Explicit independently verified observation-only pattern session manifest')
     parser.add_argument('--run',action='store_true',help='Foreground read-only local polling; no broker calls')
@@ -373,6 +375,8 @@ def main():
     candidates=(ADAPTIVE_CANDIDATES if args.adaptive_candidates else
                 tuple(tuple(map(int,c.split(','))) for c in args.candidate) if args.candidate
                 else DEFAULT_CANDIDATES)
+    if args.cronkite_context_config and not (args.verified_news_journal and args.pattern_config):
+        parser.error('Cronkite trigger context requires the existing news journal and pattern manifest')
     if args.collector.resolve()==args.ledger.resolve():
         parser.error('Collector and learning databases must be separate')
     with ProspectiveLedger(args.ledger,provenance='forward_observation') as ledger:
@@ -381,10 +385,14 @@ def main():
             streams={}
             last_prune=None
             pattern_service=None
+            trigger_context=None
             if args.pattern_config is not None:
                 # Lazy import avoids the existing session-clock dependency cycle.
                 from midas_core.pattern_learning_service import PatternLearningService
                 pattern_service=PatternLearningService(ledger,args.collector,args.pattern_config)
+                if args.cronkite_context_config is not None:
+                    from midas_core.cronkite_trigger_context import CronkiteTriggerContext
+                    trigger_context=CronkiteTriggerContext.from_config(news,args.cronkite_context_config)
             while True:
                 if news:
                     now=utc(ledger.clock())
@@ -393,10 +401,11 @@ def main():
                         last_prune=now.date()
                     news.ingest(now)
                 if pattern_service is not None:
-                    # No verified source-coverage or feature classifier is
-                    # installed implicitly. Existing news ingestion continues;
-                    # until the coverage adapter is verified, learn market-only.
-                    print(json.dumps(pattern_service.tick()),flush=True)
+                    # Explicitly scoped recorded-journal coverage; no
+                    # automatic claim of comprehensive external news coverage.
+                    print(json.dumps(pattern_service.tick(
+                        news_coverage=trigger_context.coverage if trigger_context else None,
+                        conditions=trigger_context.conditions if trigger_context else None)),flush=True)
                 if args.market_config:
                     config=json.loads(args.market_config.read_text(encoding='utf-8'))
                     markets=config['markets']
