@@ -75,6 +75,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.ledger.db.execute("SELECT count(*) FROM pattern_grades").fetchone()[0],2)
         self.assertFalse(result["order_authorized"])
 
+    def test_explicit_context_only_manifest_candidate(self):
+        from midas_core.pattern_profit_learning import ContextTrigger
+        candidate=dict(feature_version="fixture-context.v1",labels={"rumor":"positive"},
+                       lookback_seconds=120,exit="D")
+        self.write(plans=[dict(self.plan,patterns=[candidate])])
+        _,kwargs,_=next(iter(load_plans(self.manifest).values()))
+        self.assertEqual(kwargs["patterns"],(ContextTrigger("fixture-context.v1",
+                                  (("rumor","positive"),),120,"D"),))
+        self.write(plans=[dict(self.plan,patterns=[dict(candidate,labels={"rumor":"unknown"})])])
+        with self.assertRaises(ValueError):
+            load_plans(self.manifest)
+
     def test_manifest_requires_explicit_research_only_verified_policy(self):
         for changes in (dict(mode="live"),dict(version="unknown"),dict(plans=[])):
             self.write(**changes)
