@@ -8,7 +8,7 @@ import unittest
 
 from midas_core.prospective_outcome_ledger import _iso
 from midas_core.trade_opportunity import EquityInstrument,OptionContract,CostEstimate
-from midas_core.trade_opportunity_bridge import SnapshotScope,evaluate,FEED
+from midas_core.trade_opportunity_bridge import SnapshotScope,evaluate,FEED,_multiplier,_integer,Ineligible
 
 T=datetime(2026,12,22,15,0,tzinfo=timezone.utc)
 M=timedelta(minutes=1)
@@ -123,6 +123,27 @@ class SnapshotBridgeTests(unittest.TestCase):
         self.assertEqual(result["excluded"]["missing_contract_metadata"],1)
         self.assertEqual(result["assessment"]["quantity_unit"],"contracts")
         self.assertEqual(Decimal(result["assessment"]["expected_net_profit"]),Decimal(".5"))
+
+    def test_integral_decimal_multiplier_is_metadata_only(self):
+        for value in (100, "100", "100.0000000000"):
+            self.assertEqual(_multiplier(value), 100)
+        for value in ("100.01", "NaN", "Infinity", "1e2", "100.", True, 100.0, None):
+            with self.subTest(value=value), self.assertRaises(Ineligible):
+                _multiplier(value)
+        with self.assertRaises(Ineligible):
+            _integer("100.0000000000")
+
+    def test_provider_decimal_multiplier_reaches_quote_assessment(self):
+        scope=self.scope(C)
+        self.populate(scope)
+        contract=dict(symbol=C.provider_id,underlying_symbol="SPY",
+                      expiration_date=C.expiration.isoformat(),option_type="CALL",
+                      strike_price="730",multiplier="100.0000000000",instrument_id=1001)
+        self.capture(60,"2.19","2.20",scope=scope,receipt_seconds=2,contract=contract)
+        result=self.run_bridge(scope,costs=CostEstimate("test",1,"1",".5",".5"))
+        self.assertEqual(result["status"],"research_candidate")
+        self.assertEqual(result["excluded"],{"repeated_quote_event":1})
+        self.assertFalse(result["assessment"]["order_authorized"])
 
     def test_no_unverified_scope_or_unbounded_index_scan(self):
         with self.assertRaises(ValueError):
