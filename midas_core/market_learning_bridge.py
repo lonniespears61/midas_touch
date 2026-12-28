@@ -349,6 +349,33 @@ class MarketLearningBridge:
                     order_authorized=False)
 
 
+
+def _pattern_report(service,context):
+    return service.tick(news_coverage=context.coverage if context else None,
+                        conditions=context.conditions if context else None)
+
+
+def _observation_pause(service,news,context,*,pause=sleep,emit=None):
+    """Use the existing loop to check local news/quotes between broad passes.
+
+    With the explicit recorded-news adapter, check at one-second intervals
+    instead of routinely waiting the entire five-second quote freshness
+    window. No new network reads or worker. Processing time can still delay
+    a check; the cycle never reuses a stale quote.
+    """
+    if service is None or news is None or context is None:
+        pause(5)
+        return
+    for _ in range(4):
+        pause(1)
+        news.ingest(utc(service.ledger.clock()))
+        report=_pattern_report(service,context)
+        if emit is not None and any(s.get("processed") or s.get("reevaluations")
+                                     for s in report["streams"]):
+            emit(report)
+    pause(1)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--collector',type=Path,required=True)
@@ -403,9 +430,7 @@ def main():
                 if pattern_service is not None:
                     # Explicitly scoped recorded-journal coverage; no
                     # automatic claim of comprehensive external news coverage.
-                    print(json.dumps(pattern_service.tick(
-                        news_coverage=trigger_context.coverage if trigger_context else None,
-                        conditions=trigger_context.conditions if trigger_context else None)),flush=True)
+                    print(json.dumps(_pattern_report(pattern_service,trigger_context)),flush=True)
                 if args.market_config:
                     config=json.loads(args.market_config.read_text(encoding='utf-8'))
                     markets=config['markets']
@@ -434,7 +459,8 @@ def main():
                     print(json.dumps(stream.tick()),flush=True)
                 if not args.run:
                     break
-                sleep(5)
+                _observation_pause(pattern_service,news,trigger_context,
+                                   emit=lambda report: print(json.dumps(report),flush=True))
 
 
 if __name__=='__main__':
