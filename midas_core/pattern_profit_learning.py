@@ -398,7 +398,7 @@ class PatternProfitLearning:
         return result
 
     def issue(self,history,pattern,*,costs,max_gap,exit_cutoff,window_sessions,min_support,
-              conditions=None,news=None,trade_state=None):
+              conditions=None,news=None,trade_state=None,reevaluate=False):
         """Issue a candidate-specific entry forecast, even with no probability.
 
         Research-only modeled entry at observed ask. No actual order, fill or
@@ -436,7 +436,31 @@ class PatternProfitLearning:
                         or prior["gap_seconds"]!=max_gap.total_seconds() or prior["cutoff"]!=_iso(cutoff_at)
                         or prior["window"]!=window_sessions or prior["minimum"]!=min_support):
                     raise ValueError("Conflicting entry retry; original immutable")
-                return dict(status="already_recorded",episode_id=ident,order_authorized=False)
+                if not reevaluate or old[1]!="open" or prior["observations"]!=0:
+                    return dict(status="already_recorded",episode_id=ident,order_authorized=False)
+                if not q.available_at<=now<=q.event_at+FRESH or now>=cutoff_at:
+                    return dict(status="stale_decision",order_authorized=False)
+                start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else history[0].event_at
+                context=self._context(q,start,conditions,news,now)
+                if trade_state is not None:
+                    if state_profile(trade_state,q,now,"entry") is None:
+                        return dict(status="trade_state_stage_mismatch",order_authorized=False)
+                    context["trade_state"]=trade_state
+                if contextual:
+                    feature=context["market"]
+                    event=context["news"]
+                    if (feature["version"]!=pattern.feature_version or event is None
+                            or not event["event_ids"]
+                            or any(feature["labels"].get(k)!=v for k,v in pattern.labels)):
+                        return dict(status="context_trigger_not_matched",order_authorized=False)
+                    # Never add new event IDs to a previously sampled entry.
+                    # A new profile is a checkpoint in that SAME experiment.
+                count=self.db.execute("SELECT count(*) FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchone()[0]
+                if count>MAX_PROFILES-3:
+                    return dict(status="bounded_checkpoint_limit",order_authorized=False)
+                return dict(status="entry_reevaluated",episode_id=ident,
+                            forecasts=self._freeze(ident,prior,q,context,"entry",now),
+                            order_authorized=False)
             if not q.available_at<=now<=q.event_at+FRESH or now>=cutoff_at:
                 raise ValueError("Cannot issue stale or retrospective entry")
             if min(q.bid_size,q.ask_size)<costs.quantity:
@@ -507,13 +531,14 @@ class PatternProfitLearning:
             if not row or row[0]!=_market(reference) or row[1]!="open":
                 raise ValueError("Expected matching open research episode")
             ep=json.loads(row[2])
-            if (reference.record()!=ep["last"] or ep["observations"]<1
+            if (reference.record()!=ep["last"] or (ep["observations"]<1 and trade_state is None)
                     or not reference.available_at<=now<=reference.event_at+FRESH
                     or now>=_instant(ep["cutoff"])):
                 raise ValueError("Hold forecast requires latest fresh continuation")
             if reference.bid_size<ep["costs"]["quantity"]:
                 return dict(status="exit_now_size_unverified",order_authorized=False)
-            context=self._context(reference,_instant(ep["entry"]["event_at"]),conditions,news,now)
+            start=min(_instant(ep["entry"]["event_at"]),reference.event_at-timedelta(microseconds=1))
+            context=self._context(reference,start,conditions,news,now)
             if trade_state is not None:
                 profile=state_profile(trade_state,reference,now,"hold")
                 fill=trade_state.get("last_fill") or {}
@@ -668,6 +693,50 @@ class PatternProfitLearning:
                     self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
                     result.append(dict(episode_id=ident,status="open"))
             return result
+
+    def reevaluate_context_exits(self,q,*,exit_context):
+        """Review terminal context on the same still-fresh quote.
+
+        No new movement, observation count, cursor or price grade is invented.
+        Existing grade clock rules apply even when a contextual exit matches.
+        """
+        self._quote(q)
+        with self._transaction():
+            now=self.ledger._now()
+            if not q.available_at<=now<=q.event_at+FRESH:
+                return []
+            outcomes=[]
+            rows=self.db.execute("SELECT id,payload FROM pattern_episodes WHERE market=? AND status='open' ORDER BY id LIMIT ?",
+                                 (_market(q),MAX_PROFILES+1)).fetchall()
+            if len(rows)>MAX_PROFILES:
+                raise ValueError("Unbounded active candidate set")
+            for ident,encoded in rows:
+                ep=json.loads(encoded)
+                if (ep["last"]!=q.record() or "exit_trigger" not in ep
+                        or now<=_instant(ep["recorded_at"]) or now>=_instant(ep["cutoff"])):
+                    continue
+                cfg=ep["exit_trigger"]
+                trigger=ContextExit(cfg["feature_version"],tuple(cfg["labels"].items()),cfg["lookback_seconds"])
+                assessment=None
+                try:
+                    assessment=self.evaluate_context_exit(q,trigger,**exit_context(q,trigger))
+                except (ValueError,TypeError,KeyError):
+                    pass
+                if assessment is not None:
+                    ep["last_exit_assessment"]=assessment
+                if assessment is None or assessment["status"]=="unknown":
+                    self._finish(ident,ep,now,"unresolved","context_exit_unknown")
+                    outcomes.append(dict(episode_id=ident,status="unresolved",reason="context_exit_unknown"))
+                elif assessment["status"]=="matched":
+                    if q.bid_size<ep["costs"]["quantity"]:
+                        self._finish(ident,ep,now,"unresolved","insufficient_exit_size",q)
+                        outcomes.append(dict(episode_id=ident,status="unresolved",reason="insufficient_exit_size"))
+                    else:
+                        self._finish(ident,ep,now,"resolved","first_contextual_exit",q)
+                        outcomes.append(dict(episode_id=ident,status="resolved"))
+                else:
+                    self.db.execute("UPDATE pattern_episodes SET payload=? WHERE id=?",(_json(ep),ident))
+            return outcomes
 
     def interrupt(self,market,*,reason,evidence_id):
         """Record uncertainty, not a fabricated exit or verified coverage."""
