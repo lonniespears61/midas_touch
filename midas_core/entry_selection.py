@@ -13,7 +13,7 @@ from midas_core.prospective_outcome_ledger import _iso
 from midas_core.pythagoras import utc
 from midas_core.trade_opportunity import CostEstimate,VerifiedQuote,_id
 
-VERSION="entry-alternative-comparison.v1"
+VERSION="entry-alternative-comparison.v2"
 MAX_ALTERNATIVES=128
 
 
@@ -91,8 +91,9 @@ def compare_entry_alternatives(candidates,*,as_of,provenance):
     reconciled account snapshot. For a held position, keep its independent
     HOLD/SELL/review decision separate from competing new purchases.
 
-    Net dollars after modeled costs are primary; for equal expectancy the
-    lower committed amount is preferred. Report equal remaining ties as
+    Current comparable modeled probability of net profit is primary; net
+    dollars are secondary. Where duration is not yet estimated, retain the
+    existing lower-commitment tie break. Report equal remaining ties as
     unresolved. No estimate is multiplied by a proposed size, and no
     unsupported size is synthesized. This selects at most one next entry
     recommendation, not a portfolio or permission to place an order.
@@ -168,14 +169,15 @@ def compare_entry_alternatives(candidates,*,as_of,provenance):
             or any(r["comparison_basis"]!=eligible[0]["comparison_basis"] for r in eligible)):
         status="incomparable_outcome_basis"
     else:
-        ranked=sorted(eligible,key=lambda r:(-_money(r["expected_net"]),
+        ranked=sorted(eligible,key=lambda r:(-_money(r["probability_net_profit"]),
+                                             -_money(r["expected_net"]),
                                              _money(r["committed_amount"]),r["candidate_id"]))
         if any(r["evaluation"]["review_required"] or
                (r["evaluation"]["decision"] or {}).get("action")=="SELL" for r in reviews):
             status="independent_position_review_first"
         elif len(ranked)>1 and (
-                _money(ranked[0]["expected_net"]),_money(ranked[0]["committed_amount"]))==(
-                _money(ranked[1]["expected_net"]),_money(ranked[1]["committed_amount"])):
+                _money(ranked[0]["probability_net_profit"]),_money(ranked[0]["expected_net"]),_money(ranked[0]["committed_amount"]))==(
+                _money(ranked[1]["probability_net_profit"]),_money(ranked[1]["expected_net"]),_money(ranked[1]["committed_amount"])):
             status="equal_net_and_exposure"
         else:
             status="next_entry_selected"
