@@ -4,7 +4,6 @@ Only the recorded, authorized journal is covered. A successful poll is not
 proof of comprehensive feed or market news coverage. No sentiment or price
 direction is inferred from a headline, source, or credibility status.
 """
-from datetime import datetime,timedelta,timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -123,7 +122,7 @@ class CronkiteTriggerContext:
         statuses={row["payload"]["status"] for row in canonical}
         labels=(("news",_bucket(statuses&NEWS)),
                 ("rumor",_bucket(statuses&CLAIMS)),
-                ("source_health",health))
+                ("source_health",health),("recorded_scope",self.scope))
         ids=sorted(row["id"] for row in canonical)
         evidence_id=_id([VERSION,self.scope,_iso(start),_iso(reference.event_at),
                          _iso(as_of),ids,receipts])
@@ -139,7 +138,7 @@ class CronkiteTriggerContext:
     def _pair(self,reference,start,as_of):
         # Coverage and Conditions must describe the same snapshot, even if
         # a new source observation arrives between the two callback calls.
-        key=(reference.evidence_id,_iso(start),_iso(as_of))
+        key=(_id(reference.record()),_iso(start),_iso(as_of))
         if key!=self.cache_key:
             try:
                 self.cache_value=self._read(reference,start,as_of)
