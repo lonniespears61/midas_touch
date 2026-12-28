@@ -453,7 +453,13 @@ class PatternProfitLearning:
                 AND json_extract(payload,'$.entry.event_at')=? AND id!=?""",
                 (market,pattern.name,_iso(q.event_at),ident)).fetchall()
             for existing,encoded in duplicate:
-                if json.loads(encoded)["costs"]==costs.record():
+                prior=json.loads(encoded)
+                if prior["costs"]==costs.record():
+                    if (prior["entry_history"]!=[x.record() for x in history]
+                            or prior["gap_seconds"]!=max_gap.total_seconds()
+                            or prior["cutoff"]!=_iso(cutoff_at) or prior["window"]!=window_sessions
+                            or prior["minimum"]!=min_support):
+                        raise ValueError("Conflicting entry retry; original immutable")
                     return dict(status="already_recorded",episode_id=existing,order_authorized=False)
             old=self.db.execute("SELECT payload,status FROM pattern_episodes WHERE id=?",(ident,)).fetchone()
             if old:
