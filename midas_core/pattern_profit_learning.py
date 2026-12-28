@@ -5,6 +5,7 @@ One open episode per exact market and pattern; one hold sample per episode
 and conditional profile. All input scopes/feature derivations are independently
 verified by the caller. Unknown news coverage is not a no-event observation.
 """
+from midas_core.ben_learning import init_pattern_feedback
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime,timedelta
@@ -294,6 +295,8 @@ class PatternProfitLearning:
                 forecast_id TEXT PRIMARY KEY REFERENCES pattern_forecasts(id) ON DELETE CASCADE,
                 evaluated_at TEXT NOT NULL,payload TEXT NOT NULL);
         """)
+
+        init_pattern_feedback(self.db)
 
     @contextmanager
     def _transaction(self):

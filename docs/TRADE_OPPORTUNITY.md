@@ -843,3 +843,31 @@ Pending/open partial orders, unmatched complex option holding forecasts,
 actual-fill grading and operational deployment remain outstanding.
 No new authority to scale in, place partial exits, choose tax lots or
 change overnight/risk policy is introduced.
+
+
+### Ben feedback regardless of trading
+
+The existing service returns a bounded `ben_feedback` page for grades
+matured during its tick. Ben's `pattern_feedback(ledger, since=..., through=...,
+matured_only=..., after=..., limit=...)` reads the existing forecast/grade
+records for an explicit clock range. Follow the continuation for a complete
+frozen review; repeated reads are not additional learning observations.
+No new outcome estimator or evidence database is introduced.
+
+Current single decision routes record exact matched forecast lineage,
+including an abstention before a forecast passes all screens. Batch
+candidates link only after the final comparison and inventory review.
+Recommended, selected, screened-out, not-selected, no-trade and holding
+reviews are observation-only labels, not actual fills. Positive modeled
+unselected outcomes remain opportunities for investigation, not proof
+that a risk rejection was wrong. Forecasts without a linked decision
+remain unlinked, even if profitable. Pending/unresolved grades remain
+visible. The existing forecast profile is the unit of learning; multiple
+decision links never multiply the underlying grade. Older records without
+explicit links are not retroactively classified. The existing grade-based
+probability feedback operates whether or not a decision was recorded.
+
+Links are retained with their forecast and removed by existing retention.
+Actual reconciled fills, recurring rule proposals from current feedback,
+validated adaptive promotion and operational acceptance remain separate
+steps. No orders, spending or risk changes.

@@ -7,6 +7,7 @@ from datetime import datetime,timedelta
 import json
 from pathlib import Path
 
+from midas_core.ben_learning import link_pattern_decision,pattern_feedback
 from midas_core.pattern_learning_cycle import PatternLearningCycle,MAX_QUANTITIES
 from midas_core.entry_selection import compare_entry_alternatives,MAX_ALTERNATIVES
 from midas_core.holding_review import review_inventory
@@ -273,13 +274,16 @@ class PatternLearningService:
             with self.ledger.db:
                 self.ledger.db.execute("INSERT OR IGNORE INTO pattern_entry_batches VALUES(?,?,?)",
                     (comparison["comparison_id"],comparison["as_of"],_json(comparison)))
+                for candidate in comparison["candidates"]:
+                    link_pattern_decision(self.ledger.db,candidate["evaluation"],batch=comparison,candidate=candidate)
         if self.cycles and self.last_prune!=now.date():
             next(iter(self.cycles.values())).prune()
             with self.ledger.db:
                 self.ledger.db.execute("PRAGMA secure_delete=ON")
                 self.ledger.db.execute("DELETE FROM pattern_entry_batches WHERE evaluated_at<?",(_iso(boundary),))
             self.last_prune=now.date()
-        return dict(component="pattern_learning",status="observing" if reports else "no_active_verified_session",
+        feedback=pattern_feedback(self.ledger,since=now,through=utc(self.ledger.clock()),matured_only=True)
+        return dict(component="pattern_learning",ben_feedback=feedback,status="observing" if reports else "no_active_verified_session",
                     streams=reports,configured=len(self.plans),
                     news_coverage="callback" if news_coverage else "unknown",
                     market_features="callback" if conditions else "quote_pattern_only",
