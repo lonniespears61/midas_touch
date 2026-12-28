@@ -439,6 +439,9 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                       comparison_profile={k:v for k,v in profile.items() if k!="instrument"},
                       costs=costs.record(),overnight_authorization_id=overnight_authorization_id)
         result["evidence_ids"].extend([rule["evidence_id"],forecast["forecast_id"]])
+        duration=expected_duration(estimate)
+        if not held and duration is not None:
+            result["expected_holding_seconds"]=str(duration)
         if independent_hold:
             result.update(expected_net=None,probability_net_profit=None,
                           net_basis="incremental_vs_sell_now")
@@ -547,6 +550,15 @@ def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
                 actual_fills=False,order_authorized=False)
 
 
+def expected_duration(record):
+    """Optional positive finite duration from the matched forecast cohort."""
+    try:
+        value=Decimal(str(record.get("expected_holding_seconds")))
+        return value if value.is_finite() and value>0 else None
+    except (InvalidOperation,ValueError,TypeError,AttributeError):
+        return None
+
+
 def choose_entry(decisions):
     """One eligible candidate is an experimental baseline, not proven best.
 
@@ -569,9 +581,16 @@ def choose_entry(decisions):
                     and d.get("comparison_profile")==eligible[0].get("comparison_profile")
                     for d in eligible)):
         rank_key=lambda d:(Decimal(d["probability_net_profit"]),Decimal(d["expected_net"]))
-        ranked=sorted(eligible,key=rank_key,reverse=True)
-        if rank_key(ranked[0])>rank_key(ranked[1]):
-            return ranked[0]
+        best=max(map(rank_key,eligible))
+        tied=[d for d in eligible if rank_key(d)==best]
+        if len(tied)==1:
+            return tied[0]
+        durations=[expected_duration(d) for d in tied]
+        if all(v is not None for v in durations):
+            shortest=min(durations)
+            winners=[d for d,v in zip(tied,durations) if v==shortest]
+            if len(winners)==1:
+                return winners[0]
     result=dict(version=VERSION,trade_type=first["trade_type"],as_of=first["as_of"],
                 provenance=first["provenance"],paper_only=True,order_authorized=False,
                 actual_fills=False,action="NO TRADE",quantity=None,instrument=None,

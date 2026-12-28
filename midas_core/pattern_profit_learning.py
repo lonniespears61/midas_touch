@@ -373,7 +373,7 @@ class PatternProfitLearning:
         if len(rows)>MAX_SAMPLES:
             return dict(status="bounded_support_exceeded",probabilities=None,expected_net=None,
                         hold_comparison=None)
-        nets=[]; increments=[]; unknown=0; pending=0
+        nets=[]; increments=[]; durations=[]; unknown=0; pending=0
         for _,encoded in rows:
             if encoded is None:
                 pending+=1
@@ -383,6 +383,10 @@ class PatternProfitLearning:
                 unknown+=1
                 continue
             nets.append(grade["net"])
+            # Duration must come from every resolved outcome in this cohort.
+            seconds=grade.get("holding_seconds")
+            if type(seconds) in (int,float) and 0<seconds< float("inf"):
+                durations.append(Decimal(str(seconds)))
             if grade["incremental_net"] is not None:
                 increments.append(grade["incremental_net"])
         result=dict(status="exploratory" if len(nets)>=minimum and not unknown else
@@ -395,6 +399,8 @@ class PatternProfitLearning:
         if result["status"]=="exploratory":
             stats=_distribution(nets)
             result.update(probabilities=stats["probabilities"],expected_net=stats["expected_net"])
+            if len(durations)==len(nets) and durations:
+                result["expected_holding_seconds"]=str(sum(durations)/len(durations))
             if len(increments)==len(nets):
                 delta=_distribution(increments)
                 result["hold_comparison"]=dict(probability_improves=delta["probabilities"]["profit"],
