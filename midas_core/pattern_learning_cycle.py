@@ -184,9 +184,11 @@ class PatternLearningCycle:
         state["history"]=[]
         return self.book.interrupt(self.market,reason=reason,evidence_id=evidence)
 
-    def _forecast(self,q,state,open_ids,news_coverage,conditions,current_forecasts=None):
+    def _forecast(self,q,state,open_ids,news_coverage,conditions,current_forecasts=None,trade_state=None):
         statuses=Counter()
         for ident in open_ids:
+            if trade_state is not None and trade_state["quantity"]==0:
+                continue
             if not q.available_at<=self.ledger._now()<=q.event_at+FRESH or self.ledger._now()>=self.exit_cutoff:
                 statuses["stale_decision"]+=1
                 break
@@ -197,7 +199,7 @@ class PatternLearningCycle:
                 statuses["stale_decision"]+=1
                 break
             try:
-                result=self.book.hold(ident,q,**ctx)
+                result=self.book.hold(ident,q,trade_state=trade_state,**ctx)
             except ValueError as exc:
                 if str(exc)!="Hold forecast requires latest fresh continuation" or (
                         self.ledger._now()<=q.event_at+FRESH and self.ledger._now()<self.exit_cutoff):
@@ -209,6 +211,8 @@ class PatternLearningCycle:
                 current_forecasts.extend(result.get("forecasts",[]))
             if ctx["news"] is None:
                 statuses["news_coverage_unknown"]+=1
+        if trade_state is not None and trade_state["quantity"]>0:
+            return dict(statuses)
         history=[self._restore(r) for r in state["history"]]
         moves="".join(movement(a,b) for a,b in zip(history,history[1:]))
         matched=False
@@ -230,7 +234,7 @@ class PatternLearningCycle:
             try:
                 result=self.book.issue(selected,pattern,costs=self.costs,max_gap=self.max_gap,
                                        exit_cutoff=self.exit_cutoff,window_sessions=self.window,
-                                       min_support=self.minimum,**ctx)
+                                       min_support=self.minimum,trade_state=trade_state,**ctx)
             except ValueError as exc:
                 if str(exc)!="Cannot issue stale or retrospective entry":
                     raise
@@ -315,17 +319,18 @@ class PatternLearningCycle:
                                               at if fresh_tail else ref.available_at))
                         disposition="eligible_quote"
                         current_forecasts=[]
+                        ctx=decision_context(q,self.ledger._now()) if fresh_tail and decision_context is not None else None
+                        trade_state=ctx.get("trade_state") if isinstance(ctx,dict) else None
                         if fresh_tail and self.ledger._now()<self.exit_cutoff:
                             open_ids=[o["episode_id"] for o in details["outcomes"] if o["status"]=="open"]
                             details["forecasts"]=self._forecast(q,state,open_ids,news_coverage,conditions,
-                                                              current_forecasts)
+                                                              current_forecasts,trade_state=trade_state)
                         else:
                             details["forecasts"]={"grading_only_no_retroactive_forecast":1}
                         if fresh_tail and decision_context is not None:
                             # The adapter is read-only and independently verifies
                             # rule, actual inventory and risk/budget evidence.
                             # Never manufacture a position or forecast on catch-up.
-                            ctx=decision_context(q,self.ledger._now())
                             exit_assessment=self._selected_exit(q,ctx,news_coverage,conditions)
                             d=decide_from_forecasts(q,current_forecasts,
                                 as_of=self.ledger._now(),provenance=self.ledger.provenance,
