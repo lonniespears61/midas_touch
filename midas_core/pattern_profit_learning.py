@@ -46,6 +46,11 @@ def _prices(record):
 
 
 def _net(episode, bid):
+    if episode.get("holding_basis")=="sell_now":
+        # Both alternatives liquidate the same quantity; common closing
+        # expenses cancel. Deduct explicitly declared incremental costs.
+        return ((Decimal(bid)-Decimal(episode["entry"]["bid"]))*episode["factor"]
+                -Decimal(episode["incremental_cost"]))
     return (Decimal(bid)-Decimal(episode["entry"]["ask"]))*episode["factor"]-Decimal(episode["costs"]["estimated_total"])
 
 
@@ -206,6 +211,33 @@ class ContextTrigger:
         return "context:"+_id(self.record())+"/"+("context" if isinstance(self.exit,ContextExit) else self.exit)
 
 
+@dataclass(frozen=True)
+class HoldingCandidate:
+    """Standalone same-session hold comparison, not a hypothetical purchase.
+
+    entry is an optional *current* movement condition, not purchase lineage.
+    incremental_cost is the modeled difference in costs between holding
+    until the declared exit and selling now, for the exact candidate size.
+    """
+    entry:str
+    exit:str|ContextExit
+    incremental_cost:str
+
+    def __post_init__(self):
+        if not isinstance(self.entry,str):
+            raise ValueError("Explicit holding observation condition required")
+        Pattern(self.entry or "U","U" if isinstance(self.exit,ContextExit) else self.exit)
+        cost=Decimal(str(self.incremental_cost))
+        if not cost.is_finite() or cost<0:
+            raise ValueError("Explicit nonnegative incremental holding cost required")
+        object.__setattr__(self,"incremental_cost",str(cost))
+
+    @property
+    def name(self):
+        terminal=self.exit.record() if isinstance(self.exit,ContextExit) else self.exit
+        return "hold:"+_id([self.entry,terminal,self.incremental_cost])
+
+
 class PatternProfitLearning:
     """Use the current learning database and monotonic clock, not a new archive.
 
@@ -359,10 +391,18 @@ class PatternProfitLearning:
         if "exit_trigger" in episode:
             base["exit_trigger"]=episode["exit_trigger"]
         exit_now=None
+        independent=episode.get("holding_basis")=="sell_now"
+        if independent:
+            base.update(holding_basis="sell_now",incremental_cost=episode["incremental_cost"])
         if stage=="hold":
-            exit_now=_net(episode,reference.bid)
+            if independent:
+                # Relative reference value, not total profit since purchase.
+                exit_now=(reference.bid-Decimal(episode["entry"]["bid"]))*episode["factor"]
+            else:
+                exit_now=_net(episode,reference.bid)
             base.update(exit_progress=episode["progress"],
-                        exit_now_state="profit" if exit_now>0 else "loss" if exit_now<0 else "flat")
+                        exit_now_state="relative_baseline" if independent else
+                        "profit" if exit_now>0 else "loss" if exit_now<0 else "flat")
         variants=[dict(base,comparison="market_all")]
         news=context["news"]
         if news is not None:
@@ -392,6 +432,8 @@ class PatternProfitLearning:
                        recorded_at=_iso(now),context=context,estimate=estimate,
                        exit_now_net=None if exit_now is None else str(exit_now),
                        order_authorized=False,actual_fills=False)
+            if independent:
+                saved["net_basis"]="incremental_vs_sell_now"
             self.db.execute("INSERT INTO pattern_forecasts VALUES(?,?,?,?,?,?)",
                             (fid,ident,profile,episode["session"],_iso(now),_json(saved)))
             result.append(saved)
@@ -406,7 +448,9 @@ class PatternProfitLearning:
         exact instrument/session/entry-exit candidate.
         """
         contextual=isinstance(pattern,ContextTrigger)
-        if (not isinstance(pattern,(Pattern,ContextTrigger,ContextExitPattern)) or not isinstance(costs,CostEstimate)
+        independent=isinstance(pattern,HoldingCandidate)
+        stage="hold" if independent else "entry"
+        if (not isinstance(pattern,(Pattern,ContextTrigger,ContextExitPattern,HoldingCandidate)) or not isinstance(costs,CostEstimate)
                 or not isinstance(history,(list,tuple))
                 or len(history)!=(1 if contextual else len(pattern.entry)+1)
                 or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
@@ -416,6 +460,8 @@ class PatternProfitLearning:
         for q in history:
             self._quote(q)
         q=history[-1]; market=_market(q)
+        if independent and q.instrument_type!="stock":
+            raise ValueError("Independent holding candidate requires stock evidence")
         if (any(_market(x)!=market for x in history)
                 or len({x.evidence_id for x in history})!=len(history)):
             raise ValueError("Mixed or duplicate entry evidence")
@@ -439,7 +485,7 @@ class PatternProfitLearning:
             now=self.ledger._now()
             # A fill consuming any sibling alternative consumes this entry
             # signal for all sizes on the same observation, not just one ID.
-            if trade_state is not None:
+            if trade_state is not None and not independent:
                 consumed=set(trade_state["consumed_prediction_ids"])
                 siblings=self.db.execute("""SELECT f.id FROM pattern_forecasts f
                     JOIN pattern_episodes e ON e.id=f.episode_id
@@ -472,12 +518,12 @@ class PatternProfitLearning:
                     return dict(status="already_recorded",episode_id=ident,order_authorized=False)
                 if not q.available_at<=now<=q.event_at+FRESH or now>=cutoff_at:
                     return dict(status="stale_decision",order_authorized=False)
-                start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else history[0].event_at
+                start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else min(history[0].event_at,q.event_at-timedelta(microseconds=1))
                 context=self._context(q,start,conditions,news,now)
                 if trade_state is not None:
-                    if state_profile(trade_state,q,now,"entry") is None:
+                    if state_profile(trade_state,q,now,stage) is None or (independent and trade_state["quantity"]!=costs.quantity):
                         return dict(status="trade_state_stage_mismatch",order_authorized=False)
-                    consumed=set(trade_state["consumed_prediction_ids"])
+                    consumed=set() if independent else set(trade_state["consumed_prediction_ids"])
                     if any(fid in consumed for (fid,) in self.db.execute(
                             "SELECT id FROM pattern_forecasts WHERE episode_id=?",(ident,))):
                         return dict(status="entry_trigger_already_consumed",order_authorized=False)
@@ -498,12 +544,12 @@ class PatternProfitLearning:
                 if count>MAX_PROFILES-3:
                     return dict(status="bounded_checkpoint_limit",order_authorized=False)
                 return dict(status="entry_reevaluated",episode_id=ident,
-                            forecasts=self._freeze(ident,prior,q,context,"entry",now),
+                            forecasts=self._freeze(ident,prior,q,context,stage,now),
                             order_authorized=False)
             if not q.available_at<=now<=q.event_at+FRESH or now>=cutoff_at:
                 raise ValueError("Cannot issue stale or retrospective entry")
-            if min(q.bid_size,q.ask_size)<costs.quantity:
-                return dict(status="insufficient_entry_size",order_authorized=False)
+            if (q.bid_size if independent else min(q.bid_size,q.ask_size))<costs.quantity:
+                return dict(status="exit_now_size_unverified" if independent else "insufficient_entry_size",order_authorized=False)
             if self.db.execute("SELECT 1 FROM pattern_episodes WHERE market=? AND pattern=? AND status IN ('open','unresolved')",
                                (market,storage_pattern)).fetchone():
                 return dict(status="prior_episode_open_or_unresolved",order_authorized=False)
@@ -514,12 +560,12 @@ class PatternProfitLearning:
                                   (market,storage_pattern)).fetchone()
             if prior and history[0].event_at<_instant(json.loads(prior[0])["last"]["event_at"]):
                 return dict(status="overlapping_entry_sequence",order_authorized=False)
-            start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else history[0].event_at
+            start=q.event_at-timedelta(seconds=pattern.lookback_seconds) if contextual else min(history[0].event_at,q.event_at-timedelta(microseconds=1))
             if contextual and (conditions is None or news is None):
                 return dict(status="context_trigger_unknown",order_authorized=False)
             context=self._context(q,start,conditions,news,now)
             if trade_state is not None:
-                if state_profile(trade_state,q,now,"entry") is None:
+                if state_profile(trade_state,q,now,stage) is None or (independent and trade_state["quantity"]!=costs.quantity):
                     return dict(status="trade_state_stage_mismatch",order_authorized=False)
                 context["trade_state"]=trade_state
             if contextual:
@@ -546,6 +592,8 @@ class PatternProfitLearning:
                          cutoff=_iso(cutoff_at),cutoff_offset_seconds=(q.session_end-cutoff_at).total_seconds(),
                          gap_seconds=max_gap.total_seconds(),costs=costs.record(),window=window_sessions,
                          minimum=min_support,recorded_at=_iso(now),observations=0)
+            if independent:
+                episode.update(holding_basis="sell_now",incremental_cost=pattern.incremental_cost)
             if isinstance(pattern.exit,ContextExit):
                 episode["exit_trigger"]=pattern.exit.record()
             if contextual:
@@ -553,8 +601,8 @@ class PatternProfitLearning:
                                trigger_context=context)
             self.db.execute("INSERT INTO pattern_episodes VALUES(?,?,?,?,?,?,?)",
                             (ident,market,storage_pattern,episode["session"],_iso(now),"open",_json(episode)))
-            forecasts=self._freeze(ident,episode,q,context,"entry",now)
-            return dict(status="issued",episode_id=ident,forecasts=forecasts,order_authorized=False)
+            forecasts=self._freeze(ident,episode,q,context,stage,now)
+            return dict(status="holding_issued" if independent else "issued",episode_id=ident,forecasts=forecasts,order_authorized=False)
 
     def hold(self,ident,reference,*,conditions=None,news=None,trade_state=None):
         """Freeze hold-versus-exit-now comparison at an observed open episode.
@@ -570,7 +618,7 @@ class PatternProfitLearning:
             if not row or row[0]!=_market(reference) or row[1]!="open":
                 raise ValueError("Expected matching open research episode")
             ep=json.loads(row[2])
-            if (reference.record()!=ep["last"] or (ep["observations"]<1 and trade_state is None)
+            if (reference.record()!=ep["last"] or (ep["observations"]<1 and trade_state is None and ep.get("holding_basis")!="sell_now")
                     or not reference.available_at<=now<=reference.event_at+FRESH
                     or now>=_instant(ep["cutoff"])):
                 raise ValueError("Hold forecast requires latest fresh continuation")
@@ -587,9 +635,10 @@ class PatternProfitLearning:
                 entries={fid for fid,encoded in self.db.execute(
                     "SELECT id,payload FROM pattern_forecasts WHERE episode_id=?",(ident,))
                     if json.loads(encoded)["profile"]["stage"]=="entry"}
-                if (profile is None or fill.get("action")!="BUY"
-                        or trade_state["quantity"]!=ep["costs"]["quantity"]
-                        or not entries.intersection(fill.get("prediction_ids",[]))):
+                independent=ep.get("holding_basis")=="sell_now"
+                if (profile is None or trade_state["quantity"]!=ep["costs"]["quantity"]
+                        or (not independent and (fill.get("action")!="BUY"
+                        or not entries.intersection(fill.get("prediction_ids",[]))))):
                     return dict(status="trade_state_episode_unmatched",order_authorized=False)
                 context["trade_state"]=trade_state
             count=self.db.execute("SELECT count(*) FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchone()[0]
@@ -603,12 +652,19 @@ class PatternProfitLearning:
         exit_record=exit_quote.record() if exit_quote else None
         ep["terminal"]=dict(status=status,reason=reason,exit=exit_record,
                             net=None if net is None else str(net),evaluated_at=_iso(now))
+        if ep.get("holding_basis")=="sell_now":
+            ep["terminal"]["net_basis"]="incremental_vs_initial_sell_now"
         self.db.execute("UPDATE pattern_episodes SET status=?,payload=? WHERE id=?",
                         (status,_json(ep),ident))
         for fid,encoded in self.db.execute("SELECT id,payload FROM pattern_forecasts WHERE episode_id=?",(ident,)).fetchall():
             f=json.loads(encoded); valid=status=="resolved" and exit_quote.event_at>_instant(f["recorded_at"])
             observed=net if valid else None
             delta=observed-Decimal(f["exit_now_net"]) if valid and f["exit_now_net"] is not None else None
+            independent=ep.get("holding_basis")=="sell_now"
+            if independent:
+                # Each checkpoint grades its own sell-now bid, not a
+                # fabricated acquisition cost or the earlier checkpoint.
+                observed=delta
             probs=f["estimate"]["probabilities"]
             brier=None
             if valid and probs is not None:
@@ -626,6 +682,9 @@ class PatternProfitLearning:
                        brier=brier,hold_improvement_brier=hold_brier,
                        holding_seconds=(exit_quote.available_at-_instant(ep["entry"]["available_at"])).total_seconds() if valid else None,
                        exit=exit_record,actual_fills=False,order_authorized=False)
+            if independent:
+                grade["net_basis"]="incremental_vs_sell_now"
+                grade["holding_seconds"]=(exit_quote.available_at-_instant(f["reference"]["available_at"])).total_seconds() if valid else None
             self.db.execute("INSERT INTO pattern_grades VALUES(?,?,?)",(fid,_iso(now),_json(grade)))
 
     def evaluate_context_exit(self,reference,trigger,*,as_of,conditions=None,news=None):
