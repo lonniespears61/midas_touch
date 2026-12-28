@@ -19,7 +19,7 @@ from statistics import median
 from midas_core.initial_decisions import _previous_session
 from midas_core.prospective_outcome_ledger import Observation,_iso
 from midas_core.pythagoras import utc
-from midas_core.pattern_profit_learning import Conditions
+from midas_core.pattern_profit_learning import Conditions,_distribution
 from midas_core.trade_pattern_research import movement
 from midas_core.trade_opportunity import FRESH
 from midas_core.session_calendar import ET,session_hours
@@ -32,8 +32,9 @@ VERSION="multiday-stock-discovery.v1"
 
 def _stats(values):
     n=len(values)
-    wins=sum(v>0 for v in values)
-    losses=sum(v<0 for v in values)
+    dist=_distribution(values)
+    wins=dist["counts"]["profit"]
+    losses=dist["counts"]["loss"]
     total=sum(values,Decimal(0))
     balance=peak=drawdown=Decimal(0)
     for v in values:
@@ -41,8 +42,8 @@ def _stats(values):
         peak=max(peak,balance)
         drawdown=max(drawdown,peak-balance)
     return dict(completed=n,positive=wins,negative=losses,flat=n-wins-losses,
-                observed_net=str(total),observed_average_net=str(total/n) if n else None,
-                observed_profitable_fraction=str(Decimal(wins)/n) if n else None,
+                observed_net=str(total),observed_average_net=dist["expected_net"],
+                observed_profitable_fraction=dist["probabilities"]["profit"],
                 observed_worst_net=str(min(values)) if n else None,
                 observed_best_net=str(max(values)) if n else None,
                 closed_trade_drawdown=str(drawdown))
@@ -147,7 +148,7 @@ def _replay(entry_pattern,exit_pattern,signals,selected,costs,carry):
             if state!=pattern:
                 continue
             counts["entry_signals"]+=1
-            if i<len(exit_pattern)+1:
+            if i<len(exit_pattern):
                 counts["insufficient_exit_history"]+=1
                 continue
             if q is None:
@@ -372,6 +373,8 @@ def _event_rows(quotes,contexts,instrument,as_of,provenance,lengths,
             # independently verified explicit state is a discoverable label.
             labels={k:v for k,v in context_record["labels"].items()
                     if v!="unknown"}
+        if clock>=q.session_end:
+            raise ValueError("Decision clock outside regular session")
         if set(labels)!=set(feature_names):
             missing_context+=1
         continuous=_event_coverage(last,q,max_gap)
@@ -404,6 +407,10 @@ def _match(key,labels):
     unknown=False
     for name,value in key:
         if name not in labels:
+            # Sequence warmup/reset is not an observed movement signal.
+            # Missing external features, in contrast, remain unknown.
+            if name.startswith("quote_sequence_"):
+                return False
             unknown=True
         elif labels[name]!=value:
             return False
@@ -417,8 +424,9 @@ def _event_replay(entry_key,exit_key,rows,costs,carry):
     hold_values={}
     hold_missing=Counter()
     checkpoints={}
+    checkpoint_seen=set()
     unresolved=None
-    for i,r in enumerate(rows):
+    for r in rows:
         q=r["quote"]
         if not r["continuous"] and position is not None:
             unresolved="coverage_gap_while_held"
@@ -436,6 +444,7 @@ def _event_replay(entry_key,exit_key,rows,costs,carry):
                 continue
             position=r
             checkpoints={}
+            checkpoint_seen=set()
             entries["entries"]+=1
             continue
         state=_match(exit_key,r["labels"])
@@ -463,13 +472,15 @@ def _event_replay(entry_key,exit_key,rows,costs,carry):
                 hold_values.setdefault(k,[]).append(delta)
             position=None
             checkpoints={}
+            checkpoint_seen=set()
             continue
         entries["hold_decisions"]+=1
         # At most one checkpoint per condition per episode, as in the
         # existing conditional Pi/Ben learning. No repeated-tick weighting.
         for k in r["keys"]:
-            if k in checkpoints:
+            if k in checkpoint_seen:
                 continue
+            checkpoint_seen.add(k)
             if q.bid_size<costs.quantity:
                 hold_missing[k]+=1
                 continue
