@@ -320,6 +320,20 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                     return finish("prediction_already_consumed_by_fill",review=bool(held))
                 if forecast.get("context",{}).get("trade_state")!=trade_state:
                     return finish("forecast_trade_state_evidence_mismatch",review=bool(held))
+        multi_hold=independent_hold and selected_profile.get("holding_scope")=="multi_session"
+        if multi_hold and (cutoff is not None or not overnight):
+            return finish("multi_session_authorization_required",review=True)
+        if multi_hold:
+            carry=_decimal(selected_profile["carry_per_session"])
+            if (q.session_kind!="regular" or not label(selected_profile["continuation_scope"])
+                    or carry<0 or type(selected_profile["max_sessions"]) is not int
+                    or not 2<=selected_profile["max_sessions"]<=16
+                    or type(selected_profile["sessions_elapsed"]) is not int
+                    or not 0<=selected_profile["sessions_elapsed"]<selected_profile["max_sessions"]
+                    or selected_profile.get("cutoff_offset_seconds")!=0
+                    or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
+                    or selected_profile.get("gap_seconds")!=max_gap.total_seconds()):
+                return finish("multi_session_forecast_unverified",review=True)
         # A selected, historically supported terminal rule can itself
         # recommend an exit. No forecast of future profit is invented at
         # the terminal observation. It must be bound to actual inventory,
@@ -331,7 +345,7 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                     or rule["provenance"]!=provenance or not _time(rule["frozen_at"])<q.event_at
                     or selected["instrument"]!=q.contract.instrument or selected["feed"]!=q.feed
                     or selected["session_kind"]!=q.session_kind or selected["stage"]!="hold"
-                    or cutoff is None or selected.get("cutoff_offset_seconds")!=(q.session_end-cutoff).total_seconds()
+                    or (not multi_hold and (cutoff is None or selected.get("cutoff_offset_seconds")!=(q.session_end-cutoff).total_seconds()))
                     or not isinstance(max_gap,timedelta) or not timedelta(0)<max_gap<=timedelta(minutes=30)
                     or selected.get("gap_seconds")!=max_gap.total_seconds()
                     or not isinstance(costs,CostEstimate) or costs.quantity!=held
