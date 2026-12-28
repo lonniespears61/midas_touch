@@ -37,6 +37,7 @@ def _screen(d,audit):
         return (audit["status"]=="account_verified"
                 and audit["budget_status"]=="candidate_funded_and_risk_screened"
                 and audit["risk_screen_approved"] is True
+                and _label(audit["snapshot_id"])
                 and audit["snapshot_id"]==d["position_review_id"]
                 and _label(audit["mode_evidence_id"])
                 and _label(audit["funds_evidence_id"])
@@ -45,6 +46,9 @@ def _screen(d,audit):
                 and needed>0
                 and _money(audit["proposed_purchase_plus_costs"])==needed
                 and _money(audit["available_funds"])>=needed
+                and _money(audit["equity"])>0
+                and _money(audit["committed"])>=0
+                and _money(audit["daily_realized_pnl"]).is_finite()
                 and _money(d["entry_budget"])>=needed)
     except (KeyError,TypeError,ValueError,InvalidOperation):
         return False
