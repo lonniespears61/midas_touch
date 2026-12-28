@@ -46,7 +46,7 @@ class DecisionTradeTests(unittest.TestCase):
         self.runtime=PaperDecisionRuntime(self.broker,authority=object(),
             read_decision=self.bridge,read_snapshot=self.read_snapshot,authorized=self.auth,
             stopped=self.stop,suspension=AnomalySuspension(root/"orders.sqlite"),
-            clock=lambda:self.now,read_verified_account_mode=lambda:ExecutionMode.PAPER)
+            clock=lambda:self.now,read_verified_account_mode=lambda account:ExecutionMode.PAPER)
 
     def record(self,action="BUY",*,batch=False,selected=True,candidate=False,**changes):
         buying=action=="BUY"
@@ -96,7 +96,7 @@ class DecisionTradeTests(unittest.TestCase):
 
     def test_no_trade_hold_and_unselected_do_not_submit(self):
         for key in (self.record("HOLD"),self.record("NO TRADE"),
-                    self.record(batch=True,selected=False),self.record(candidate=True)):
+                    self.record(batch=True,selected=False,reason="unselected"),self.record(candidate=True,reason="candidate")):
             with self.assertRaises(ValueError):
                 self.runtime.execute(key)
         self.broker._submit_approved.assert_not_called()
