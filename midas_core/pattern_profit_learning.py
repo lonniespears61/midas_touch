@@ -683,8 +683,19 @@ class PatternProfitLearning:
                     "SELECT id,payload FROM pattern_forecasts WHERE episode_id=?",(ident,))
                     if json.loads(encoded)["profile"]["stage"]=="entry"}
                 independent=ep.get("holding_basis")=="sell_now"
+                # Complex lot histories may be linked to a purchase episode
+                # only when all remaining shares belong to that exact
+                # original full-size acquisition. Otherwise use a standalone
+                # stock sell-now candidate at the reconciled residual size.
+                lots=trade_state.get("remaining_lots")
+                complex_lineage=lots is not None and (
+                    len(lots)!=1 or not entries.intersection(lots[0].get("prediction_ids",[]))
+                    or lots[0]["quantity"]!=ep["costs"]["quantity"]
+                    or fill.get("order_filled_quantity")!=ep["costs"]["quantity"]
+                    or fill.get("requested_quantity")!=ep["costs"]["quantity"]
+                    or fill.get("quantity")!=ep["costs"]["quantity"])
                 if (profile is None or trade_state["quantity"]!=ep["costs"]["quantity"]
-                        or (not independent and (fill.get("action")!="BUY"
+                        or (not independent and (complex_lineage or fill.get("action")!="BUY"
                         or not entries.intersection(fill.get("prediction_ids",[]))))):
                     return dict(status="trade_state_episode_unmatched",order_authorized=False)
                 context["trade_state"]=trade_state
