@@ -226,7 +226,7 @@ EVIDENCE_VERSION="evidence-driven-decision.v1"
 def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
            exit_cutoff=None,max_gap=None,costs=None,entry_budget=None,
            admission=None,overnight_authorization_id=None,forecast=None,
-           rule=None,**legacy_context):
+           rule=None,contextual_exit=None,**legacy_context):
     """Compare estimated incremental net outcomes using a frozen Pi forecast.
 
     The trusted caller verifies instrument/position/rule lineage and chooses
@@ -294,6 +294,53 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
                 return sell("mandatory_exit_cutoff") if held else finish("entry_cutoff_reached")
         elif not overnight:
             return finish("unverified_exit_cutoff",review=bool(held))
+        # A selected, historically supported terminal rule can itself
+        # recommend an exit. No forecast of future profit is invented at
+        # the terminal observation. It must be bound to actual inventory,
+        # the frozen hold profile, and the current verified context.
+        if held and isinstance(rule,dict) and isinstance(rule.get("profile"),dict) and "exit_trigger" in rule["profile"]:
+            selected=rule["profile"]
+            if (not label(rule["rule_id"]) or not label(rule["evidence_id"])
+                    or rule["trade_type"]!=trade_type or rule["instrument"]!=q.contract.instrument
+                    or rule["provenance"]!=provenance or not _time(rule["frozen_at"])<q.event_at
+                    or selected["instrument"]!=q.contract.instrument or selected["feed"]!=q.feed
+                    or selected["session_kind"]!=q.session_kind or selected["stage"]!="hold"
+                    or not isinstance(costs,CostEstimate) or costs.quantity!=held
+                    or selected["costs"]!=costs.record()
+                    or position.get("hold_profile")!=selected
+                    or not label(position.get("hold_profile_evidence_id"))):
+                return finish("contextual_exit_rule_or_holding_unverified",review=True)
+            if (not isinstance(contextual_exit,dict)
+                    or contextual_exit.get("order_authorized") is not False
+                    or contextual_exit.get("actual_fills") is not False
+                    or contextual_exit.get("reference")!=q.record()
+                    or contextual_exit.get("pattern")!=selected["pattern"]
+                    or contextual_exit.get("trigger")!=selected["exit_trigger"]
+                    or not q.available_at<=_time(contextual_exit["evaluated_at"])<=now
+                    or contextual_exit.get("status") not in ("matched","not_matched")):
+                return finish("contextual_exit_evidence_unknown",review=True)
+            event=contextual_exit["context"]["news"]
+            feature=contextual_exit["context"]["market"]
+            trigger=selected["exit_trigger"]
+            if (not isinstance(event,dict) or not label(event["coverage_id"])
+                    or not _time(event["start"])<=q.event_at-timedelta(seconds=trigger["lookback_seconds"])
+                    or not q.event_at<=_time(event["through"])<=_time(event["available_at"])<=now
+                    or feature["version"]!=trigger["feature_version"]
+                    or feature["reference_id"]!=q.evidence_id
+                    or not q.available_at<=_time(feature["available_at"])<=now
+                    or any(k not in feature["labels"] or feature["labels"][k]=="unknown"
+                           for k in trigger["labels"])):
+                return finish("contextual_exit_evidence_unknown",review=True)
+            matched=all(feature["labels"][k]==v for k,v in trigger["labels"].items())
+            if matched!=(contextual_exit["status"]=="matched") or (matched and not event["event_ids"]):
+                return finish("contextual_exit_evidence_conflicting",review=True)
+            if matched:
+                result.update(rule_id=rule["rule_id"],pattern=selected["pattern"],
+                              costs=costs.record(),contextual_exit=contextual_exit,
+                              estimate_status="selected_terminal_rule_no_new_profit_forecast")
+                result["evidence_ids"].extend([rule["evidence_id"],position["hold_profile_evidence_id"],
+                                               event["coverage_id"],*feature["evidence_ids"]])
+                return sell("selected_contextual_exit_matched")
         # No selected rule means no speculative fallback. The declared
         # profile must have been frozen before the current observation.
         if not isinstance(rule,dict) or not isinstance(forecast,dict):
@@ -397,7 +444,7 @@ def decide(trade_type,quotes,*,as_of,provenance,position,scope_id,
 
 
 def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
-                          costs,max_gap,exit_cutoff,context):
+                          costs,max_gap,exit_cutoff,context,contextual_exit=None):
     """Route a fresh learner observation into Joe; do not select on outcomes.
 
     Context is a trusted, read-only adapter's independently verified position,
@@ -439,9 +486,10 @@ def decide_from_forecasts(reference,forecasts,*,as_of,provenance,scope_id,
              scope_id=scope_id,costs=costs,max_gap=max_gap,exit_cutoff=exit_cutoff,
              position=context["position"],rule=rule,forecast=chosen,
              entry_budget=context.get("entry_budget"),admission=context.get("admission"),
-             overnight_authorization_id=context.get("overnight_authorization_id"))
+             overnight_authorization_id=context.get("overnight_authorization_id"),
+             contextual_exit=contextual_exit)
     return dict(status=("ambiguous_forecast" if len(matching)>1 else
-                        "decision_recorded" if chosen is not None else "no_matching_forecast"),
+                        "decision_recorded" if chosen is not None or d["reason"]=="selected_contextual_exit_matched" else "no_matching_forecast"),
                 reference_id=reference.evidence_id,matching_forecasts=len(matching),
                 review_required=d["review_required"] or len(matching)>1,decision=d,
                 **({"context_evidence":context["context_evidence"]}
