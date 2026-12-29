@@ -169,6 +169,36 @@ class PatternProfitTests(unittest.TestCase):
         self.assertEqual(len(b["forecasts"]),1)
         self.assertEqual(b["forecasts"][0]["estimate"]["resolved"],1)
 
+    def test_ben_matched_news_feedback_uses_same_checkpoint_and_outcome(self):
+        from midas_core.ben_learning import matched_news_feedback
+        self.ledger.db.executescript("""CREATE TABLE news_observations(
+            id INTEGER PRIMARY KEY,story TEXT,version TEXT,seen_at TEXT,ingested_at TEXT,payload TEXT);""")
+        for start in (0,300):
+            h=self.history(start)
+            ctx=dict(scope="verified-scope",coverage_id="proof"+str(start),
+                     start=h[0].event_at,through=h[-1].event_at,
+                     available_at=h[-1].available_at,event_ids=[])
+            self.issue(h,news=ctx)
+            self.advance(self.q(start+181,"2.40"))
+            self.advance(self.q(start+242,"2.35"))
+        result=matched_news_feedback(self.ledger,since=T,through=self.now,limit=1)
+        self.assertTrue(result["more"])
+        self.assertEqual(result["rows"][0]["status"],"unscored")
+        result=matched_news_feedback(self.ledger,since=T,through=self.now,
+                                     after=result["next_after"],limit=1)
+        self.assertFalse(result["more"])
+        row=result["rows"][0]
+        self.assertEqual(row["news_state"],"covered_no_event")
+        self.assertEqual(row["status"],"paired_scored")
+        self.assertEqual(Decimal(row["brier_improvement"]),0)
+        self.assertFalse(result["method_selected"])
+        # Mismatched outcome must never become evidence of improvement.
+        with self.ledger.db:
+            self.ledger.db.execute("UPDATE pattern_grades SET payload=json_set(payload,'$.net','999') WHERE forecast_id=?",
+                                   (row["conditioned_id"],))
+        again=matched_news_feedback(self.ledger,since=T,through=self.now)
+        self.assertEqual(again["rows"][-1]["status"],"outcome_mismatch")
+
     def test_no_backfill_and_quote_provenance_guard(self):
         h=self.history()
         self.now=h[-1].available_at+20*S
