@@ -265,3 +265,99 @@ def pattern_feedback(ledger, *, since, through, matured_only=False, after=None, 
                            financial_basis="modeled_quote_outcome",actual_fills=False))
     return dict(empty,rows=output,more=len(rows)>limit,
                 next_after=[rows[limit-1][3],rows[limit-1][0]] if len(rows)>limit else None)
+
+
+def matched_news_feedback(ledger, *, since, through, after=None, limit=128):
+    """Read frozen matched market/news forecasts, not independent trade counts.
+
+    A pair must share the episode, checkpoint, observed exit and net basis.
+    Unscored and missing pairs are retained as explicit evidence gaps. No
+    weighting or promotion is performed by this read-only review.
+    """
+    import json
+    from decimal import Decimal
+    from midas_core.prospective_outcome_ledger import ProspectiveLedger,_iso,_json
+    from midas_core.pythagoras import utc
+    if not isinstance(ledger,ProspectiveLedger) or type(limit) is not int or not 1<=limit<=512:
+        raise ValueError("Bounded existing-ledger review required")
+    start,end=_iso(since),_iso(through)
+    if start>end or utc(through)>utc(ledger.clock()):
+        raise ValueError("Invalid review clock")
+    if after is not None and (not isinstance(after,(tuple,list)) or len(after)!=2
+            or not all(isinstance(x,str) for x in after) or not start<=after[0]<=end):
+        raise ValueError("Invalid review continuation")
+    db=ledger.db
+    result=dict(provenance=ledger.provenance,since=start,through=end,rows=[],
+                more=False,next_after=None,actual_fills=False,order_authorized=False,
+                method_selected=False)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='pattern_forecasts' AND type='table'").fetchone():
+        return result
+    params=[start,end]
+    seek=""
+    if after is not None:
+        seek=" AND (f.recorded_at,f.id)>(?,?)"
+        params.extend(after)
+    params.append(limit+1)
+    baselines=db.execute("""SELECT f.id,f.episode_id,f.recorded_at,f.payload,f.session
+        FROM pattern_forecasts f WHERE f.recorded_at BETWEEN ? AND ?
+        AND json_extract(f.profile,'$.comparison')='matched_market'"""+seek+
+        " ORDER BY f.recorded_at,f.id LIMIT ?",params).fetchall()
+    for fid,episode,recorded,encoded,session in baselines[:limit]:
+        base=json.loads(encoded)
+        ctx=base.get("context",{}).get("news") or {}
+        state=ctx.get("state")
+        row=dict(baseline_id=fid,episode_id=episode,recorded_at=recorded,session=session,
+                 news_state=state,scope=ctx.get("scope"),status="missing_pair",
+                 conditioned_id=None,brier_improvement=None)
+        result["rows"].append(row)
+        if state not in ("event","covered_no_event") or ctx.get("scope")!=base["profile"].get("news_scope"):
+            row["status"]="invalid_coverage"
+            continue
+        profile=dict(base["profile"],comparison="market_plus_news",news_state=state)
+        match=db.execute("""SELECT id,payload,recorded_at,session FROM pattern_forecasts
+            WHERE episode_id=? AND profile=?""",(episode,_json(profile))).fetchone()
+        if match is None:
+            continue
+        nid,npayload,nrecorded,nsession=match
+        news=json.loads(npayload)
+        row["conditioned_id"]=nid
+        if (recorded!=nrecorded or session!=nsession or base["recorded_at"]!=recorded
+                or news["recorded_at"]!=recorded or base["reference"]!=news["reference"]
+                or base["context"]!=news["context"] or base.get("exit_now_net")!=news.get("exit_now_net")
+                or base.get("net_basis")!=news.get("net_basis")):
+            row["status"]="checkpoint_mismatch"
+            continue
+        grades=[]
+        for ident in (fid,nid):
+            grade=db.execute("SELECT evaluated_at,payload FROM pattern_grades WHERE forecast_id=? AND evaluated_at<=?",
+                             (ident,end)).fetchone()
+            grades.append((grade[0],json.loads(grade[1])) if grade else None)
+        if any(g is None for g in grades):
+            row["status"]="pending"
+            continue
+        (bt,bg),(nt,ng)=grades
+        if bt!=nt or bt<recorded or any(bg.get(k)!=ng.get(k) for k in
+            ("status","exit","net","incremental_net","net_basis","holding_seconds")):
+            row["status"]="outcome_mismatch"
+            continue
+        if bg["status"]!="resolved":
+            row["status"]="unresolved"
+            continue
+        if bg.get("actual_fills") is not False or ng.get("actual_fills") is not False:
+            row["status"]="invalid_provenance"
+            continue
+        if any(g.get("brier") is None for g in (bg,ng)):
+            row["status"]="unscored"
+            continue
+        scores=[Decimal(g["brier"]) for g in (bg,ng)]
+        if any(not v.is_finite() or not 0<=v<=2 for v in scores):
+            row["status"]="invalid_score"
+            continue
+        row.update(status="paired_scored",baseline_brier=str(scores[0]),
+                   conditioned_brier=str(scores[1]),brier_improvement=str(scores[0]-scores[1]),
+                   modeled_net=bg["net"],evaluated_at=bt)
+    result["more"]=len(baselines)>limit
+    if result["more"]:
+        last=baselines[limit-1]
+        result["next_after"]=[last[2],last[0]]
+    return result
