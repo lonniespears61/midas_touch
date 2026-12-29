@@ -1,6 +1,19 @@
 # MIDAS LEARN progress
 
-Updated **2026-12-29 14:06 UTC**. Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
+Updated **2026-12-29 23:04 UTC**. Trading suspended. Current assignment: DATA accessibility inventory only; prior development/research suspended. No orders, purchases, service changes or new programs.
+
+## DATA accessibility inventory — initial publication
+
+Previous development/research is suspended at its saved continuation points. This assignment only inventories existing data. **GREEN** means the stated data/access capability is verified; **RED** means a specified coverage or access requirement is missing. Raw local files are not accessible to ChatGPT merely because their paths appear here. GitHub permits independent review of this metadata and existing published reports; source-specific permission for additional market-derived distributions or article content is not established, so none is newly exported.
+
+| Dataset | Existing data/location | Range/fields already verified | Latest verified collection | Status / missing data | ChatGPT independent access / next inventory check |
+|---|---|---|---|---|---|
+| SPY options | C:/PremarketResearch/raw/OPRA.PILLAR/WP2H; C:/Dev/midas_data/webull-evidence.sqlite3 | Historical 67 sessions, July 29–October 30, 2026: exact contract mappings, interval timestamps, bid/ask and sizes. Webull captures include identities, quotes and bars. | Existing evidence confirms collection on Dec 28; overall collector cycle Dec 29 14:03:20 UTC, not yet a fresh option-specific check. | GREEN local archive readable; RED complete current quote coverage, size semantics and costs. | GREEN metadata/prior reports; RED direct local rows and unverified additional redistribution. Next bounded check: option capture timestamps and field names. |
+| Short-term stocks / holdings | C:/PremarketResearch/data/raw/EQUS.MINI/WP2H; C:/Dev/midas_data/collector-private.sqlite3 | Existing all-stock historical OHLCV deliveries; current holdings journal is private. Precise delivery ranges to be copied from existing manifests. | Previous indexed check found no US_STOCK snapshots; no fresh brokerage reconciliation claimed. | GREEN historical archive presence; RED executable stock quotes and verified current holdings/account reconciliation. | GREEN metadata; RED local data/account details. Next bounded check: delivery metadata and sanitized journal timestamps/count only. |
+| FMP-style stocks | Existing PremarketResearch scanner outputs/code and same EQUS archive; Webull evidence journal | Historical prices/volume are available; dated public float, eligible candidate inventory and executable quotes not established. | Latest verified collector reports dated-public-float/prior-close eligibility gap. | RED current FMP admission and complete candidate data. This is not a verified FMP-vendor dataset. | GREEN gap/manifest metadata; RED independently reviewable admitted-candidate evidence. Next: reuse existing manifest and check latest collector inventory metadata only. |
+| News | LocalAppData/Midas/Launch/cronkite.sqlite3; C:/Dev/midas_data/spy-learning.sqlite3; C:/Dev/midas_data/MIDAS_historical_news_pilot.zip | Versions, first-seen/publication clocks, source/relevance/credibility metadata, durable polls and downstream descriptive windows. Exact journal range pending bounded endpoint check. | Five configured sources polled successfully Dec 29 14:00:37–14:01:30 UTC. | GREEN configured-source collection; RED comprehensive coverage, historical first-seen completeness and verified no-event controls. | GREEN metadata/prior reports; RED direct journal/articles. Next bounded check: earliest/latest observations and latest poll status. |
+
+No new aggregate market-price or article example is released without established redistribution permission. Operational examples and source metadata will complete this table. Existing research findings below are preserved history, not new research in this assignment.
 
 ## Collection and processing
 
