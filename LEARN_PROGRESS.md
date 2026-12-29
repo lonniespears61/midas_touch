@@ -1,6 +1,6 @@
 # MIDAS LEARN progress
 
-Updated **2026-12-29 06:21 UTC** (00:21 Central). Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
+Updated **2026-12-29 06:24 UTC** (00:21 Central). Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
 
 ## Collection and processing
 
@@ -18,7 +18,13 @@ Stored forecast total 2,588; outcome total 2,578. Ten forecasts lack a stored gr
 
 ## Current learning activity
 
-Recover prior findings rather than repeat finished audits. Begin a bounded chronological mathematical study using existing data/code. Owner now authorizes all historical data for chronological learning: a prediction may use only earlier available information; evaluated outcomes may enter subsequent learning. The older permanently sealed split instruction is superseded for this assignment, not permission for future leakage.
+Completed the first matched evaluation of actual frozen forecasts. Now opening the already-owned OPRA archive under the new chronological-learning authorization, using its existing installed DBN decoder; no download or new parser/dependency. Owner now authorizes all historical data for chronological learning: a prediction may use only earlier available information; evaluated outcomes may enter subsequent learning. The older permanently sealed split instruction is superseded for this assignment, not permission for future leakage.
+
+## Latest mathematical discovery
+
+**Previous-move conditioning did not improve this actual sample.** Across 1,280 matched forecasts with identical price observations, pooled Brier was **0.523678** and previous-move-conditioned Brier **0.532356** (lower is better): worsening **0.008678**. Difference was positive in premarket, regular and after-hours groups; only three Eastern sessions contribute, so this is descriptive, not broad significance or a profitability claim. Six unmatched cases excluded explicitly. Original probabilities/scores preserved; no rule or parameter promoted.
+
+[Detailed evidence and continuation](docs/LEARN_2026_12_29.md)
 
 ## Findings retained
 
@@ -37,8 +43,10 @@ Recover prior findings rather than repeat finished audits. Begin a bounded chron
 
 ## Next activity / exact continuation point
 
-Use C:/Dev/midas-decide (existing codex/decide-replay branch) for isolated offline research; preserve C:/Dev/midas-ops-recovery unfinished edits. Source journals in C:/Dev/midas_data remain read-only to research. First compare actual paired prequential directional forecasts and outcome errors by session/context, then pursue option-price and news relationships where evidence supports them. Do not reopen DECIDE/TRADE baseline development.
+Use C:/Dev/midas-decide (existing codex/decide-replay branch) for isolated offline research; preserve C:/Dev/midas-ops-recovery unfinished edits. Source journals in C:/Dev/midas_data remain read-only to research. Paired forecast comparison complete. Next: OPRA CBBO sampled quote path study, with exact contract mapping and interval-end clock, followed by news and underlying relationships. Keep quote-to-quote models separate from fills; unknown costs remain explicit. Do not reopen DECIDE/TRADE baseline development.
 
 ## Activity history
 
 - **2026-12-29 06:21 UTC:** Operational check completed and initial dashboard published. Current market/news/learner processes healthy for their scopes; complete quote coverage and external supervision remain RED. Dec 28 SPY regular bars complete; zero SPY capture backlog. Existing local operational-check.json saved under C:/Dev/midas_data/learn-overnight. No service changes.
+
+- **2026-12-29 06:24 UTC:** Matched actual forecast study completed; previous-move conditioning worse by 0.008678 Brier overall. No adaptive promotion. Native installed DBN decoder verified available; earlier __version__ AttributeError was only a version-property probe, not a decoder failure. Starting actual option-price research.
