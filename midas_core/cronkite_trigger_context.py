@@ -71,10 +71,11 @@ class CronkiteTriggerContext:
     def from_config(cls,evidence,path):
         return cls(evidence,json.loads(Path(path).read_text(encoding="utf-8-sig")))
 
-    def _health(self,as_of):
+    def _health(self,start,as_of):
         receipts=[]
         healthy=True
         stamp=as_of.timestamp()
+        begin=start.timestamp()
         for ident,interval in sorted(self.sources.items()):
             row=self.source.execute("""SELECT attempted,finished,state FROM poll_history
                 WHERE source=? AND attempted<=? ORDER BY attempted DESC LIMIT 1""",
@@ -88,6 +89,25 @@ class CronkiteTriggerContext:
             if (finished is None or not attempted<=finished<=stamp
                     or state!="ok" or stamp-finished>interval):
                 healthy=False
+            # Verify the entire requested interval, not merely current health.
+            anchor=self.source.execute("""SELECT attempted,finished,state FROM poll_history
+                WHERE source=? AND attempted<=? ORDER BY attempted DESC LIMIT 1""",
+                (ident,begin)).fetchone()
+            if anchor is None or anchor[1] is None or not anchor[0]<=anchor[1]<=begin or anchor[2]!="ok" or begin-anchor[1]>interval:
+                healthy=False
+            else:
+                prior=anchor[1]
+                receipts.append([ident,*anchor])
+                for a,f,state_at in self.source.execute("""SELECT attempted,finished,state FROM poll_history
+                    WHERE source=? AND attempted>? AND attempted<=? ORDER BY attempted""",
+                    (ident,anchor[0],stamp)):
+                    if f is None or not a<=f<=stamp or state_at!="ok" or f-prior>interval:
+                        healthy=False
+                        break
+                    receipts.append([ident,a,f,state_at])
+                    prior=f
+                if stamp-prior>interval:
+                    healthy=False
             if finished is not None and attempted<=finished<=stamp:
                 receipts.append([ident,attempted,finished,state])
             else:
@@ -112,7 +132,7 @@ class CronkiteTriggerContext:
         if any(row["payload"].get("source") not in self.sources
                or row["payload"].get("status") not in STATUSES for row in canonical):
             return None,None
-        health,receipts=self._health(as_of)
+        health,receipts=self._health(start,as_of)
         if not canonical and health!="recent_success":
             return None,None
         # Recheck append-only cursor after reading receipts; a racing source
