@@ -1,6 +1,6 @@
 # MIDAS LEARN progress
 
-Updated **2026-12-29 14:04 UTC** (08:04 Central). Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
+Updated **2026-12-29 14:10 UTC** (08:10 Central). Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
 
 ## Collection and processing
 
@@ -18,7 +18,7 @@ At the earlier 06:21 check: stored forecast total 2,588; outcome total 2,578. Te
 
 ## Current learning activity
 
-Completed matched actual-forecast evaluation and the 67-session OPRA sampled option-price study using the existing decoder. Next: examine collected news outcomes and event-driven holding relationships; no runtime model promotion. Owner now authorizes all historical data for chronological learning: a prediction may use only earlier available information; evaluated outcomes may enter subsequent learning. The older permanently sealed split instruction is superseded for this assignment, not permission for future leakage.
+Completed matched actual-forecast evaluation and the 67-session OPRA sampled option-price study using the existing decoder. Collected news outcomes now audited: 46 prospective completed probes represent only 16 distinct price windows. Next: event-driven holding relationships; no runtime model promotion. Owner now authorizes all historical data for chronological learning: a prediction may use only earlier available information; evaluated outcomes may enter subsequent learning. The older permanently sealed split instruction is superseded for this assignment, not permission for future leakage.
 
 ## Latest mathematical discovery
 
@@ -41,11 +41,11 @@ Completed matched actual-forecast evaluation and the 67-session OPRA sampled opt
 
 1. Exact option displayed-size semantics, historical/current transaction costs and modeled operating allocation: needed to translate quote paths into credible net-profit probabilities.
 2. Dated FMP public float and prior close; executable stock quotes and corporate-action continuity: needed for stock opportunity and holding studies.
-3. Market breadth, imbalance, liquidity/volatility, cross-market/economic expectations, institutional/options positioning and company characteristics: assess incremental predictive value against chronological matched baselines before requesting acquisition. Source/cost/test backlog will be expanded after the first mathematical increment. **No collection expansion tonight.**
+3. Market breadth, imbalance, liquidity/volatility, cross-market/economic expectations, institutional/options positioning and company characteristics: assess incremental predictive value against chronological matched baselines before requesting acquisition. Source/cost/test backlog is documented in the detailed evidence. **No collection expansion tonight.**
 
 ## Next activity / exact continuation point
 
-Use C:/Dev/midas-decide (existing codex/decide-replay branch) for isolated offline research; preserve C:/Dev/midas-ops-recovery unfinished edits. Source journals in C:/Dev/midas_data remain read-only to research. Paired forecast comparison complete. Completed OPRA results are in C:/Dev/midas_data/learn-overnight/opra-full. Next: collected news outcome analysis, then variable/event-driven holding research. Reuse research/learn_option_quotes.py; complete research-code regression before merge. Keep quote-to-quote models separate from fills; unknown costs remain explicit. Do not reopen DECIDE/TRADE baseline development.
+Use C:/Dev/midas-decide (existing codex/decide-replay branch) for isolated offline research; preserve C:/Dev/midas-ops-recovery unfinished edits. Source journals in C:/Dev/midas_data remain read-only to research. Paired forecast comparison complete. Completed OPRA results are in C:/Dev/midas_data/learn-overnight/opra-full. News audit complete. Next: variable/event-driven holding research. Reuse research/learn_option_quotes.py; complete research-code regression before merge. Keep quote-to-quote models separate from fills; unknown costs remain explicit. Do not reopen DECIDE/TRADE baseline development.
 
 ## Activity history
 
@@ -54,3 +54,5 @@ Use C:/Dev/midas-decide (existing codex/decide-replay branch) for isolated offli
 - **2026-12-29 06:24 UTC:** Matched actual forecast study completed; previous-move conditioning worse by 0.008678 Brier overall. No adaptive promotion. Native installed DBN decoder verified available; earlier __version__ AttributeError was only a version-property probe, not a decoder failure. Starting actual option-price research.
 
 - **2026-12-29 14:04 UTC:** Published full 67-session option findings and five-day block uncertainty; all three tested conditional models worse than baseline on all days. No promotion. Collector/news/learner active; learner cursor advanced to 3,080. PR #96 audit integration completed; existing branch retained for uncommitted LEARN utilities.
+
+- **2026-12-29 14:10 UTC:** News audit published: 87 probes, 62 completed, 16 completed retrospective windows excluded from prospective support; 46 prospective probes collapse to 16 unique windows. No verified no-event controls or news probability improvement. Research utility regression running; next independent work is event-driven holding.
