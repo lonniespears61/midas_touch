@@ -1,6 +1,6 @@
 # MIDAS LEARN progress
 
-Updated **2026-12-29 14:10 UTC** (08:10 Central). Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
+Updated **2026-12-29 14:06 UTC**. Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
 
 ## Collection and processing
 
@@ -55,4 +55,4 @@ Use C:/Dev/midas-decide (existing codex/decide-replay branch) for isolated offli
 
 - **2026-12-29 14:04 UTC:** Published full 67-session option findings and five-day block uncertainty; all three tested conditional models worse than baseline on all days. No promotion. Collector/news/learner active; learner cursor advanced to 3,080. PR #96 audit integration completed; existing branch retained for uncommitted LEARN utilities.
 
-- **2026-12-29 14:10 UTC:** News audit published: 87 probes, 62 completed, 16 completed retrospective windows excluded from prospective support; 46 prospective probes collapse to 16 unique windows. No verified no-event controls or news probability improvement. Research utility regression running; next independent work is event-driven holding.
+- **2026-12-29 14:06 UTC:** News audit published: 87 probes, 62 completed, 16 completed retrospective windows excluded from prospective support; 46 prospective probes collapse to 16 unique windows. No verified no-event controls or news probability improvement. Research utility regression running; next independent work is event-driven holding.
