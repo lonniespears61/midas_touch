@@ -56,6 +56,36 @@ def _option_payload(order, client_id):
             "position_intent": order["side"].upper()}
 
 
+def _stock_payload(order, client_id):
+    symbol=order["contract_id"]
+    limit=_amount(order.get("limit_price"),"limit price")
+    if (not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}",symbol)
+            or type(order["quantity"]) is not int or order["quantity"]<=0
+            or limit<=0 or order["order_type"]!="limit" or order["time_in_force"]!="day"
+            or order["side"] not in ("buy_to_open","sell_to_close")
+            or order.get("session_kind") not in ("regular","premarket","afterhours")):
+        raise ValueError("Verified whole-share day limit stock order required")
+    return dict(market="US",instrument_type="EQUITY",symbol=symbol,
+                side="BUY" if order["side"]=="buy_to_open" else "SELL",
+                quantity=str(order["quantity"]),client_order_id=client_id,combo_type="NORMAL",
+                order_type="LIMIT",limit_price=format(limit,"f"),time_in_force="DAY",
+                entrust_type="QTY",support_trading_session="CORE" if order["session_kind"]=="regular" else "ALL")
+
+
+def _stock_quote(client,order):
+    from webull.data.quotes.market_data import MarketData
+    api=MarketData(client.account_v2.client)
+    kwargs={} if order["session_kind"]=="regular" else {"extend_hour_required":True}
+    rows=paper_request("stock snapshot",api.get_snapshot,order["contract_id"],"US_STOCK",**kwargs)
+    if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
+        raise ValueError("Missing unique stock snapshot")
+    row=rows[0]
+    if (row.get("symbol")!=order["contract_id"] or row.get("currency")!="USD"
+            or str(row.get("instrument_id"))!=order["provider_instrument_id"]):
+        raise ValueError("Stock quote identity mismatch")
+    return {k:row.get(k) for k in ("symbol","delay_minutes","quote_time","bid","ask")}
+
+
 def _exclusive(method):
     @wraps(method)
     def operation(self, *args, **kwargs):
@@ -111,7 +141,8 @@ class WebullPaperOrders:
         if order.get("order_fingerprint") != fingerprint:
             raise ValueError("Joe's order fingerprint does not match")
         client_id = fingerprint[:32]
-        payload = _option_payload(order, client_id)
+        stock = order.get("instrument_type") == "stock"
+        payload = _stock_payload(order, client_id) if stock else _option_payload(order, client_id)
         with closing(sqlite3.connect(self._database)) as db:
             if db.execute("SELECT 1 FROM webull_paper_submissions WHERE account_key=? AND order_id=?",
                           (self._account_key, order["order_id"])).fetchone():
@@ -133,12 +164,12 @@ class WebullPaperOrders:
         if fee < 0 or fee > approved_fee:
             raise ValueError("Preview fee outside Warren approval")
         if order["side"] == "buy_to_open":
-            premium = Decimal(payload["limit_price"]) * order["quantity"] * 100
+            premium = Decimal(payload["limit_price"]) * order["quantity"] * (1 if stock else 100)
             if premium > approved_cost or cost <= 0 or cost > approved_cost + approved_fee:
                 raise ValueError("Order cost outside Warren approval")
 
         before_claim()
-        quote = read_option_quote(self._client, order["contract_id"])
+        quote = _stock_quote(self._client,order) if stock else read_option_quote(self._client, order["contract_id"])
         # Check after acquiring the writer lock so lock contention cannot age out the quote.
         with closing(sqlite3.connect(self._database)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -156,7 +187,9 @@ class WebullPaperOrders:
                            {"joe_decision_id":order["joe_decision_id"],"fingerprint":fingerprint,
                             "snapshot_id":order.get("snapshot_id"),"risk_id":risk_decision["id"],
                             "validation_id":validation["id"],"jones_ids":order.get("jones_ids",[]),
-                            "prediction_ids":order.get("prediction_ids",[])},sort_keys=True)))
+                            "prediction_ids":order.get("prediction_ids",[]),
+                            **({"instrument_type":"stock","instrument_identity":order["instrument_identity"],
+                                "provider_instrument_id":order["provider_instrument_id"]} if stock else {})},sort_keys=True)))
             except sqlite3.IntegrityError:
                 raise ValueError("Order already claimed. Reconcile its status before taking action") from None
         before_place()
@@ -165,7 +198,7 @@ class WebullPaperOrders:
         ack = paper_request("placement", self._orders.place_order, self._account_id, [payload])
         self._check_ack(ack, client_id)
         self._record_ack(order["order_id"])
-        return {**execution, "client_order_id": client_id, "option_quote": quote, "estimated_cost": str(cost),
+        return {**execution, "client_order_id": client_id, ("stock_quote" if stock else "option_quote"): quote, "estimated_cost": str(cost),
                 "estimated_transaction_fee": str(fee), "environment": "Webull PaperTrade sandbox"}
 
     def open_order_count(self):

@@ -5,6 +5,7 @@ orders, scheduling changes or historical forecast creation. The collector
 must supply append-only, uniquely keyed captures in receipt order.
 """
 from collections import Counter
+from midas_core.ben_learning import link_pattern_decision
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime,timedelta
@@ -422,6 +423,8 @@ class PatternLearningCycle:
             if candidate_sink is not None:
                 candidate_sink.append(args)
                 d["candidate_only"]=True
+            else:
+                link_pattern_decision(self.db,d)
             routes.append(d)
         return routes
 

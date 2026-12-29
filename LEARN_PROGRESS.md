@@ -1,0 +1,44 @@
+# MIDAS LEARN progress
+
+Updated **2026-12-29 06:21 UTC** (00:21 Central). Trading suspended. No orders, new purchases, new collectors or service restarts authorized. LEARN is the sole development focus.
+
+## Collection and processing
+
+| Capability | Status | Verified evidence / limitation |
+|---|---|---|
+| Market collection running independently | GREEN | Scheduled collector enabled/ready outside market hours. Last successful cycle finished Dec 29 01:19:50 UTC (Dec 28 20:19 ET). Closure is normal, not a stall. |
+| Dec 28 regular SPY minute bars | GREEN | All 390 canonical minute starts, 14:30–20:59 UTC, stored locally. First-seen values/revisions preserved. |
+| Complete quote/option coverage | RED | 18 missing collection minutes recorded on Dec 28; historical bars recovered, historical quotes cannot be recovered. Four interrupted cycles. Option rotation is bounded; not every contract every minute. |
+| News collection | GREEN | Five configured sources last polled successfully 06:18:36–06:19:30 UTC. Latest new observation 06:16:31 UTC; 907 observations on Dec 28 UTC. Scope is configured sources, not all news. |
+| Existing directional learning | GREEN | Process/progress current at 06:21 UTC. SPY receipt cursor 01:18:55 UTC matches latest history; **zero unprocessed SPY history captures**. Persistent outcome cursor advanced from earlier 2,128 to 2,578. |
+| Profit learning | RED | No actual profit-pattern forecast/grade scope established. Directional feedback is not a probability of net profit. |
+| Critical alerts / external supervision | RED | Prior actual Telegram deliveries recorded. New/recovered failures are not fully certified by old deduplication records. External heartbeat delivery remains false; restoration was deferred. Current watchdog internal failures empty. Overnight 06:02 news/learning failures recovered by 06:21; original cause unverified. |
+
+Stored forecast total 2,588; outcome total 2,578. Ten forecasts lack a stored grade and remain unresolved/pending; they are not counted as successes. No ledger reset or second learner.
+
+## Current learning activity
+
+Recover prior findings rather than repeat finished audits. Begin a bounded chronological mathematical study using existing data/code. Owner now authorizes all historical data for chronological learning: a prediction may use only earlier available information; evaluated outcomes may enter subsequent learning. The older permanently sealed split instruction is superseded for this assignment, not permission for future leakage.
+
+## Findings retained
+
+- **Disproved in earlier tested forms:** eight-move count/order direction models; added unsigned volume; range/VWAP joint directional advantage; small-sample opening-to-close intraday momentum reproduction. These findings do not disprove every possible sequence or feature.
+- **Useful exploratory lead:** clock plus recent magnitude improved absolute movement forecasts, without establishing direction or trading profit.
+- **News:** the prior scheduled-release pilot did not improve directional Brier (0.580111 conditioned versus 0.466537 market-only). Preserve this negative result; no arbitrary news confidence boost.
+- **Actual incoming forecasts:** earlier read-only check verified predictions preceded target observations, and learned outcomes included successes, failures and warm-up abstentions. No net-profit claim.
+
+[Recovered research inventory](docs/DECIDE_RESEARCH_RECOVERY.md) · [Existing actual-data limitations](docs/DECIDE_LOCAL_EVIDENCE.md)
+
+## Missing evidence / future data priorities
+
+1. Exact option displayed-size semantics, historical/current transaction costs and modeled operating allocation: needed to translate quote paths into credible net-profit probabilities.
+2. Dated FMP public float and prior close; executable stock quotes and corporate-action continuity: needed for stock opportunity and holding studies.
+3. Market breadth, imbalance, liquidity/volatility, cross-market/economic expectations, institutional/options positioning and company characteristics: assess incremental predictive value against chronological matched baselines before requesting acquisition. Source/cost/test backlog will be expanded after the first mathematical increment. **No collection expansion tonight.**
+
+## Next activity / exact continuation point
+
+Use C:/Dev/midas-decide (existing codex/decide-replay branch) for isolated offline research; preserve C:/Dev/midas-ops-recovery unfinished edits. Source journals in C:/Dev/midas_data remain read-only to research. First compare actual paired prequential directional forecasts and outcome errors by session/context, then pursue option-price and news relationships where evidence supports them. Do not reopen DECIDE/TRADE baseline development.
+
+## Activity history
+
+- **2026-12-29 06:21 UTC:** Operational check completed and initial dashboard published. Current market/news/learner processes healthy for their scopes; complete quote coverage and external supervision remain RED. Dec 28 SPY regular bars complete; zero SPY capture backlog. Existing local operational-check.json saved under C:/Dev/midas_data/learn-overnight. No service changes.

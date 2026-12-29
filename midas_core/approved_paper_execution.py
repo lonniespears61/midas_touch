@@ -77,14 +77,19 @@ class PaperDecisionRuntime:
         self.broker, self.read_decision, self.read_snapshot = broker, read_decision, read_snapshot
         self.authorized, self.stopped, self.clock = authorized, stopped, clock
 
-    def _gates(self, key, now):
+    def _gates(self, key, now, packet=None):
         if self._read_verified_account_mode is None:
             raise ValueError("Independent account mode verification required")
         require_paper_mode(self._requested_mode,
                            self._read_verified_account_mode(self.broker._account_id))
         if self.stopped() is not False or self.authorized(self.broker._account_id,key) is not True:
             raise ValueError("Paper operation stopped or not authorized")
-        if not in_core_session(now):
+        if packet is not None and packet.get("instrument_type")=="stock":
+            start=datetime.fromisoformat(packet["session_start"])
+            end=datetime.fromisoformat(packet["session_end"])
+            if not start<=now<end or packet["session_kind"] not in ("regular","premarket","afterhours"):
+                raise ValueError("Outside verified stock session")
+        elif packet is not None and not in_core_session(now):
             raise ValueError("Outside verified SPY core session")
 
     def execute(self, decision_id):
@@ -93,6 +98,7 @@ class PaperDecisionRuntime:
         now = self.clock()
         self._gates(decision_id,now)
         packet = self.read_decision(decision_id)
+        self._gates(decision_id,now,packet)
         snapshot = self.read_snapshot(packet["snapshot_id"])
         now = self.clock()
         fresh(snapshot["observed_at"],now)
@@ -108,7 +114,12 @@ class PaperDecisionRuntime:
             raise ValueError("Decision and verified account snapshot do not match")
         contract = packet["contract_id"]
         occ = re.fullmatch(r"SPY *(\d{6})([CP])(\d{8})",contract)
-        if not occ or occ[1] != now.astimezone(ET).strftime("%y%m%d"):
+        stock=packet.get("instrument_type")=="stock"
+        if stock:
+            if (not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,14}",contract)
+                    or not packet.get("instrument_identity") or not packet.get("provider_instrument_id")):
+                raise ValueError("Exact stock identity required")
+        elif not occ or occ[1] != now.astimezone(ET).strftime("%y%m%d"):
             raise ValueError("Expected same-day SPY contract")
         quantity = packet["quantity"]
         action = packet["action"]
@@ -127,6 +138,8 @@ class PaperDecisionRuntime:
                     not 0 <= available <= held or held <= 0 or pos["account"] != account or
                     self.broker.owned_quantity(symbol) != held):
                 raise ValueError("Position ownership or closeable quantity is unverified")
+            if stock and symbol==contract and pos.get("instrument_identity")!=packet["instrument_identity"]:
+                raise ValueError("Stock position listing mismatch")
             positions[symbol] = available
         contract = contract.replace(" ","")
         closing = action == "exit"
@@ -135,16 +148,17 @@ class PaperDecisionRuntime:
         evidence = {"review_id":sid, "paper_only":True, "paper_account_id":account, "contract_id":contract,
                     "available_quantity":positions.get(contract,0)}
         decision = joe.record_decision(decision_id,packet["timestamp"],action,packet["reason"],packet["rules_version"],
-                        packet["prediction_ids"],packet["jones_ids"],"SPY",
+                        packet["prediction_ids"],packet["jones_ids"],contract if stock else "SPY",
                         **({"position_review_id":sid,"position_evidence":evidence} if closing else {}))
         order = joe.create_order_intent(dict(order_id=decision_id+"/order",contract_id=contract,
             quantity=quantity,limit_price=str(price),side="sell_to_close" if closing else "buy_to_open",
             order_type="limit",time_in_force="day",execution_origin="webull_paper",paper_account_id=account,
             prediction_ids=list(packet["prediction_ids"]),jones_ids=list(packet["jones_ids"]),
-            snapshot_id=sid,snapshot_at=snapshot["observed_at"]), decision, suspension=self.suspension)
+            snapshot_id=sid,snapshot_at=snapshot["observed_at"],
+            **({k:packet[k] for k in ("instrument_type","instrument_identity","provider_instrument_id","session_kind")} if stock else {})), decision, suspension=self.suspension)
         def recheck():
             check = self.clock()
-            self._gates(decision_id,check)
+            self._gates(decision_id,check,packet)
             fresh(snapshot["observed_at"],check)
             fresh(packet["timestamp"],check)
             if not closing:
@@ -156,7 +170,7 @@ class PaperDecisionRuntime:
                     raise ValueError(blocked)
         recheck()
         risk = Warren(suspension=self.suspension).record(decision_id+"/risk",now.isoformat(),decision_id,order,number(snapshot["equity"]),
-                number(snapshot["committed"]),0 if closing else price*quantity*100,
+                number(snapshot["committed"]),0 if closing else price*quantity*(1 if stock else 100),
                 daily_realized_pnl=number(snapshot["daily_realized_pnl"]),fees=fee,
                 held_quantity=positions[contract] if closing else None)
         if risk["approved"] is not True:
