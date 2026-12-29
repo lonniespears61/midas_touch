@@ -66,10 +66,10 @@ class CronkiteContextTests(unittest.TestCase):
         return self.adapter.coverage(q,start,now),self.adapter.conditions(q,start,now)
 
     def test_scoped_no_recorded_event_requires_recent_success(self):
-        self.poll(-20)
+        self.poll(-125)
         self.at(2)
         self.assertEqual(self.read(0),(None,None))
-        self.poll(-20,source="social")
+        self.poll(-125,source="social")
         self.at(3)
         coverage,features=self.read(0)
         self.assertEqual(coverage["event_ids"],[])
@@ -80,6 +80,20 @@ class CronkiteContextTests(unittest.TestCase):
         self.poll(4,source="social",state="error")
         self.at(7)
         self.assertEqual(self.read(5),(None,None))
+
+    def test_recent_recovery_does_not_certify_earlier_outage(self):
+        self.poll(-125)
+        self.poll(-125,source="social")
+        self.poll(-60,source="social",state="error")
+        self.poll(-20,source="social")
+        self.at(2)
+        self.assertEqual(self.read(0),(None,None))
+
+    def test_latest_success_without_window_anchor_is_unknown(self):
+        self.poll(-20)
+        self.poll(-20,source="social")
+        self.at(2)
+        self.assertEqual(self.read(0),(None,None))
 
     def test_real_attributed_claim_no_invented_polarity_and_dedup(self):
         self.poll(-20)
