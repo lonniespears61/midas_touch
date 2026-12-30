@@ -1,4 +1,5 @@
 """Synthetic evidence only; no broker, raw data or order path."""
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 import unittest
 
@@ -91,6 +92,20 @@ class CombinedTests(unittest.TestCase):
         self.assertEqual(r["counts"]["pending_outcomes"],1)
         self.assertEqual(r["counts"]["joint_supported"],0)
         self.assertEqual(r["forecasts"][0]["estimates"]["a@1|b@1"]["days"],1)
+
+    def test_third_context_incremental_contribution(self):
+        data = []
+        for d in (0, 1, 2):
+            for i, (a, b, c) in enumerate(
+                    (a,b,c) for a in (0,1) for b in (0,1) for c in (0,1)):
+                r = row(d,i*10,a,b,1 if (a+b+c)%2 else -1)
+                data.append(replace(r, features={**r.features,
+                    "news@1": Context(str(c),r.decision_at)}))
+        result = evaluate(data,feature_ids=("a@1","b@1","news@1"))
+        pair = result["matched_comparisons"]["a@1|b@1"]
+        self.assertEqual((pair["matched"],pair["joint_brier"],pair["comparator_brier"]),(8,0,.5))
+        delta = result["forecasts"][0]["joint_probability_delta"]["a@1|b@1"]
+        self.assertEqual(delta,{"up":-.5,"down":.5,"unchanged":0})
 
     def test_duplicate_target_and_future_freeze_rejected(self):
         a = row(0,0,1,1,1)
