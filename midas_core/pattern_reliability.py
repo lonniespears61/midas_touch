@@ -1,7 +1,6 @@
 """Offline reliability of frozen, matched pattern predictions, not a trading rule."""
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
 from math import isclose, isfinite
 from statistics import mean
 
@@ -82,6 +81,7 @@ class Day:
     unknown: int
     pairs: tuple
     coverage_verified: bool
+    coverage_available_at: datetime | None = None
 
 
 def _brier(p, sign):
@@ -101,7 +101,8 @@ def _window(days, records, as_of, minimum_days, minimum_coverage):
         if row is None:
             totals["missing_days"] += 1
             continue
-        if not row.coverage_verified:
+        if (not row.coverage_verified or row.coverage_available_at is None
+                or utc(row.coverage_available_at)>as_of):
             totals["unverified_days"] += 1
             continue
         totals["verified_days"] += 1
@@ -195,6 +196,10 @@ def review(records, *, profile, earlier_days, recent_days, frozen_at, as_of,
                 or row.eligible<0 or row.unknown<0
                 or row.unknown+len(row.pairs)>row.eligible):
             raise ValueError("Missing or inconsistent day evidence")
+        if row.coverage_available_at is not None:
+            stamp=utc(row.coverage_available_at)
+            if stamp<utc(session_hours(row.session)[1]):
+                raise ValueError("Day coverage cannot be certified before regular close")
         count += len(row.pairs)
         if count>MAX_ROWS:
             raise ValueError("Bounded occurrence evidence required")
@@ -208,10 +213,12 @@ def review(records, *, profile, earlier_days, recent_days, frozen_at, as_of,
                     or decision.astimezone(ET).date()!=row.session
                     or target.astimezone(ET).date()!=row.session
                     or p.occurrence_id in occurrences
-                    or (p.instrument,p.target_id) in targets):
+                    or (p.instrument,p.target_id) in targets
+                    or (p.instrument,target) in targets):
                 raise ValueError("Duplicate occurrence/target or incompatible same-day clocks")
             occurrences.add(p.occurrence_id)
             targets.add((p.instrument,p.target_id))
+            targets.add((p.instrument,target))
             _probabilities(p.pattern_probabilities)
             _probabilities(p.comparator_probabilities)
             if (p.outcome is None)!=(p.available_at is None):
