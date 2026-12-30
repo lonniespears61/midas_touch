@@ -1,6 +1,53 @@
 # MIDAS LEARN progress
 
-Updated **2026-12-29 23:05 UTC**. DATA accessibility inventory complete and published. Prior research/development suspended; trading remains suspended.
+Updated **2026-12-30 03:34 UTC**. One bounded option-holding discovery experiment completed. **RED: no validated profitable pattern. GREEN: bounded historical experiment and local reproducibility verified.** Trading remains suspended. This assignment is complete; stop here.
+
+## Bounded option-holding discovery — completed
+
+**Decision:** reject the selected holding/filter candidate in this tested form. Its subsequent completed gross expectancy is negative, every validation session has negative aggregate closed gross, and its probability forecasts worsen the comparable unfiltered baseline. Holding improves slightly over a next-quote exit at identical entries, but does not cross zero gross expectancy. This is a mathematically supported negative result, not a claim that all option patterns are unprofitable. No rule was promoted.
+
+### Data and experiment
+
+Reused the existing unfinished holding logic and PR #103 exact-contract decoder. Examined the first **20 existing daily OPRA CBBO-1m deliveries, July 29–August 25, 2026**, from `C:/PremarketResearch/raw/OPRA.PILLAR/WP2H`: same-day SPY option identity, regular-session interval-end time, bid/ask and nonzero displayed-size eligibility. The existing manifest/hash, mapping, ordering and invalid-quote checks ran. Invalid observations cause gaps; no interpolation. No repeated inventory, failed next-minute suffix rerun, acquisition, service change, orders or DECIDE/TRADE edits.
+
+Ten earlier sessions, July 29–August 11, supplied candidate selection. Ten later sessions, August 12–25, supplied chronological evaluation. The first training session supplied its eight most frequent observed one/two-movement motifs and median feature cut points. Exhaustively paired those motifs with seven entry-filter representations: none, absolute spread, relative spread, absolute bid-move magnitude, relative magnitude, and two mixed absolute/relative filters. Thus the search budget was 448 candidates, not 448 independent confirmations. Dollar features preserve per-unit units; relative spread uses current ask and relative movement uses previous bid. No fixed holding duration, preferred direction or manually chosen market-value cut point.
+
+The slice size, median resolution, motif budget and maximum sequence length are bounded design choices, not evidence that those choices are optimal. Entry/exit/feature definitions and cut points were frozen before later validation. Selection maximized equal-session mean premium-normalized gross outcome, charging unresolved entries a full premium loss for conservative ranking; all training sessions had to contain entries. The best ranked candidate was already negative in training and was carried forward as a negative-result check, not promoted as promising. Other candidates were not all independently validated.
+
+An entry occurs at sampled ask when the observed entry motif and frozen filter match. Exit is the first subsequent matching exit motif, entirely after entry, at sampled bid. At most one open episode per exact contract and candidate; after the first gap while open, that contract/candidate stops with an unresolved outcome. Session-end open positions remain unresolved, never assumed expired, closed or held overnight. Details of the selected data-derived motif and numerical cuts are retained locally under the sharing restriction below. No imposed premium cap: this exploratory universe is not a risk-admitted policy.
+
+### Mathematical evidence and validation
+
+**GREEN — calculation and causal replay:** local report records every eligible entry, profitable/loss/flat completion and unresolved gap/end outcome; conditional mean gain/loss, gross expectancy, all-entry missing-outcome probability bounds, duration, premium exposure, sampled adverse excursion and daily recurrence. No missing outcome is deleted or scored as a win. Expected gross uses `100 * (exit_bid - entry_ask)` under an explicit standard-contract scenario. Completed win rate is wins/completions; missing-label bounds are wins/entries through (wins+unresolved)/entries, not confidence intervals. Conservative all-entry dollars subtract the full unresolved entry premiums. Trade totals are not a portfolio P&L or deployable simultaneous capital requirement.
+
+**RED — selected profit hypothesis:** negative completed gross expectancy and negative conservative expectancy. The reported closed-only break-even round-trip cost is negative: for any nonnegative additional cost `c`, expected completed net = expected gross minus `c` remains negative. Net-profit probability remains unverified, because executable latency, size semantics, multiplier admission and actual fees/slippage/operating allocation are missing. Sampled bid/ask crossing is already included in gross; other costs are not silently set to zero.
+
+**RED — incremental prediction:** selected and unfiltered same-motif probability estimates are scored on exactly the same completed validation outcomes. Probabilities use only earlier sessions and are updated after an entire evaluated day; selected entry/exit rules and cuts remain fixed. Local Brier difference and its descriptive session-block interval are positive (worse). The economic comparator exits at the next contiguous quote after the identical entry; its different duration is explicitly not risk-equivalent. No-trade gross is zero before operating allocation.
+
+Support and uncertainty use distinct sessions, not individual overlapping contracts as independent replications. The local results preserve all episodes, but resampling moves all contracts and observations in two-session blocks together. Ten validation sessions give limited regime coverage; those intervals do not prove broad significance. This archive was previously examined for different hypotheses: this is chronological historical replay, not untouched prospective evidence. Outcomes are now incorporated in the saved next-learning state and cannot be reused as unseen validation.
+
+Verification: focused synthetic checks cover first-event exit, no future-best exit, entirely post-entry exit motifs, gaps, unresolved accounting, nonoverlap and prefix invariance. Independent accounting reconciles all training denominators and validation episode totals and reconstructs every forecast from preceding sessions. A fresh decode/replay of the first validation session matched every saved metric and its source digest. Only documentation is published; no production-code change or product-regression/operational acceptance is claimed.
+
+### Publication boundary and local reproducible evidence
+
+**RED — numerical redistribution permission:** source-specific permission for new OPRA-derived price, outcome and probability statistics has not been established. The [Databento agreement](https://databento.com/legal/user-agreement) makes redistribution conditional on applicable provider terms or written permission; checking that public agreement did not establish this account's grant. Preserve the existing restriction. This update publishes research procedure, scope, validation disposition and artifact references, not new numerical market distributions, rows, contract examples or learned price cut points. Prior reports are not authorization for additional disclosure. Numerical support is available locally to the owner; independent remote numerical review remains blocked by that specific permission gap, not by an unperformed experiment.
+
+Local evidence directory: `C:/Users/Lonnie Spears/OneDrive/Documents/ChatGPT/Midas/option-holding-20261229` (outside the Git repository). `REPORT.md` contains the numerical mathematical evidence; `summary.json` includes per-session statistics and final learned state; `validation_episodes.jsonl` retains exact lineage; daily JSON files retain source hashes, rejection counts and all evaluated candidate totals; `protocol.json`, `calibration.json`, `frozen.json`, `training_rankings.json`, `audit.json` and `artifact_hashes.json` preserve the reproducible protocol and audit. Source files remain read-only.
+
+- Local report SHA256: `92309ae1b91a20e0d24954c3dcaece22d68595fbb7c1851eda9fd17c3d5c0f93`.
+- Summary SHA256: `f1dcd9d04ee801d7fe57813d999e406a33f015095b3331efd52c9c0fc6a5c055`.
+- Experiment source SHA256: `fed855fdb311a17d65c14abccabf6f3975fd1d9faf16652d9fd0d7395c7ef294`.
+- Audit SHA256: `9da931b563afcd976817f73ce2b753f95146f679c73d27ac609a062ed78198a8`.
+
+Reproduce from the Midas workspace with the installed Python312 interpreter: `python -B option-holding-20261229/experiment.py`, then `python -B option-holding-20261229/audit_report.py`; focused verification is `python -B -m unittest discover -s option-holding-20261229 -p test_experiment.py`. Uses existing `C:/Dev/midas-decide` decoder; its digest is pinned in protocol.json. The project .venv lacked the decoder; the already installed Python312 had it, and no dependency was added. Reproduction overwrites only this experiment's local result files. Original unfinished research/test files and draft PR #103 remain unchanged.
+
+### Missing evidence and exact continuation — deferred
+
+Need verified fee/slippage/operating-cost inputs; executable quote-age, size and multiplier scope; paths across gaps and actual session-end exits; as-of underlying/news linkage; independently meaningful tick/volume/liquidity semantics. News unavailable here is unknown, not no-news. No acquisition is authorized.
+
+**Next option continuation:** start at the 21st archive session, **August 26, 2026**, using frozen.json and summary.json `next_learning_state` through August 25. The tested candidate is rejected; do not rerun this search unchanged or reuse these sessions as unseen confirmation. A materially changed feature/holding hypothesis may train on these now-evaluated sessions and must freeze before evaluating later sessions. Preserve short-term-stock and FMP-style discovery for subsequent bounded sessions. No automatic next run is scheduled. Collectors, learning services, Operations edits, trading suspension and all risk restrictions are unchanged.
+
+## Earlier inventory and evidence — historical
 
 ## DATA accessibility inventory — complete
 
