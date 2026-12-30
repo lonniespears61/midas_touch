@@ -28,7 +28,8 @@ def pair(day, p=UP, b=BASE, y="1", i=0, **kw):
 
 def day(d,p=UP,b=BASE,y="1",**kw):
     data=dict(profile=P,session=d,evidence_id=str(d),eligible=1,unknown=0,
-              pairs=(pair(d,p,b,y),),coverage_verified=True)
+              pairs=(pair(d,p,b,y),),coverage_verified=True,
+              coverage_available_at=at(d)+timedelta(hours=7))
     return Day(**(data|kw))
 
 
@@ -91,6 +92,15 @@ class PatternReliabilityTests(unittest.TestCase):
         r=assess(rows)
         self.assertEqual(r["recent"]["pending"],1)
         self.assertIsNone(r["skill_change"])
+
+    def test_future_day_coverage_is_not_known_absence(self):
+        rows=[day(d) if i<3 else day(d,pairs=()) for i,d in enumerate(DAYS)]
+        rows[-1]=replace(rows[-1],coverage_available_at=at(date(2026,12,10)))
+        r=assess(rows)
+        self.assertEqual(r["recurrence_status"],"insufficient_coverage")
+        self.assertEqual(r["recent"]["unverified_days"],1)
+        with self.assertRaises(ValueError):
+            assess([replace(rows[0],coverage_available_at=at(DAYS[0]))]+rows[1:])
 
     def test_equal_day_not_overlapping_sample_weight(self):
         rows=[day(d) for d in DAYS]
