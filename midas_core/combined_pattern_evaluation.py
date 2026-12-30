@@ -211,6 +211,13 @@ def replay(rows, *, scope, feature_ids, frozen_at, evaluation_start, as_of,
                 record["estimates"][label] = e
                 if outcome is not None and e["probabilities"] is not None:
                     record["brier"][label] = _brier(e["probabilities"], outcome[0])
+            full = record["estimates"][joint]["probabilities"]
+            record["joint_probability_delta"] = {
+                label: {direction: full[direction]-e["probabilities"][direction]
+                        for direction in DIRECTIONS}
+                for label, e in record["estimates"].items()
+                if label != joint and full is not None and e["probabilities"] is not None
+            }
             if record["estimates"][joint]["probabilities"] is not None:
                 counts["joint_supported"] += 1
             else:
