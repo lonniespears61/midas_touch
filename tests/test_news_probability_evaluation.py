@@ -199,6 +199,9 @@ class MatchedNewsTests(unittest.TestCase):
             self.assertEqual(records[1]['event_ids'],[1])
             self.assertNotEqual(records[0]['coverage_id'],records[1]['coverage_id'])
             self.assertEqual(records[1]['available_at'],_iso(r2))
+            proof=records[1]['recorded_health']
+            self.assertEqual(proof['cursor'],2)
+            self.assertEqual({p[0] for p in proof['receipts']},{'wire','official'})
 
     def test_recorded_missing_source_and_backlog_are_unknown(self):
         with self.ledger() as l:
@@ -235,6 +238,15 @@ class MatchedNewsTests(unittest.TestCase):
             other=CronkiteTriggerContext(news,{'sources':[{'id':'wire'}]})
             with self.assertRaises(ValueError):
                 self.recorded_issue(e,ref,other)
+
+    def test_recorded_unreadable_poll_history_is_unknown(self):
+        with self.ledger() as l:
+            e,news,adapter=self.recorded_setup(l)
+            ref=_slots(DAY1)[0]
+            with closing(sqlite3.connect(self.source_path)) as db,db:
+                db.execute('DROP TABLE poll_history')
+            self.assertEqual(self.recorded_issue(e,ref,adapter)['status'],'unknown_news_coverage')
+            self.assertEqual(l.db.execute('SELECT count(*) FROM matched_news_pairs').fetchone()[0],0)
 
     def test_recorded_out_of_scope_relevant_event_is_unknown(self):
         with self.ledger() as l:
