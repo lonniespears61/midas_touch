@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import date, timedelta
 from hashlib import sha256
 import json
+import sqlite3
 from math import sqrt
 from statistics import mean
 
@@ -126,6 +127,71 @@ class MatchedNewsExperiment:
                 self.db.execute('INSERT INTO matched_news_plan VALUES(1,?,?)',
                                 (_json(self.config),_iso(now)))
 
+    def _event_versions(self, start, through, now):
+        # Require the existing ingested journal even for covered-no-event slots;
+        # verify completeness of the named relevant versions in the covered
+        # interval as known at decision time, not just caller-selected stories.
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_observations'").fetchone():
+            raise ValueError('No existing Cronkite observation evidence')
+        rows = self.db.execute("""
+            SELECT id,version,seen_at,ingested_at,payload FROM news_observations
+            WHERE seen_at>? AND seen_at<=? AND ingested_at<=? ORDER BY id LIMIT 10001
+        """,(_iso(start),_iso(through),_iso(now))).fetchall()
+        if len(rows)>10000:
+            raise ValueError('Unbounded news context')
+        versions = {}
+        sources = set()
+        for ident,version,seen,ingested,encoded in rows:
+            item = json.loads(encoded)
+            if (item.get('source')!='manual' and item.get('clock_consistent') is True
+                and item.get('relevance_status')=='candidate' and item.get('freshness')=='fresh'
+                and ('SPY' in item.get('affected_symbols',[]) or 'SPY' in item.get('scope',[]))):
+                versions.setdefault(version,ident)
+                sources.add(item['source'])
+        return versions, sources
+
+    def _recorded_context(self, adapter, previous, reference, now):
+        """Use the existing Cronkite health reader at the frozen decision clock.
+
+        Both event and no-recorded-event samples must have healthy coverage.
+        An unfinished poll, journal backlog or out-of-scope relevant source
+        cannot certify either population. Only the monitored recorded scope
+        is certified, not all news in the world.
+        """
+        from midas_core.cronkite_trigger_context import CronkiteTriggerContext
+        if (not isinstance(adapter, CronkiteTriggerContext)
+                or adapter.evidence.ledger is not self.ledger
+                or adapter.scope != self.scope):
+            raise ValueError('Expected verified same-ledger Cronkite coverage scope')
+        start = utc(previous.event_at)
+        source = adapter.source
+        cursor = self.db.execute(
+            'SELECT cursor FROM news_evidence_config WHERE singleton=1').fetchone()[0]
+        def pending():
+            return source.execute('SELECT 1 FROM observations WHERE id>? LIMIT 1',
+                                  (cursor,)).fetchone() is not None
+        try:
+            if pending():
+                return None
+            health, receipts = adapter._health(start, now)
+            if health != 'recent_success':
+                return None
+            versions, sources = self._event_versions(start, now, now)
+            if not sources <= adapter.sources.keys() or pending():
+                return None
+        except sqlite3.Error:
+            # No valid coverage proof; never issue a no-event pair from it.
+            return None
+        ids = sorted(versions.values())
+        if len(ids) > 256:
+            return None
+        coverage_id = _digest(['matched-recorded-coverage.v1', self.scope,
+                               _iso(start), _iso(now), cursor, ids, receipts])
+        return dict(scope=self.scope, coverage_id=coverage_id, start=start,
+                    through=now, available_at=now, event_ids=ids,
+                    recorded_health=dict(version='matched-recorded-coverage.v1',
+                                         cursor=cursor, receipts=receipts))
+
     def _context(self, context, previous, reference, now):
         # External verifier must establish source health for the entire scope;
         # a successful poll or an empty journal alone is not coverage.
@@ -145,36 +211,23 @@ class MatchedNewsExperiment:
         ids = context['event_ids']
         if not isinstance(ids,(list,tuple)) or len(ids)>256 or any(type(i) is not int or i<1 for i in ids) or len(set(ids))!=len(ids):
             raise ValueError('Expected bounded distinct Cronkite observation IDs')
-        # Require the existing ingested journal even for covered-no-event slots;
-        # verify completeness of the named relevant versions in the covered
-        # interval as known at decision time, not just caller-selected stories.
-        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_observations'").fetchone():
-            raise ValueError('No existing Cronkite observation evidence')
-        rows = self.db.execute("""
-            SELECT id,version,seen_at,ingested_at,payload FROM news_observations
-            WHERE seen_at>? AND seen_at<=? AND ingested_at<=? ORDER BY id LIMIT 10001
-        """,(_iso(previous.event_at),_iso(through),_iso(now))).fetchall()
-        if len(rows)>10000:
-            raise ValueError('Unbounded news context')
-        versions = {}
-        for ident,version,seen,ingested,encoded in rows:
-            item = json.loads(encoded)
-            if (item.get('source')!='manual' and item.get('clock_consistent') is True
-                and item.get('relevance_status')=='candidate' and item.get('freshness')=='fresh'
-                and ('SPY' in item.get('affected_symbols',[]) or 'SPY' in item.get('scope',[]))):
-                versions.setdefault(version,ident)
+        versions, _ = self._event_versions(previous.event_at, through, now)
         if sorted(ids)!=sorted(versions.values()):
             raise ValueError('Context omits or misidentifies known relevant story versions')
         return dict(scope=self.scope,coverage_id=cid,start=_iso(start),through=_iso(through),
                     available_at=_iso(available),event_ids=sorted(ids),
                     state='event' if ids else 'covered_no_event')
 
-    def issue(self, previous, reference, context, *, limit=1000):
+    def issue(self, previous, reference, context=None, *, limit=1000,
+              recorded_coverage=None):
         """Atomically freeze a pair before the target, or explicitly skip.
 
-        A trusted coverage adapter supplies the point-in-time context, not a
-        headline timestamp. Repeat delivery never overwrites the pair.
+        Supply a trusted explicit context or the existing Cronkite coverage
+        reader. The latter is evaluated inside the same decision transaction.
+        Repeat delivery never overwrites the pair.
         """
+        if context is not None and recorded_coverage is not None:
+            raise ValueError('Choose one coverage input')
         if not all(isinstance(o,Observation) and _market(o)==self.market for o in (previous,reference)):
             raise ValueError('Expected identical verified SPY regular market')
         ref=utc(reference.event_at)
@@ -195,9 +248,13 @@ class MatchedNewsExperiment:
                 return dict(status='already_recorded',market_id=prior[0],news_id=prior[1])
             if not ref<=now<ref+MINUTE or any(utc(o.available_at)>now for o in (previous,reference)):
                 raise ValueError('Cannot create stale, future or retrospective forecast')
+            if recorded_coverage is not None:
+                context=self._recorded_context(recorded_coverage,previous,reference,now)
             evidence=self._context(context,previous,reference,now)
             if evidence is None:
                 return dict(status='unknown_news_coverage')
+            if recorded_coverage is not None:
+                evidence['recorded_health']=context['recorded_health']
             consumed=self.learning._consume(reference.session,limit,now)
             if consumed['more']:
                 return dict(status='catching_up')
