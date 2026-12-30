@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import date, timedelta
 from hashlib import sha256
 import json
+import sqlite3
 from math import sqrt
 from statistics import mean
 
@@ -169,13 +170,17 @@ class MatchedNewsExperiment:
         def pending():
             return source.execute('SELECT 1 FROM observations WHERE id>? LIMIT 1',
                                   (cursor,)).fetchone() is not None
-        if pending():
-            return None
-        health, receipts = adapter._health(start, now)
-        if health != 'recent_success':
-            return None
-        versions, sources = self._event_versions(start, now, now)
-        if not sources <= adapter.sources.keys() or pending():
+        try:
+            if pending():
+                return None
+            health, receipts = adapter._health(start, now)
+            if health != 'recent_success':
+                return None
+            versions, sources = self._event_versions(start, now, now)
+            if not sources <= adapter.sources.keys() or pending():
+                return None
+        except sqlite3.Error:
+            # No valid coverage proof; never issue a no-event pair from it.
             return None
         ids = sorted(versions.values())
         if len(ids) > 256:
@@ -183,7 +188,9 @@ class MatchedNewsExperiment:
         coverage_id = _digest(['matched-recorded-coverage.v1', self.scope,
                                _iso(start), _iso(now), cursor, ids, receipts])
         return dict(scope=self.scope, coverage_id=coverage_id, start=start,
-                    through=now, available_at=now, event_ids=ids)
+                    through=now, available_at=now, event_ids=ids,
+                    recorded_health=dict(version='matched-recorded-coverage.v1',
+                                         cursor=cursor, receipts=receipts))
 
     def _context(self, context, previous, reference, now):
         # External verifier must establish source health for the entire scope;
@@ -246,6 +253,8 @@ class MatchedNewsExperiment:
             evidence=self._context(context,previous,reference,now)
             if evidence is None:
                 return dict(status='unknown_news_coverage')
+            if recorded_coverage is not None:
+                evidence['recorded_health']=context['recorded_health']
             consumed=self.learning._consume(reference.session,limit,now)
             if consumed['more']:
                 return dict(status='catching_up')
