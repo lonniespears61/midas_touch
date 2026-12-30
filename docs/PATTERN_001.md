@@ -14,6 +14,10 @@ The original analysis used 96 distinct chronological sessions (64 training, 32 l
 
 The published table shows lower mean absolute magnitude-prediction error for joint context than pooled predictions at all six tested horizons. At the 15-minute horizon the reported 5.34% reduction was independently recomputed as (pooled MAE minus joint MAE) / pooled MAE. The original paired whole-session interval for this comparison excludes zero. Joint context also improves on magnitude-only at that horizon, but not reliably on clock-only. Clock-only has smaller point error at 30 and 60 minutes. Directional Brier worsens at the primary horizon. Consult the already-published original table for exact counts, errors and intervals; no new licensed observations or local numerical distributions were exported in this record.
 
+## Owner approval — December 29, 2026
+
+Approved as a mathematical research candidate for both SPY 0DTE options and FMP-style intraday stocks. Independently discover and evaluate context-dependent movement magnitude in each cohort using actual observations, rather than transferring underlying-SPY thresholds, probabilities or results. For options, keep exact contract paths and validate across comparable contracts on later days; for FMP, validate across eligible changing symbols and later days, with dated admission evidence and unseen-symbol evaluation where feasible. Search absolute, percentage and combined representations; clock-only, recent-magnitude-only and joint baselines must remain separate. Recognize patterns before the subsequent outcome, and respect same-day boundaries and verified closing cutoffs for eventual trading application. Retain recurrence, magnitude predictability, direction and profit status separately. This approval is for research use, not a finding of option/FMP profitability or authorization to trade, restart, spend or change DECIDE/TRADE. No new Codex session is launched by this record.
+
 ## Acceptance
 
 - GREEN — documented evidence of a context-dependent movement-size relationship in the analyzed underlying SPY sample, with matched chronological aggregate improvement over a pooled baseline.
