@@ -1,6 +1,52 @@
 # MIDAS LEARN progress
 
-Updated **2026-12-30 03:34 UTC**. One bounded option-holding discovery experiment completed. **RED: no validated profitable pattern. GREEN: bounded historical experiment and local reproducibility verified.** Trading remains suspended. This assignment is complete; stop here.
+Updated **2026-12-30 14:53 UTC**. **GREEN — bounded multi-pattern catalog completed and audited. RED — independent predictive validation, numerical redistribution permission and verified FMP cohort. Profitability not evaluated.** Existing six-session batch finished; no next discovery batch or FMP verification started.
+
+## Single-pass multi-pattern catalog — completed December 30
+
+Recovered the existing checkpoint rather than restarting. The saved batch had already completed **August 26–September 2, 2026**, all six option sessions. Exactly **one successful raw-data decode per included source/day**, six total; zero raw decodes during the resumed catalog audit. The metadata timestamp preflight failure happened before any raw decode. Kept the existing discovery method, source code and frozen calibration unchanged. No inventory repeat, new acquisition, package installation, service changes, orders or DECIDE/TRADE work.
+
+### Catalog capability and findings
+
+**GREEN — multiple-pattern catalog and later-day recognition:** the local machine-readable catalog contains **1,976 candidate-definition records**, not a single selected pattern. It retains every observed numerical, combined, exact-sequence and approximate-shape candidate, including unreplicated definitions, failed comparisons, excluded overlaps and unresolved outcomes. Multiple definitions recur on later days. Record counts are research-artifact bookkeeping, not independent market replications. Exact recurrence/score totals, outcome probabilities and movement distributions remain local under the numerical-sharing restriction below.
+
+First day supplied empirical quartile cuts and nearest-shape prototypes. Subsequent days recognized frozen definitions, scored available outcomes, then updated accumulated evidence after the entire session. New discrete definitions were cataloged at first observation and scored only on later days. Searches used absolute dollars/native displayed size, percentages and ratios, acceleration, run duration, elapsed time, expanding volatility/mean/range context, all numerical singles/pairs, observed two/three-move sequences, and normalized approximate shapes at 3/6/12-move scales with shape/context combinations. These are bounded search settings, not trading settings or exhaustive coverage. Original magnitudes and durations remain available. PI-001 is preserved as an underlying-SPY reference; its parameters or success were not transferred to options.
+
+Recognition and outcome fields are separate. Outcome is the first subsequent bid change within the same uninterrupted exact-contract/day segment: direction, signed/absolute dollar and percentage movement, and elapsed minutes. No change before a gap/session end is unresolved. No trade entry/exit, P&L, costs or profitability calculation. Existing news cannot establish aligned historical coverage for this slice; news stays unknown, and no news relationship was fabricated.
+
+**RED — independent predictive validation:** internal exploratory flags compare direction Brier and magnitude/duration absolute error against matched earlier-day pooled, clock-only, recent-absolute-magnitude and joint-context baselines. The catalog retains all scores and failures. Identical whole-day sign flips preserve shared daily effects across candidate/metric hypotheses; only five later days and 32 possible permutations are available. Those flags are exploratory, dependent and assumption-sensitive, not that many independent discoveries or verified future predictors. Remote review, stronger null calibration and new-day evidence remain outstanding. Profit status is explicitly `not_evaluated` for every candidate.
+
+**RED — general shape-recovery completeness:** the initial synthetic checks passed prefix causality, event/gap handling, affine shape invariance, generic shape detection and narrow null checks. An additional diagnostic found the fixed coarse-prototype method missed a repeated planted six-step motif. That failure is preserved in `synthetic_exception.json`, not hidden or repaired by changing this completed batch. Observed recurring shape matches remain cataloged, but the method is not an exhaustive motif detector. Repeated/flat quotes also lack independent quote-age certification.
+
+The catalog audit reproduced recognition membership from cached measurements solely to save exact occurrence indexes and reconcile accounting; it did not refit, rediscover, rescore or reread raw archives. Verified all daily denominators, unresolved/histogram totals, input-to-outcome overlap exclusions, contract counts and exact recognition/target clock links. Expanding indicators and contracts sharing SPY shocks remain dependent. A cache-loader check replaced raw decoding with a raising stub and succeeded. This is local research capability, not production deployment or full-system acceptance.
+
+### Stable references, permitted publication and local evidence
+
+Frozen namespace: `SPY0DTE-2026-08-26-1c6a93d29f10`. Each global ID is namespace plus local pattern ID; recalibration must not silently reuse the same namespace. Representative catalog references below identify types, not selected winners; every record is documented locally in PATTERNS.md.
+
+| Local ID | Search family | Status |
+|---|---|---|
+| `OPT-034215184c63` | Numerical condition | Later-day recurrence cataloged; numerical evidence local |
+| `OPT-006754019c1f` | Combined numerical condition | Later-day recurrence cataloged; numerical evidence local |
+| `OPT-00323747456b` | Observed two-sided sequence | Later-day recurrence cataloged; numerical evidence local |
+| `OPT-0032b5e79501` | Approximate normalized shape | Later-day recurrence cataloged; numerical evidence local |
+
+**Numerical sharing remains RED.** No source-specific grant for new OPRA-derived numerical distributions has been established. This publication contains procedure, operational catalog bookkeeping, validation dispositions, opaque references and artifact hashes, not licensed quotes, contract examples, fitted price thresholds or new probability/movement distributions. Detailed numerical support and the internal exploratory-flag totals remain local; previous publications are not broader redistribution authority.
+
+Evidence directory: `C:/Users/Lonnie Spears/OneDrive/Documents/ChatGPT/Midas/multi-pattern-20261230`. `options_catalog.json` is the complete machine-readable catalog; `PATTERNS.md` automatically documents every candidate; `REPORT.md` explains findings and limitations; `CATALOG_SCHEMA.json` defines clock units, score ordering and lineage access. Separate `fmp_catalog.json` records the unverified-admission blocker. `summary.json`, `calibration.json`, `learning_state.json`, `protocol.json`, `checkpoint.json` and `catalog_audit.json` retain counts, frozen definitions, cumulative evidence and the audit. Per-day `*.measurements.json.gz` retains canonical quotes and reusable causal measurements; `*.occurrences.json.gz` maps each pattern to exact row identities in hash-pinned caches. Each occurrence carries the contract, recognition time, target endpoint or unresolved label. Daily results retain full outcome distributions, failures and equivalence checks. All artifacts have local SHA256 records; no raw/processed market rows were uploaded.
+
+- Catalog SHA256: `604be5bc769bd1bf1e1522b77e08b26cbb74ffde1a60d3fb62785b4d2460d2ab`.
+- Local report SHA256: `54c7181e434b2dac3adabd11fccf9a3cb2e8ff45dfe6d17a7c40637b164f1a9f`.
+- Catalog audit SHA256: `8e8cb31fcfa6921116f4f956524f116ae4214ba3bee7514e1a6483e1aff32105`.
+- Unchanged batch source SHA256: `38848e3517d847704846b6b700fe8ba85afb6699d39ddef9acde9edf4761c1d0`.
+
+### Exact continuation and next priority
+
+**Options checkpoint:** completed through **September 2, 2026**; next source is **September 3**, zero-based archive index **26**. Preserve calibration and accumulated learning state, and use existing caches for additional calculations. The completed `batch.py` has fixed `[20:26]` bounds; it is not a general resume command. Do not restart it from day one, decode these sources again, change the frozen method, or relabel already evaluated days as unseen. No further option batch is started by this handoff.
+
+**FMP remains separate and RED:** no verified qualifying stock-day cohort or across-qualifying-symbol validation was produced. Existing evidence lacks dated float/admission lineage; generic stock rows were not relabeled FMP. Catalog documentation is now complete. **Next owner priority is authenticated Webull FMP verification using the existing account and draft PR #106, within permitted hours and existing restrictions.** It was not performed during this batch. Preserve ChatGPT-owned PRs #107–110 and cost-review work; no merge, deployment or duplicate evaluation here. No additional spending, infrastructure, runtime changes or trading authority. Stop this bounded discovery assignment.
+
+## Earlier completed research and inventory — historical
 
 ## Bounded option-holding discovery — completed
 
