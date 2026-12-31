@@ -1,22 +1,33 @@
-# Jimmy — daily three-part review
+# Jimmy — executive daily report
 
-Owner-approved structure: Cronkite — what subjects/news did we find and report
-that might have affected the market? Ben — what did we learn and what should
-we do differently next time? Barry — what did we actually do?
+The December 26 executive-only owner direction supersedes the legacy three-part
+Cronkite/Ben/Barry report. The December 31 owner clarification permits a concise
+news subject and its measured market reaction. The daily message includes
+verified stock and option purchases/sales (exact instrument, quantities and
+amounts), realized net dollars and percentage, daily true net and bank return,
+closing bank, open positions, RED/GREEN readiness, worker next action and any
+owner action required. Unknown or unreconciled financial evidence is explicitly
+unverified, never zero. Do not report cumulative journal quantities as today's
+transactions. Critical alerts remain independent.
 
-`midas_core.jimmy_daily_report.build` composes a current exchange-day report
-from existing private sources, with no Webull calls, orders, model changes or
-new data collection. Read Cronkite's journal directly so actual discoveries
-are visible even before Ben ingests them. Include the latest revision of
-candidate stories detected today, preserving attribution and credibility;
-do not assert impact, independent corroboration or actual outbound delivery
-of an individual finding from the legacy outbox label. Bound the owner-facing
-selection; the full evidence stays in the original journal. Reuse Ben's
-session-aware prospective review, including delayed and unresolved evidence,
-news research, and next-session recommendation. Use Barry's existing
-read-only fill inventory, label cumulative quantities and actual timestamps,
-and never infer zero account activity or realized/net profit from missing
-records. Barry provides actions only. Trading remains suspended.
+News: use the existing Ben news observation/probe ledger with frozen matched
+market price endpoints, actual story subject, attributed source/status,
+instrument, signed observed percentage change, window duration and end clock.
+Show up to three distinct recent story/instrument reactions evaluated today;
+label older stories. No routine unmeasured headlines, score statistics or
+claims of causal impact; if none is evidenced, state that plainly. The
+observed change is not a validated news trading advantage. No new data,
+provider calls, model changes or trading authority. Technical worker evidence
+remains in existing journals.
+
+The current composer marks its message `Executive report v2` and its delivery
+entry point rejects the old report shape. If an old three-part message still
+arrives, the existing Windows task is executing stale or alternative code;
+verify its actual command, checkout and imported module, then use the current
+existing report composer in place. Do not create a competing schedule or
+resend an already claimed daily report. Validate a local preview before
+the next existing scheduled delivery. GitHub tests do not establish local
+deployment or receipt. Trading remains suspended.
 
 For a local preview, use verified private file paths and existing Python:
 

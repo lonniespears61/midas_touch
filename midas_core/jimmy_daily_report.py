@@ -1,4 +1,4 @@
-"""Jimmy's three-section private daily review. No provider or order calls.
+"""Jimmy's executive daily review with evidenced news reactions. No provider or order calls.
 
 Read verified local evidence, reuse Ben and Barry's existing calculations, and
 hand the concise message to the existing private report transport when ready.
@@ -23,6 +23,7 @@ CREDIBILITY={'official','reported','unverified','independently corroborated','di
 MAX_SUBJECTS=3
 MAX_FILLS=5
 LIMIT=3800
+EXECUTIVE_FORMAT="Executive report v2"
 
 
 def _clock(value):
@@ -85,6 +86,95 @@ def cronkite_section(path,day,now):
         lines.append(f"- {_clean(item['title'],140)} ({_clean(label,35)}; {item['status']}{relevance}).")
     lines.append('Next: compare these candidates with observed market outcomes; verify source coverage and news delivery before claiming an effect.')
     return lines,'recorded'
+
+
+def news_impact_section(path,day,now,provenance):
+    """Report actual matched price reactions, not inferred news causation.
+
+    Reuse Ben's frozen reference/target windows and recorded story identity.
+    Select by recency, never by largest price move; no unmeasured headlines.
+    A price change is not a demonstrated predictive advantage.
+    """
+    if path is None:
+        return ['News impact: Unverified — no learning ledger.']
+    start=utc(datetime.combine(day,time.min,ET))
+    from midas_core.prospective_outcome_ledger import _iso
+    with closing(_read(path)) as db:
+        db.execute('PRAGMA query_only=ON')
+        db.execute('BEGIN')
+        if db.execute("SELECT value FROM metadata WHERE name='provenance'").fetchone()!=(provenance,):
+            raise ValueError('News evidence provenance mismatch')
+        if not all(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone()
+                   for name in ('news_observations','news_probes')):
+            return ['News impact: Unverified — no matched price evidence.']
+        rows=db.execute("""SELECT n.story,n.seen_at,n.ingested_at,n.payload,p.market,
+                    p.kind,p.scheduled_at,p.reference_at,p.target_at,p.evaluated_at,p.result,
+                    p.reference,p.target
+            FROM news_probes p JOIN news_observations n ON n.id=p.news_id
+            WHERE p.evaluated_at>=? AND p.evaluated_at<=? AND p.result IS NOT NULL
+            ORDER BY n.seen_at DESC,p.evaluated_at DESC,n.id DESC,p.id LIMIT 10001""",
+            (_iso(start),_iso(now))).fetchall()
+    if len(rows)>10000:
+        raise ValueError('News review exceeds bounded input')
+    selected=[];seen_stories=set()
+    for story,seen,ingested,payload,market,kind,scheduled,reference,target,evaluated,result,ref,tar in rows:
+        seen_at,ingested_at,scheduled_at,ref_at,target_at,eval_at=map(_clock,(seen,ingested,scheduled,reference,target,evaluated))
+        if not (seen_at<=ingested_at<=scheduled_at<=now and seen_at<ref_at<target_at<=eval_at<=now
+                and start<=eval_at):
+            raise ValueError('Invalid news evaluation clock')
+        item=json.loads(payload);grade=json.loads(result)
+        identity=json.loads(market)
+        if not isinstance(identity,list) or len(identity)!=3:
+            raise ValueError('Invalid news market identity')
+        symbol,feed,basis=identity
+        if not isinstance(symbol,str) or not re.fullmatch(r'[A-Z][A-Z0-9.\-]{0,14}',symbol):
+            continue
+        if (item.get('source')=='manual' or item.get('clock_consistent') is not True
+                or item.get('relevance_status')!='candidate' or item.get('freshness')!='fresh'
+                or item.get('status') not in CREDIBILITY
+                or (symbol not in item.get('affected_symbols',[]) and
+                    not (symbol=='SPY' and symbol in item.get('scope',[])))):
+            continue
+        if grade.get('status')!='descriptive_only':
+            continue
+        endpoints=[json.loads(ref),json.loads(tar)]
+        for endpoint,expected in zip(endpoints,(ref_at,target_at)):
+            if (endpoint['market']!=[symbol,feed,basis,kind]
+                    or _clock(endpoint['event_at'])!=expected
+                    or not expected<=_clock(endpoint['available_at'])<=eval_at):
+                raise ValueError('Unverified news price endpoint')
+        if endpoints[0]['session']!=endpoints[1]['session']:
+            raise ValueError('News reaction crossed session boundary')
+        p0,p1=map(_amount,(endpoints[0]['price'],endpoints[1]['price']))
+        if p0<=0 or p1<=0:
+            raise ValueError('Invalid news price')
+        bp=_amount(grade['observed_return_bp'])
+        direction='up' if p1>p0 else 'down' if p1<p0 else 'unchanged'
+        # Existing endpoint_return may round to its declared precision; require
+        # the stored direction and sign to agree with the observed endpoints.
+        if grade['direction']!=direction or (bp>0)!=(p1>p0) or (bp<0)!=(p1<p0):
+            raise ValueError('Conflicting news reaction')
+        title=item.get('title')
+        if not isinstance(title,str) or not title.strip():
+            raise ValueError('Missing news subject')
+        key=(story,symbol)
+        if key in seen_stories:
+            continue
+        seen_stories.add(key)
+        source=_clean(item.get('source_name') or 'recorded source',35)
+        percent=(p1-p0)/p0*100
+        duration=int((target_at-ref_at).total_seconds()/60)
+        if duration<=0:
+            raise ValueError('Invalid news observation window')
+        when=target_at.astimezone(ET).strftime('%b %d %H:%M ET')
+        earlier='; earlier story' if seen_at.astimezone(ET).date()!=day else ''
+        selected.append(f"- {_clean(title,120)} ({source}; {item['status']}{earlier}): "
+                        f"{symbol} {percent:+.2f}% over {duration} min, ending {when}.")
+        if len(selected)>=MAX_SUBJECTS:
+            break
+    if not selected:
+        return ['News impact: No verified price reaction recorded.']
+    return ['News impact — observed price changes, not proven causes:',*selected]
 
 
 def pattern_lesson(path,day,now,provenance):
@@ -341,20 +431,31 @@ def build(day,*,learning_ledger=None,cronkite_journal=None,barry_journal=None,
     header=f"MIDAS NEWSBOY | Jimmy | {label} | {day.isoformat()} | {now.astimezone(ET):%H:%M} ET"
     # Routine worker evidence stays out of the executive message.
     violations=[]
+    reconciled=False
     try:
         financial,violations=executive_financial(day,now,expected_close,account_key,account_review,provenance)
+        reconciled=True
     except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation):
         financial=['Paper trading','Trades today: Actual order/fill evidence unavailable or incomplete.']
-        # Legacy journal fills are cumulative, not verified daily transactions.
-        financial.extend(line for line in barry if ' ET — ' in line)
         financial.extend(('Daily net profit: Unverified','Closing bank: Unverified',
                           'Open positions: Unverified'))
+        # Do not mix cumulative journal fills into the daily transaction list.
+        if any(' ET — ' in line for line in barry):
+            financial.append('Partial fill records exist; daily quantities and returns not reconciled.')
+    try:
+        impact=news_impact_section(learning_ledger,day,now,provenance)
+    except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,AttributeError,InvalidOperation,OverflowError):
+        impact=['News impact: Unverified — matched price evidence unavailable or inconsistent.']
     status='RED — Trading suspended.'
-    action='None requested; reconciliation remains assigned to the workers.'
+    action='None.'
+    next_action=('Barry: reconcile daily transactions, costs, bank and positions.' if not reconciled
+                 else 'Workers: continue authorized learning; trading remains suspended.')
     if violations:
         status='RED — Closing position exception.'
         action='Review unauthorized closing positions immediately.'
-    text='\n'.join([header,'',*financial,'',f'Status: {status}',f'Executive action required: {action}'])
+        next_action='Operations: escalate and reconcile the closing position exception under existing controls.'
+    text='\n'.join([header,EXECUTIVE_FORMAT,'',*financial,'',*impact,'',f'Status: {status}',
+                    f'Next action: {next_action}',f'Executive action required: {action}'])
     if len(text)>LIMIT:
         # Fail safely instead of cutting a section, recommendation or limitation.
         raise ValueError('Daily review exceeds private transport limit')
@@ -362,6 +463,16 @@ def build(day,*,learning_ledger=None,cronkite_journal=None,barry_journal=None,
                 status='ready' if ready else 'preview',report=text,
                 sources=dict(cronkite=cron_status,ben=ben_status,barry=barry_status),
                 order_authorized=False)
+
+
+def executive_format(text):
+    """Reject the superseded technical daily-review format before sending."""
+    lines=text.splitlines()
+    required=('Trades today:', 'Daily net profit:', 'Closing bank:', 'Open positions:',
+              'Status:', 'Next action:', 'Executive action required:')
+    return (len(lines)>1 and lines[1]==EXECUTIVE_FORMAT
+            and all(any(line.startswith(field) for line in lines) for field in required)
+            and not any(line.startswith(('Cronkite —','Ben —','Barry —')) for line in lines))
 
 
 def deliver(report,db,now,sender,deliver_once):
@@ -376,6 +487,7 @@ def deliver(report,db,now,sender,deliver_once):
             or report['day']!=now.astimezone(ET).date().isoformat()
             or _clock(report['as_of'])>now
             or not report['report'].startswith('MIDAS NEWSBOY | Jimmy | Daily review | ')
+            or not executive_format(report['report'])
             or len(report['report'])>LIMIT or report['order_authorized'] is not False):
         raise ValueError('Only a current ready operational Jimmy report may be delivered')
     return deliver_once(db,now,'jimmy-daily',report['report'],sender)
