@@ -48,6 +48,10 @@ These instructions supplement existing approved project rules, including docs/MI
 
 Use low reasoning effort for simple edits and documentation, medium for routine implementation, and high for complex integration, order recovery and financial safety. Avoid using Codex for repeated status checks. These are guidance for session configuration, not a claim that the agent can change its own model settings.
 
+## Single-chunk Codex assignments — owner direction December 31, 2026
+
+Codex receives exactly one active, bounded work chunk at a time in the prominent CODEX section of OpenIssues.md. Other queue entries and older handoffs are reference only, not concurrent assignments. Each chunk must specify one measurable result, explicit completion evidence, and a stop condition. Report GREEN only for that chunk's verified result (not broader capability), otherwise RED with the exact blocker. Record evidence in the appropriate progress record; preserve completed work, running deterministic jobs and checkpoints. Stop AI work when the active chunk is completed or blocked; do not automatically begin the next queued chunk or widen scope. If interrupted, recover the same chunk. ChatGPT handles code defects and activates the next explicit assignment after reviewing the result. This supersedes older instructions to continue independent Codex assignments automatically, but never suspends local deterministic jobs, mandatory protective monitoring or critical alerts, nor grants new trading, spending or deployment authority.
+
 ## Mandatory Codex usage conservation — owner direction December 30, 2026
 
 These are binding execution rules for every MIDAS worker using Codex. They supersede discretionary advice on conserving AI usage, but never override trading suspension, account/permission checks, mandatory protection, data licensing, spending or acceptance requirements. They apply to the current assignment and all successors.
