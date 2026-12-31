@@ -1,5 +1,18 @@
 # MIDAS LEARN progress
 
+## C03 — December 31: RED, historical stock-universe prerequisite not recovered
+
+Bounded filename/metadata/index inspection found no usable `C:/Dev/midas_data/stock-backfill-universe.json` for November 17–December 30 (30 completed sessions). No factual manifest was fabricated. This means the requested universe is unestablished, not that qualifying stocks were absent.
+
+The existing all-symbol EQUS.MINI job `EQUS-20261126-M3NQCLVH4Q` is OHLCV-1m, with query coverage July 29 through October 31 exclusive; its November download/job name does not provide November observations. Existing candidate-ranking report metadata was generated July 29 and references March–July source data. Targeted existing-root filenames did not identify an applicable historical universe or dated instrument-definition manifest, or a matching TWOWS artifact; this is a bounded lookup, not a claim no such file exists anywhere.
+
+Read-only collector schema/index evidence shows `captures(received,category,symbol,kind,status,payload)`. Requested-period US_STOCK/discovery records have `eligibility_unverified` status and the indexed symbol is solely **PREMARKET**, a batch label, not an individual stock. Individual symbols therefore cannot be recovered from that index. Raw payloads and market rows were not read. Reuse the previously documented six retained discovery dates (December 22, 23, 24, 28, 29, 30); the prior inventory provides no discovery evidence for the other 24 requested sessions. Dated public float, float-as-of, prior-close date and cutoff/input availability remain separate missing eligibility evidence.
+
+**Smallest existing source to consider next, not executed:** an explicitly assigned extraction of only dated symbol/instrument identity and provenance from existing local `webull-evidence.sqlite3 captures.payload` for US_STOCK/discovery. It could supply a partial candidate list for the retained dates without provider calls. Preserve missing dates as no supplied evidence, not no market candidates; never apply later winners to earlier days or claim a complete market-wide denominator. The full 30-day historical universe still lacks an identified applicable source.
+
+Private evidence: `C:/Users/Lonnie Spears/OneDrive/Documents/ChatGPT/Midas/fmp-verification-20261230/C03-universe-metadata-evidence.json`, including source paths/hashes and exact coverage limitations. Backup access initially failed in the sandbox; an authorized filename-only retry found no matching names. A shell quoting error in schema inspection was corrected once; no research software was changed. No PR #111 execution, provider request, SPY inspection/restart, orders, services or spending. **C03 remains blocked for ChatGPT direction; C04 was not started.** Remaining Codex usage is not exposed.
+
+
 ## C02 — December 31: GREEN, actual SPY checkpoints and independent advancement verified
 
 One bounded recovery verified **17 completed dated checkpoint files, July 29–August 20, 2026**, in `C:/Dev/midas_data/opportunity-first-options-gross`. Saved log entries are unique and strictly chronological, with a file for every reported completion. Earliest/latest JSON records parsed successfully and identify their matching dates and `gross_only_replayed` status. This is a verified snapshot, not a claim the entire archive is finished.
