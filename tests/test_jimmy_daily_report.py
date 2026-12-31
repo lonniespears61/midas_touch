@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from midas_core.jimmy_daily_report import build,deliver,pattern_lesson,ben_owner_section,cronkite_section
+from midas_core.jimmy_daily_report import build,deliver,pattern_lesson,ben_owner_section,cronkite_section,news_impact_section
 from midas_core.prospective_outcome_ledger import ProspectiveLedger
 from midas_core.paper_recovery import migrate
 
@@ -68,8 +68,9 @@ class JimmyTests(unittest.TestCase):
                    filled_time=(T-timedelta(hours=5)).isoformat())
             db.execute("INSERT INTO paper_terminal_evidence VALUES ('account','a',?,'time')",(json.dumps(d),))
         r=build(DAY,now=T,barry_journal=path,account_key='account')
-        self.assertIn('Bought SPYTEST',r['report'])
-        self.assertIn('cumulative recorded fill 2',r['report'])
+        self.assertNotIn('Bought SPYTEST',r['report'])
+        self.assertNotIn('cumulative recorded fill 2',r['report'])
+        self.assertIn('Partial fill records exist',r['report'])
         self.assertIn('Daily net profit: Unverified',r['report'])
         self.assertNotIn("'account'",r['report'])
         r=build(DAY,now=T,barry_journal=path,account_key='wrong')
@@ -170,6 +171,55 @@ class JimmyTests(unittest.TestCase):
         self.assertIn('Market impact not established',technical)
         self.assertNotIn('Candidate market release',r['report'])
         self.assertNotIn('Unverified general claim',r['report'])
+
+    def test_news_impact_uses_matched_price_window_not_headline_or_causation(self):
+        ledger=self.root/'news-impact.db'
+        with ProspectiveLedger(ledger,provenance='forward_observation',clock=lambda:T) as l:
+            l.db.executescript("""CREATE TABLE news_observations(id INTEGER PRIMARY KEY,story TEXT,seen_at TEXT,ingested_at TEXT,payload TEXT);
+                CREATE TABLE news_probes(id TEXT PRIMARY KEY,news_id INTEGER,market TEXT,scheduled_at TEXT,
+                reference_at TEXT,target_at TEXT,evaluated_at TEXT,result TEXT,reference TEXT,target TEXT);""")
+            from midas_core.prospective_outcome_ledger import _iso
+            seen=T-timedelta(hours=4)
+            ref=seen+timedelta(minutes=1);target=ref+timedelta(minutes=15)
+            news=dict(title='Example CPI release',source='official-feed',source_name='BLS',
+                status='official',clock_consistent=True,relevance_status='candidate',freshness='fresh',
+                affected_symbols=['SPY'],scope=[])
+            market=['SPY','fixture-feed','close']
+            def endpoint(at,price):
+                return json.dumps(dict(instrument=market[0],feed=market[1],price_basis=market[2],
+                    event_at=_iso(at),available_at=_iso(at),session='fixture',price=price))
+            l.db.execute('INSERT INTO news_observations VALUES(?,?,?,?,?)',
+                (1,'story',_iso(seen),_iso(seen),json.dumps(news)))
+            l.db.execute('INSERT INTO news_observations VALUES(?,?,?,?,?)',
+                (2,'unmeasured',_iso(seen),_iso(seen),json.dumps(dict(news,title='Unmeasured headline'))))
+            l.db.execute('INSERT INTO news_probes VALUES(?,?,?,?,?,?,?,?,?,?)',
+                ('one',1,json.dumps(market),_iso(seen),_iso(ref),_iso(target),_iso(target),
+                 json.dumps(dict(status='descriptive_only',direction='up',observed_return_bp='50')),
+                 endpoint(ref,'100'),endpoint(target,'100.5')))
+            l.db.commit()
+        text='\n'.join(news_impact_section(ledger,DAY,T,'forward_observation'))
+        self.assertIn('Example CPI release (BLS; official)',text)
+        self.assertIn('SPY +0.50% over 15 min',text)
+        self.assertIn('not proven causes',text)
+        self.assertNotIn('Unmeasured headline',text)
+        self.assertIn('No verified price reaction recorded',
+            '\n'.join(news_impact_section(ledger,DAY,target-timedelta(seconds=1),'forward_observation')))
+        with self.assertRaises(ValueError):
+            news_impact_section(ledger,DAY,T,'synthetic')
+        with closing(sqlite3.connect(ledger)) as db,db:
+            db.execute("UPDATE news_probes SET result=?",(json.dumps(dict(status='descriptive_only',direction='down',observed_return_bp='-50')),))
+        with self.assertRaises(ValueError):
+            news_impact_section(ledger,DAY,T,'forward_observation')
+
+    def test_superseded_report_is_not_deliverable(self):
+        actual=build(DAY,now=T,expected_close=CLOSE)
+        calls=[]
+        old=dict(actual,report=actual['report'].splitlines()[0]+'\n\nCronkite — What did we find?')
+        with self.assertRaises(ValueError):
+            deliver(old,None,T,object(),lambda *args:calls.append(args))
+        self.assertFalse(calls)
+        self.assertIn('Executive report v2',actual['report'])
+        self.assertIn('Next action: Barry:',actual['report'])
 
     def test_sends_only_ready_actual_report_through_existing_interface(self):
         calls=[]
