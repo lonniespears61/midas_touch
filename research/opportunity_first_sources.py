@@ -69,6 +69,30 @@ def stock_loader(database, cohort_path):
     return days,read
 
 
+def archive_day(start):
+    """Databento query starts are ISO dates/times or integer epoch nanoseconds."""
+    if type(start) is int:
+        # Exact integer conversion; reject seconds/milliseconds masquerading
+        # as nanoseconds, rather than silently assigning a 1970 session.
+        seconds, _ = divmod(start, NANO)
+        if not 946684800 <= seconds < 4102444800:
+            raise ValueError("Expected archive start in epoch nanoseconds")
+        day=datetime.fromtimestamp(seconds,timezone.utc).date()
+    elif isinstance(start,str):
+        if len(start)==10:
+            day=date.fromisoformat(start)
+        else:
+            instant=datetime.fromisoformat(start.replace("Z","+00:00"))
+            if instant.utcoffset() is None:
+                raise ValueError("Expected aware archive start")
+            day=instant.astimezone(timezone.utc).date()
+    else:
+        raise ValueError("Invalid archive query start")
+    if session_hours(day) is None:
+        raise ValueError("Unexpected non-session archive date")
+    return day.isoformat()
+
+
 def option_loader(root, decoder_path=None):
     # Reuse the existing local decoder established on PR #103. Do not silently
     # substitute SPY underlying bars for the option's own time series.
@@ -91,12 +115,13 @@ def option_loader(root, decoder_path=None):
         q=json.loads(p.read_text())["query"]
         if q.get("dataset")!="OPRA.PILLAR" or q.get("schema")!="cbbo-1m":
             raise ValueError("Exact OPRA development archive required")
-        day=q["start"][:10]
+        day=archive_day(q["start"])
         if day in index:raise ValueError("Duplicate option session manifest")
         index[day]=p.parent
     def read(day):
         actual,streams,rejected,source_hash=read_day(index[day])
         if actual.isoformat()!=day:raise ValueError("Unexpected archive date")
+        if not streams:raise ValueError("No usable exact-contract option paths; do not checkpoint as complete")
         paths=[]
         for symbol,quotes in streams.items():
             if not all(q.at%NANO==0 for q in quotes):

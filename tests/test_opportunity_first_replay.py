@@ -15,7 +15,7 @@ from research.opportunity_first_replay import (
     Point, NANO, rule_key, features, opportunity_windows, simulated, new_rule,
     learn_day, run_days, normalized_loader, points,
 )
-from research.opportunity_first_sources import stock_loader, option_loader
+from research.opportunity_first_sources import stock_loader, option_loader, archive_day
 
 COST=CostEstimate("synthetic",1,"0.01","0","0")
 DAYS=("2026-12-21","2026-12-22","2026-12-23","2026-12-24")
@@ -141,6 +141,66 @@ class OpportunityTests(unittest.TestCase):
             self.assertEqual(paths[0]["right"],"C")
             self.assertEqual(paths[0]["points"][0].bid,100_000_000)
             self.assertEqual(source["source_sha256"],"sha256:fixture")
+
+    def test_integer_archive_metadata_and_iso_dates(self):
+        from datetime import timezone
+        instant=datetime(2026,12,21,13,30,tzinfo=timezone.utc)
+        ns=int(instant.timestamp())*NANO+123
+        self.assertEqual(archive_day(ns),DAYS[0])
+        self.assertEqual(archive_day(instant.isoformat()),DAYS[0])
+        self.assertEqual(archive_day(DAYS[0]),DAYS[0])
+        for bad in (True,int(instant.timestamp()),int(instant.timestamp())*1000,"2026-12-21T13:30:00",None):
+            with self.assertRaises(ValueError):archive_day(bad)
+        from types import ModuleType,SimpleNamespace
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);folder=root/"day";folder.mkdir()
+            (folder/"metadata.json").write_text(json.dumps({"query":{"dataset":"OPRA.PILLAR","schema":"cbbo-1m","start":ns}}))
+            module=ModuleType("research.learn_option_quotes")
+            at=int(datetime.combine(date.fromisoformat(DAYS[0]),time(9,31),ET).timestamp())
+            module.read_day=lambda p:(date.fromisoformat(DAYS[0]),{"SPY   261221C00700000":[SimpleNamespace(at=at*NANO,bid=100_000_000,ask=110_000_000)]},{},"sha256:fixture")
+            with patch.dict(sys.modules,{"research.learn_option_quotes":module}):
+                dates,load=option_loader(root)
+                self.assertEqual(dates,[DAYS[0]])
+                paths,source=load(dates[0])
+                self.assertEqual(paths[0]["points"][0].bid,100_000_000)
+                module.read_day=lambda p:(date.fromisoformat(DAYS[0]),{},{}, "sha256:empty")
+                _,empty=option_loader(root)
+                with self.assertRaises(ValueError):empty(DAYS[0])
+
+    def test_gross_only_learning_and_checkpoint_are_separate(self):
+        state={}
+        for day in DAYS[:3]:
+            result=learn_day(day,[path(day),path(day,"XYZ")],state,None,{"fixture":True})
+            state=result["learned_state"]
+            self.assertEqual(result["status"],"gross_only_replayed")
+            self.assertIsNone(result["modeled_prediction_net_nano"])
+            self.assertIsNone(result["owner_summary"]["modeled_profit_or_loss_usd"])
+            self.assertIsNone(result["prediction_wins"])
+            self.assertFalse(result["order_authorized"])
+            self.assertTrue(all(r["net_nano"] is None and r["wins"] is None for r in state.values()))
+            self.assertTrue(all(w["net_nano"] is None for w in result["discovery_windows"]))
+        self.assertTrue(result["predictions"])
+        self.assertTrue(result["next_watch"])
+        for p in result["predictions"]:
+            self.assertEqual(p["kind"],"gross_prediction")
+            self.assertIsNone(p["prior_profit_confidence"])
+            self.assertIsNone(p["prior_expected_net_nano"])
+            self.assertIsNotNone(p["prior_gross_positive_frequency"])
+            if p["status"]=="closed":self.assertIsNone(p["net_nano"])
+        with self.assertRaises(ValueError):learn_day(DAYS[3],[path(DAYS[3])],state,COST,{})
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);seen=[]
+            def load(day):
+                seen.append(day)
+                return [path(day),path(day,"XYZ")],{"fixture":True}
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_days(DAYS[:2],load,root,None,config={"kind":"stock"})
+                run_days(DAYS[:3],load,root,None,config={"kind":"stock"})
+            self.assertEqual(seen,list(DAYS[:3]))
+            saved=json.loads((root/(DAYS[2]+".json")).read_text())
+            self.assertIsNone(saved["costs"])
+            with self.assertRaises(ValueError):run_days(DAYS,load,root,COST,config={"kind":"stock"})
 
     def test_stock_adapter_uses_existing_db_and_dated_float(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -152,10 +152,22 @@ def rule_key(basis,right,lead,precursor,confirm,exit_clue):
     return json.dumps([basis,right,lead,precursor,confirm,exit_clue],separators=(",",":"))
 
 
-def new_rule():
-    return dict(discovered=0,discovery_days=[],symbols=[],hold_hist={},evaluated=0,
+def new_rule(gross_only=False):
+    r=dict(discovered=0,discovery_days=[],symbols=[],hold_hist={},evaluated=0,
                 wins=0,losses=0,net_nano=0,missed_confirmation=0,unresolved=0,
                 gross_nano=0,last_day=None)
+    if gross_only:
+        r.update(net_nano=None,wins=None,losses=None,gross_wins=0,gross_losses=0,
+                 score_basis="gross_before_unknown_costs")
+    return r
+
+
+def score_total(rule):
+    return rule["gross_nano"] if rule["net_nano"] is None else rule["net_nano"]
+
+
+def score_wins(rule):
+    return rule["gross_wins"] if rule["net_nano"] is None else rule["wins"]
 
 
 def duration(rule):
@@ -171,12 +183,12 @@ def ready(rule,basis):
     # a paper release threshold. Stock recurrence must span separate symbols.
     return (len(rule["discovery_days"])>=2 and
             (basis!="stock_close_proxy" or len(rule["symbols"])>=2) and
-            rule["evaluated"]>0 and rule["net_nano"]>0)
+            rule["evaluated"]>0 and score_total(rule)>0)
 
 
 def rank(rule):
-    return (rule["net_nano"]/max(1,rule["evaluated"]),
-            rule["wins"]/max(1,rule["evaluated"]),
+    return (score_total(rule)/max(1,rule["evaluated"]),
+            score_wins(rule)/max(1,rule["evaluated"]),
             len(rule["discovery_days"]),rule["discovered"])
 
 
@@ -214,7 +226,7 @@ def simulated(rows, f, index, basis, instrument, begin, day_end, factor, cost_na
             if exit_pending:
                 gross=(q.bid-active["entry_ask_nano"])*factor
                 active.update(status="closed",exit_at=stamp(q.at),exit_bid_nano=q.bid,
-                    gross_nano=gross,net_nano=gross-cost_nano)
+                    gross_nano=gross,net_nano=None if cost_nano is None else gross-cost_nano)
                 out.append(active);active=None;exit_pending=False
                 continue
             if active["exit_clue"] in f[i] or q.at>=active["exit_signal_deadline"]:
@@ -243,14 +255,20 @@ def simulated(rows, f, index, basis, instrument, begin, day_end, factor, cost_na
         # Test only windows for which even an early exit can be observed.
         if entry+MINUTE>day_end:continue
         confirmation=entry-MINUTE
-        prediction=dict(instrument=instrument,rule=key,kind="prediction" if ready(r,basis) else "shadow",
+        gross_only=cost_nano is None
+        kind=("gross_prediction" if ready(r,basis) else "gross_shadow") if gross_only else ("prediction" if ready(r,basis) else "shadow")
+        prediction=dict(instrument=instrument,rule=key,kind=kind,
             predicted_at=stamp(q.at),confirmation_at=stamp(confirmation),confirmation_at_epoch=confirmation,
             entry_expected_at=stamp(entry),entry_at_epoch=entry,confirm_clue=conf,exit_clue=exit_clue,
             exit_expected_at=stamp(min(entry+hold*MINUTE,day_end)),
             exit_signal_deadline=min(entry+(hold-1)*MINUTE,day_end-MINUTE),
-            prior_resolved=r["evaluated"],prior_profit_confidence=r["wins"]/r["evaluated"] if r["evaluated"] else None,
-            prior_expected_net_nano=r["net_nano"]/r["evaluated"] if r["evaluated"] else None,
+            prior_resolved=r["evaluated"],prior_profit_confidence=r["wins"]/r["evaluated"] if r["evaluated"] and not gross_only else None,
+            prior_expected_net_nano=r["net_nano"]/r["evaluated"] if r["evaluated"] and not gross_only else None,
             prior_repeat_days=len(r["discovery_days"]),prior_distinct_symbols=len(r["symbols"]))
+        if gross_only:
+            prediction.update(score_basis="gross_before_unknown_costs",
+                prior_gross_positive_frequency=r["gross_wins"]/r["evaluated"] if r["evaluated"] else None,
+                prior_expected_gross_nano=r["gross_nano"]/r["evaluated"] if r["evaluated"] else None)
         if lead==1:
             if conf not in f[i]:
                 prediction.update(status="confirmation_absent");out.append(prediction);continue
@@ -267,10 +285,10 @@ def register_discoveries(rows,f,windows,state,basis,right,instrument,day,factor,
     records=[];keys=set()
     for i,j in windows:
         gross=(rows[j].bid-rows[i].ask)*factor
-        if gross<=cost_nano:continue
+        if gross<=(0 if cost_nano is None else cost_nano):continue
         hold=(rows[j].at-rows[i].at)//MINUTE
         record=dict(instrument=instrument,buy_at=stamp(rows[i].at),sell_at=stamp(rows[j].at),
-                    gross_nano=gross,net_nano=gross-cost_nano,precursor_examples=[],precursor_count=0)
+                    gross_nano=gross,net_nano=None if cost_nano is None else gross-cost_nano,precursor_examples=[],precursor_count=0)
         for lead in LEADS:
             k=i-lead
             if k<0 or rows[i].at-rows[k].at!=lead*MINUTE:continue
@@ -285,7 +303,7 @@ def register_discoveries(rows,f,windows,state,basis,right,instrument,day,factor,
                 for conf in confirms:
                     for sell in exits:
                         key=rule_key(basis,right,lead,pre,conf,sell)
-                        r=state.setdefault(key,new_rule())
+                        r=state.setdefault(key,new_rule(gross_only=cost_nano is None))
                         r["discovered"]+=1
                         if day not in r["discovery_days"]:r["discovery_days"].append(day)
                         if basis=="stock_close_proxy" and instrument not in r["symbols"]:
@@ -312,14 +330,19 @@ def watch_list(state):
                 bits=clue.split(":")
                 return ", ".join({"U":"up","D":"down","F":"flat","X":"mixed"}[c] for c in bits[1]) + (
                     " (matching observed magnitude band)" if len(bits)>2 else "")
-            result.append(dict(rule=key,expected_profit_confidence=r["wins"]/r["evaluated"],
-                expected_net_nano=r["net_nano"]/r["evaluated"],
+            gross_only=r["net_nano"] is None
+            result.append(dict(rule=key,expected_profit_confidence=None if gross_only else r["wins"]/r["evaluated"],
+                expected_net_nano=None if gross_only else r["net_nano"]/r["evaluated"],
                 typical_hold_minutes=duration(r),resolved=r["evaluated"],
                 repeat_days=len(r["discovery_days"]),
                 plain_watch=f"If {plain(pre)}, look for {plain(confirm)} in {lead} minute(s) "
                     f"before a modeled buy; look for {plain(exit_clue)} to sell.",
-                expected_net_usd=round(r["net_nano"]/r["evaluated"]/NANO,6)))
-    result.sort(key=lambda x:(-x["expected_net_nano"],-x["resolved"],x["rule"]))
+                expected_net_usd=None if gross_only else round(r["net_nano"]/r["evaluated"]/NANO,6)))
+            if gross_only:
+                result[-1].update(score_basis="gross_before_unknown_costs", gross_positive_frequency=r["gross_wins"]/r["evaluated"],
+                    expected_gross_nano=r["gross_nano"]/r["evaluated"],
+                    expected_gross_usd=round(r["gross_nano"]/r["evaluated"]/NANO,6))
+    result.sort(key=lambda x:(-score_total(state[x["rule"]])/x["resolved"],-x["resolved"],x["rule"]))
     return result
 
 
@@ -327,12 +350,17 @@ def learn_day(day, paths, previous, costs, source):
     """Freeze all prior state; evaluate all paths first, THEN update/discover."""
     d=date.fromisoformat(day);bounds=session_hours(d)
     if not bounds:raise ValueError("Invalid exchange date")
-    factor=costs.quantity
-    cost_nano=int((costs.total*NANO).to_integral_value(rounding=ROUND_CEILING))
+    gross_only=costs is None
+    # One share / standard contract is a measurement unit, not an approved size.
+    # None means costs unknown, never a CostEstimate with invented zero charges.
+    factor=1 if gross_only else costs.quantity
+    cost_nano=None if gross_only else int((costs.total*NANO).to_integral_value(rounding=ROUND_CEILING))
+    if any((r["net_nano"] is None)!=gross_only for r in previous.values()):
+        raise ValueError("Do not mix gross-only and cost-backed learning states")
     # Clone so another instrument's same-day outcomes cannot affect its forecast.
     state=json.loads(json.dumps(previous,allow_nan=False))
     if not paths:
-        return dict(date=day,source=source,status="no_eligible_paths",predictions=[],discovery_windows=[],discovery_window_count=0,
+        return dict(date=day,source=source,status="no_eligible_paths",score_basis="gross_before_unknown_costs" if gross_only else "cost_estimate",predictions=[],discovery_windows=[],discovery_window_count=0,
                     learned_state=state,next_watch=watch_list(state),knowledge_changes=[],actual_fills=False,order_authorized=False)
     prepared=[];all_out=[];new=[];seen=set();old_keys=set(previous);observed_precursors=set();pre_cutoff=[]
     indexes={}
@@ -376,8 +404,12 @@ def learn_day(day, paths, previous, costs, source):
     for x in all_out:
         r=state[x["rule"]]
         if x["status"]=="closed":
-            r["evaluated"]+=1;r["wins"]+=x["net_nano"]>0;r["losses"]+=x["net_nano"]<0
-            r["net_nano"]+=x["net_nano"];r["gross_nano"]+=x["gross_nano"]
+            r["evaluated"]+=1;r["gross_nano"]+=x["gross_nano"]
+            if gross_only:
+                r["gross_wins"]+=x["gross_nano"]>0;r["gross_losses"]+=x["gross_nano"]<0
+            else:
+                r["wins"]+=x["net_nano"]>0;r["losses"]+=x["net_nano"]<0
+                r["net_nano"]+=x["net_nano"]
         elif x["status"]=="confirmation_absent":r["missed_confirmation"]+=1
         else:r["unresolved"]+=1
     recognized=set()
@@ -388,40 +420,52 @@ def learn_day(day, paths, previous, costs, source):
     next_watch=watch_list(state)
     prior_precursor_seen=[key for key in sorted(previous) if
         (json.loads(key)[0],json.loads(key)[1],json.loads(key)[3]) in observed_precursors]
-    predictions=[x for x in all_out if x["kind"]=="prediction"]
+    predictions=[x for x in all_out if x["kind"]==("gross_prediction" if gross_only else "prediction")]
     closed=[x for x in predictions if x["status"]=="closed"]
     def belief(r,b):
         if not r:return None
         n=r["evaluated"]
-        return dict(resolved=n,profit_confidence=r["wins"]/n if n else None,
-                    expected_net_nano=r["net_nano"]/n if n else None,
-                    repeat_days=len(r["discovery_days"]),ready=ready(r,b))
+        result=dict(resolved=n,profit_confidence=r["wins"]/n if n and not gross_only else None,
+                    expected_net_nano=r["net_nano"]/n if n and not gross_only else None,
+                    repeat_days=len(r["discovery_days"]),ready=ready(r,b) if not gross_only else False)
+        if gross_only:
+            result.update(gross_positive_frequency=r["gross_wins"]/n if n else None,
+                expected_gross_nano=r["gross_nano"]/n if n else None,gross_candidate=ready(r,b))
+        return result
     changes=[]
     for key,r in state.items():
         b=json.loads(key)[0];before=belief(previous.get(key),b);after=belief(r,b)
         if before!=after:changes.append(dict(rule=key,before=before,after=after))
-    net=sum(x["net_nano"] for x in closed)
-    wins=sum(x["net_nano"]>0 for x in closed);losses=sum(x["net_nano"]<0 for x in closed)
+    metric="gross_nano" if gross_only else "net_nano"
+    net=None if gross_only else sum(x["net_nano"] for x in closed)
+    wins=sum(x[metric]>0 for x in closed);losses=sum(x[metric]<0 for x in closed)
+    gross=sum(x["gross_nano"] for x in closed)
     owner_summary={
         "date_reviewed":day,
-        "what_we_learned":f"{len(new)} profitable historical windows; {len(recognized&old_keys)} earlier opportunity clues repeated; {len(recognized-old_keys)} new candidates.",
+        "what_we_learned":f"{len(new)} {'gross-positive' if gross_only else 'modeled profitable'} historical windows; {len(recognized&old_keys)} earlier opportunity clues repeated; {len(recognized-old_keys)} new candidates.",
         "what_changed":f"{len(changes)} new or revised beliefs; {len(next_watch)} watch rules available for the next session.",
         "did_the_mechanics_work":f"{sum('confirmation_seen_at' in x for x in predictions)} predicted confirmations observed; {len(closed)} hypothetical transactions completed.",
-        "were_we_right":f"{wins} modeled winning trades, {losses} modeled losing trades; {len(predictions)-len(closed)} uncompleted or non-confirmed predictions.",
-        "modeled_profit_or_loss_usd":str(Decimal(net)/NANO) if closed else None,
+        "were_we_right":f"{wins} {'gross-positive' if gross_only else 'modeled winning'} trades, {losses} {'gross-negative' if gross_only else 'modeled losing'} trades; {len(predictions)-len(closed)} uncompleted or non-confirmed predictions.",
+        "modeled_profit_or_loss_usd":str(Decimal(net)/NANO) if closed and not gross_only else None,
         "actual_paper_profit_or_loss_usd":None,
         "tomorrow_top_watch":next_watch[:3],
         "action":"Continue with the next completed session; no actual order authorized."
     }
-    return dict(date=day,source=source,status="replayed",owner_summary=owner_summary,pre_cutoff=pre_cutoff,knowledge_changes=changes,prior_rule_count=len(previous),
+    if gross_only:
+        owner_summary.update(modeled_gross_before_unknown_costs_usd=str(Decimal(gross)/NANO) if closed else None,
+            net_status="unknown costs; no net-profit or paper-readiness claim")
+    return dict(date=day,source=source,status="gross_only_replayed" if gross_only else "replayed",
+        score_basis="gross_before_unknown_costs" if gross_only else "cost_estimate",owner_summary=owner_summary,pre_cutoff=pre_cutoff,knowledge_changes=changes,prior_rule_count=len(previous),
         recognized_rules=sorted(recognized&old_keys),new_rules=sorted(recognized-old_keys),
         prior_precursors_seen=prior_precursor_seen,
         prior_precursors_not_seen=sorted(old_keys-set(prior_precursor_seen)),
-        discovery_window_count=len(new),discovery_windows=sorted(new,key=lambda x:(-x["net_nano"],x["buy_at"],x["instrument"]))[:50],predictions=predictions,shadow_outcomes=[x for x in all_out if x["kind"]=="shadow"],
+        discovery_window_count=len(new),discovery_windows=sorted(new,key=lambda x:(-x[metric],x["buy_at"],x["instrument"]))[:50],predictions=predictions,shadow_outcomes=[x for x in all_out if x["kind"]==("gross_shadow" if gross_only else "shadow")],
         earliest_prediction_at=min((x["predicted_at"] for x in predictions),default=None),
         modeled_prediction_net_nano=net if closed else None,
-        modeled_net_scope="sum of per-instrument nonoverlapping modeled closed episodes; not bank/portfolio P&L",
-        prediction_wins=sum(x["net_nano"]>0 for x in closed),prediction_losses=sum(x["net_nano"]<0 for x in closed),
+        modeled_net_scope="unknown costs; gross-only research, not net or portfolio P&L" if gross_only else "sum of per-instrument nonoverlapping modeled closed episodes; not bank/portfolio P&L",
+        modeled_prediction_gross_nano=gross if closed else None,
+        prediction_wins=None if gross_only else wins,prediction_losses=None if gross_only else losses,
+        gross_positive_predictions=wins if gross_only else None,gross_negative_predictions=losses if gross_only else None,
         next_watch=next_watch,learned_state=state,actual_fills=False,order_authorized=False)
 
 
@@ -430,7 +474,8 @@ def run_days(dates, loader, output, costs, *, config):
     if not dates or len(set(dates))!=len(dates):
         raise ValueError("Explicit unique session dates required")
     output.mkdir(parents=True,exist_ok=True)
-    config_hash=digest([VERSION,costs.record(),config])
+    cost_record=None if costs is None else costs.record()
+    config_hash=digest([VERSION,cost_record,config])
     completed=sorted(output.glob("????-??-??.json"))
     state={};last=None
     if completed:
@@ -446,7 +491,7 @@ def run_days(dates, loader, output, costs, *, config):
             if day!=expected.isoformat():raise ValueError("Missing intervening exchange date; do not skip learning")
         paths,source=loader(day)
         record=learn_day(day,paths,state,costs,source)
-        record.update(version=VERSION,config_hash=config_hash,costs=costs.record())
+        record.update(version=VERSION,config_hash=config_hash,costs=cost_record)
         write_json_new(output/(day+".json"),record)
         state=record["learned_state"];last=day
         print(json.dumps({"date":day,"status":record["status"],"checkpoint_saved":True},sort_keys=True),flush=True)
@@ -484,10 +529,12 @@ def main():
     p.add_argument("--cohort",type=Path)
     p.add_argument("--option-decoder",type=Path,help="Existing local PR #103 learn_option_quotes.py if not importable")
     p.add_argument("--output",type=Path,required=True)
-    p.add_argument("--costs",type=Path,required=True)
+    cost_mode=p.add_mutually_exclusive_group(required=True)
+    cost_mode.add_argument("--costs",type=Path)
+    cost_mode.add_argument("--gross-only",action="store_true",help="Separate preliminary gross research; actual costs and net remain unknown")
     args=p.parse_args()
     try:
-        costs=CostEstimate(**json.loads(args.costs.read_text(encoding="utf-8-sig")))
+        costs=None if args.gross_only else CostEstimate(**json.loads(args.costs.read_text(encoding="utf-8-sig")))
         if args.input_dir:
             days,load=normalized_loader(args.input_dir,args.kind)
         else:

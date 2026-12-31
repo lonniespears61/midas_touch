@@ -9,10 +9,34 @@ live orders are placed by this program.
 
 ## What Codex runs
 
-First complete the owner-directed historical dataset task in OpenIssues.md.
+Run each independent dataset as soon as its valid starting inputs are ready.
 Use existing local data and the pre-existing archive decoder; no additional
 spend. This branch is independent of collector changes. No new provider calls
-are made by this program.
+are made by this program. Integer epoch-nanosecond archive starts and ISO
+dates/aware timestamps are accepted; decoded dates must match the index.
+
+**Actual cost manifest missing:** do not invent one. Use the explicit separate
+gross-only SPY research output below to begin chronological price learning
+without assuming that trading costs are zero. It uses one contract as a
+measurement unit, sampled bid/ask crossing and gross-positive frequency;
+net estimates and net-profit confidence stay null, including saved rule
+state. Gross-only candidates are not approved trading rules and must not enter
+cost-backed replay or forward trade approval. When a verified cost manifest
+becomes available, use the distinct normal output; do not resume gross-only
+checkpoints as net results.
+
+```powershell
+python -m research.opportunity_first_replay --kind option --option-root C:/PremarketResearch/raw/OPRA.PILLAR/WP2H --option-decoder C:/Dev/midas_touch/research/learn_option_quotes.py --gross-only --output C:/Dev/midas_data/opportunity-first-options-gross
+```
+
+Use the existing reviewed decoder path as actually located in the preserved
+local PR #103 checkout (not necessarily the example path). Run the prepared
+CLI as an authorized independent local process with private logs. Before
+running, check existing process/checkpoints to avoid duplicate writers.
+The gross-only run performs price discovery and gross causal replay, not
+a completed net-profit evaluation. Its `gross_only_replayed` records and
+`gross_prediction`/`gross_shadow` labels distinguish it from the cost-backed
+mode; do not feed gross-only outputs to the net daily audit.
 
 Create private explicit cost assumptions for one modeled share or contract,
 as appropriate; use the existing CostEstimate fields. Values below are
@@ -101,7 +125,8 @@ VWAP or every Webull feature; add dimensions when they are available and useful
 to profit. The program has no order calls or runtime changes.
 
 Report what was specifically learned, what changed, whether the forecast matched,
-and modeled profit/loss. Keep code/test chatter and ordinary failed hypotheses
+and modeled profit/loss only when costs are explicit. Gross-only reports keep
+net unresolved and report gross separately. Keep code/test chatter and ordinary failed hypotheses
 out of owner notifications. Publish permitted aggregate evidence and existing
 artifact references in LEARN_PROGRESS.md after each day or bounded batch; no
 source-restricted raw rows or derived figures without permission.
