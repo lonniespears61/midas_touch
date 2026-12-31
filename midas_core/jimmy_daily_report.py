@@ -108,7 +108,7 @@ def news_impact_section(path,day,now,provenance):
                    for name in ('news_observations','news_probes')):
             return ['News impact: Unverified — no matched price evidence.']
         rows=db.execute("""SELECT n.story,n.seen_at,n.ingested_at,n.payload,p.market,
-                    p.scheduled_at,p.reference_at,p.target_at,p.evaluated_at,p.result,
+                    p.kind,p.scheduled_at,p.reference_at,p.target_at,p.evaluated_at,p.result,
                     p.reference,p.target
             FROM news_probes p JOIN news_observations n ON n.id=p.news_id
             WHERE p.evaluated_at>=? AND p.evaluated_at<=? AND p.result IS NOT NULL
@@ -117,7 +117,7 @@ def news_impact_section(path,day,now,provenance):
     if len(rows)>10000:
         raise ValueError('News review exceeds bounded input')
     selected=[];seen_stories=set()
-    for story,seen,ingested,payload,market,scheduled,reference,target,evaluated,result,ref,tar in rows:
+    for story,seen,ingested,payload,market,kind,scheduled,reference,target,evaluated,result,ref,tar in rows:
         seen_at,ingested_at,scheduled_at,ref_at,target_at,eval_at=map(_clock,(seen,ingested,scheduled,reference,target,evaluated))
         if not (seen_at<=ingested_at<=scheduled_at<=now and seen_at<ref_at<target_at<=eval_at<=now
                 and start<=eval_at):
@@ -139,7 +139,7 @@ def news_impact_section(path,day,now,provenance):
             continue
         endpoints=[json.loads(ref),json.loads(tar)]
         for endpoint,expected in zip(endpoints,(ref_at,target_at)):
-            if (endpoint['instrument']!=symbol or endpoint['feed']!=feed or endpoint['price_basis']!=basis
+            if (endpoint['market']!=[symbol,feed,basis,kind]
                     or _clock(endpoint['event_at'])!=expected
                     or not expected<=_clock(endpoint['available_at'])<=eval_at):
                 raise ValueError('Unverified news price endpoint')

@@ -176,7 +176,7 @@ class JimmyTests(unittest.TestCase):
         ledger=self.root/'news-impact.db'
         with ProspectiveLedger(ledger,provenance='forward_observation',clock=lambda:T) as l:
             l.db.executescript("""CREATE TABLE news_observations(id INTEGER PRIMARY KEY,story TEXT,seen_at TEXT,ingested_at TEXT,payload TEXT);
-                CREATE TABLE news_probes(id TEXT PRIMARY KEY,news_id INTEGER,market TEXT,scheduled_at TEXT,
+                CREATE TABLE news_probes(id TEXT PRIMARY KEY,news_id INTEGER,market TEXT,kind TEXT,scheduled_at TEXT,
                 reference_at TEXT,target_at TEXT,evaluated_at TEXT,result TEXT,reference TEXT,target TEXT);""")
             from midas_core.prospective_outcome_ledger import _iso
             seen=T-timedelta(hours=4)
@@ -185,15 +185,15 @@ class JimmyTests(unittest.TestCase):
                 status='official',clock_consistent=True,relevance_status='candidate',freshness='fresh',
                 affected_symbols=['SPY'],scope=[])
             market=['SPY','fixture-feed','close']
+            from midas_core.prospective_outcome_ledger import Observation
             def endpoint(at,price):
-                return json.dumps(dict(instrument=market[0],feed=market[1],price_basis=market[2],
-                    event_at=_iso(at),available_at=_iso(at),session='fixture',price=price))
+                return json.dumps(Observation(*market,'regular',1,at,at,price,'fixture-'+_iso(at)).record())
             l.db.execute('INSERT INTO news_observations VALUES(?,?,?,?,?)',
                 (1,'story',_iso(seen),_iso(seen),json.dumps(news)))
             l.db.execute('INSERT INTO news_observations VALUES(?,?,?,?,?)',
                 (2,'unmeasured',_iso(seen),_iso(seen),json.dumps(dict(news,title='Unmeasured headline'))))
-            l.db.execute('INSERT INTO news_probes VALUES(?,?,?,?,?,?,?,?,?,?)',
-                ('one',1,json.dumps(market),_iso(seen),_iso(ref),_iso(target),_iso(target),
+            l.db.execute('INSERT INTO news_probes VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                ('one',1,json.dumps(market),'regular',_iso(seen),_iso(ref),_iso(target),_iso(target),
                  json.dumps(dict(status='descriptive_only',direction='up',observed_return_bp='50')),
                  endpoint(ref,'100'),endpoint(target,'100.5')))
             l.db.commit()
