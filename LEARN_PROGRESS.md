@@ -1,5 +1,19 @@
 # MIDAS LEARN progress
 
+## C02 — December 31: GREEN, actual SPY checkpoints and independent advancement verified
+
+One bounded recovery verified **17 completed dated checkpoint files, July 29–August 20, 2026**, in `C:/Dev/midas_data/opportunity-first-options-gross`. Saved log entries are unique and strictly chronological, with a file for every reported completion. Earliest/latest JSON records parsed successfully and identify their matching dates and `gross_only_replayed` status. This is a verified snapshot, not a claim the entire archive is finished.
+
+The original process **PID 17784**, started December 31 at **18:19:59 UTC**, remains present with the recorded Python312 executable in authorized Windows CIM inspection. The sandboxed Get-Process query did not expose it; that empty result was not a process exit. Checkpoints persisted from **18:20:14 through 18:25:31 UTC**, after C01's initial no-checkpoint check and across the intervening conversation turns. **Independent continuation and subsequent checkpoint advancement are proven.** The process was left running, with no duplicate launch, restart or polling loop.
+
+Exact source files still match every SHA256 in `20261231-121959.launch.json`, including corrected PR #112 head `8be2d2ded3208bb3099cbc734bf41d46c931f584`. Both parsed records have configuration hash `5ce2c01bd0d0afccad33526d80f1cc8d1afb2a3fecc68cba2d3ed4d7a98e1581`, matching the prepared program's version, gross-only costs and documented option configuration. Latest verified checkpoint SHA256: `4e4026868af99c76d34d3d72d5b972d27b1c1335a8e603c5ba33e42380e6cfa3` (`2026-08-20.json`). Private stdout/stderr and launch manifest remain alongside results; stderr was empty at recovery.
+
+Actual records retain learning state and outcomes: the first day contains discovery windows and knowledge changes; August 20 contains learned state and shadow outcomes. **August 20 has no predictions and no next-watch entries.** This verification does not establish actionable predictive performance. Costs and modeled net remain null; actual fills and order authorization are false. Gross-only research is neither verified net profit nor actual trades. No restricted market rows or numerical market-derived returns were published.
+
+**Continuation:** C02 acceptance is complete. Await a fresh explicit ChatGPT assignment; preserve the running process and recover its existing checkpoints before any future execution. No FMP/Jimmy work, code changes or repeated tests were performed. Remaining Codex usage is not exposed.
+
+## Preserved C01 launch evidence
+
 Updated **2026-12-31 12:19 Central**. **C01 GREEN — corrected SPY historical replay launch verified; learning completion and net profitability are not verified.**
 
 The exact prepared PR #112 head `8be2d2ded3208bb3099cbc734bf41d46c931f584` launched as a separate hidden Windows Python process, PID **17784**, from the preserved `midas-opportunity` checkout. The launching PowerShell command returned successfully while Python remained running at the single immediate check; stdout/stderr were empty and **no first dated checkpoint was saved yet**. Persistence across a later conversation interruption and actual checkpoint advancement remain for separately assigned C02. No polling loop or follow-on assignment was started.
