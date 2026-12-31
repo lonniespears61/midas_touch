@@ -1,5 +1,19 @@
 # MIDAS LEARN progress
 
+Updated **2026-12-31 12:19 Central**. **C01 GREEN — corrected SPY historical replay launch verified; learning completion and net profitability are not verified.**
+
+The exact prepared PR #112 head `8be2d2ded3208bb3099cbc734bf41d46c931f584` launched as a separate hidden Windows Python process, PID **17784**, from the preserved `midas-opportunity` checkout. The launching PowerShell command returned successfully while Python remained running at the single immediate check; stdout/stderr were empty and **no first dated checkpoint was saved yet**. Persistence across a later conversation interruption and actual checkpoint advancement remain for separately assigned C02. No polling loop or follow-on assignment was started.
+
+Private evidence: `C:/Dev/midas_data/opportunity-first-options-gross/20261231-121959.launch.json` records UTC start time, PID, Python executable, working directory, exact arguments, source commit and file SHA256 values. Matching `20261231-121959.stdout.log` and `20261231-121959.stderr.log` retain output. Immutable daily results belong in that same directory.
+
+Executed command with existing Python312: `python.exe -u -B -m research.opportunity_first_replay --kind option --option-root C:/PremarketResearch/raw/OPRA.PILLAR/WP2H --option-decoder C:/Dev/midas-decide/research/learn_option_quotes.py --gross-only --output C:/Dev/midas_data/opportunity-first-options-gross`. No equivalent process or output checkpoint was found before launch. Prior PR files matched their saved source manifest and were preserved under `opportunity-replay-20261230/pre-corrected-112` before exact corrected files were restored.
+
+This supersedes the earlier SPY launch blocker below: corrected integer timestamps and explicit gross-only mode are now used. Costs remain unknown, never assumed zero; gross observations are preliminary and net-profit estimates remain unresolved. Existing research and collectors were preserved. No software development, repeated tests, FMP work, provider acquisition, orders, runtime activation, new schedules or spending occurred. Actual remaining Codex usage is not exposed.
+
+**Exact continuation, only after fresh assignment:** C02 recover PID/config/logs and dated JSON output from the above directory; verify the first actual checkpoint and subsequent independent progress without restarting completed days or duplicating the writer. Leave the launched local process running.
+
+## Preserved earlier evidence — December 30 (superseded SPY launch status)
+
 Updated **2026-12-31 04:37 UTC / December 30 22:37 Central**. **RED — new historical backfill/replay has not started successfully; no new learning checkpoint or profit result.** Latest execution-only instructions were retrieved directly from OpenIssues.md on main. Prior catalog/research work is preserved and is not the new opportunity-first learner's state.
 
 ## Opportunity-first execution — exact local blockers
