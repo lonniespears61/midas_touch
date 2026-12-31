@@ -1,5 +1,70 @@
 # MIDAS LEARN progress
 
+Updated **2026-12-31 04:37 UTC / December 30 22:37 Central**. **RED — new historical backfill/replay has not started successfully; no new learning checkpoint or profit result.** Latest execution-only instructions were retrieved directly from OpenIssues.md on main. Prior catalog/research work is preserved and is not the new opportunity-first learner's state.
+
+## Opportunity-first execution — exact local blockers
+
+The prepared PR #111 and #112 files were recovered unchanged in `C:/Users/Lonnie Spears/OneDrive/Documents/ChatGPT/Midas/midas-opportunity`; source hashes are saved in sibling `opportunity-replay-20261230/source-manifest.json`. No new algorithm or production change was made. A bounded Windows process check found no running opportunity-first replay, stock backfill or authenticated probe. The new local output directory has no dated replay result. Independent process persistence and checkpoint advancement therefore remain RED, not verified by an old catalog or successful test.
+
+**SPY — stopped before decoding.** The actual prepared PR #112 option loader fails at `research/opportunity_first_sources.py:94`: `day=q["start"][:10]` → `TypeError: 'int' object is not subscriptable`. Existing OPRA metadata uses integer start timestamps. The failure was reproduced with the approved archive and pinned PR #103 decoder, without reading raw quote files. This is an input-adapter defect, not missing raw option data. The documented `C:/Dev/midas_data/option-costs.json` is also absent; no cost/cohort/universe JSON was found in the targeted existing data-root lookup. Current instructions require actual documented assumptions and forbid synthetic costs. No arbitrary or zero cost model was substituted.
+
+The reusable source inventory remains 67 archived exact-SPY 0DTE sessions, July 29–October 30. The six already cached sessions are stored as `*.measurements.json.gz` with canonical quotes and measurements; they are not the prepared normalized-loader envelope/naming convention. No cache conversion or adapter rewrite was introduced under the execution-only restriction. Earlier availability/gap limitations in later collected option observations remain; no later incomplete session was admitted as complete.
+
+**Smallest SPY next action — ChatGPT:** correct/review the integer-date adapter or provide the compatible cache adapter, and supply the documented cost configuration. Then Codex can invoke the unchanged opportunity-first learning engine oldest-first and verify a real immutable daily checkpoint. Exact reproduction and PR head are in OpenIssues.md. First new replay date remains July 29; no dates were skipped, interpreted by Codex, falsely completed or used to initialize the new method from the old catalog.
+
+**FMP — plan-only blocked.** Executed the prepared PR #111 documented plan command with existing database, `--end-date 2026-12-30 --days 30` and documented universe path. It returned `backfill_stopped / FileNotFoundError`: `C:/Dev/midas_data/stock-backfill-universe.json` does not exist. No provider call or data write occurred. There is also no dated stock opportunity cohort/cost configuration. Historical float, prior-close date, cutoff-time price/gain and comprehensive 03:00 ET universe are not established by the stored ranking captures. Today's/later winners were not substituted for historical eligible candidates.
+
+The interrupted PR #106 result is preserved at `fmp-verification-20261230/authenticated-probe-private.json` and its summary. It records `RuntimeError` at December 30 15:09:38 UTC, with no recorded ranking/snapshot call. Its sanitized main failure does not distinguish guard acquisition from provider initialization. Do not label it an entitlement denial without HTTP evidence. At this refresh it is outside the permitted premarket/regular diagnostic session, so no live-ranking retry occurred. Existing collectors/services were not stopped or reconfigured.
+
+### Requested stock data — retained storage by trading date
+
+Read-only indexed/grouped checks of the existing collector journal distinguish capture records from canonical bars. The requested 30 completed exchange sessions are November 17–December 30. Capture counts below are **stored discovery messages**, grouped by Eastern receipt date (UTC−5 throughout this interval), all `eligibility_unverified`; they are not unique stock bars or eligible stock-days. Empty storage does not mean no qualifying market stocks existed.
+
+| Requested trading date | Stored stock discovery capture records | Unique canonical US_STOCK bars | Symbols with canonical bars | Verified eligible stock-days |
+|---|---:|---:|---:|---|
+| 2026-11-17 | 0 | 0 | 0 | Unknown |
+| 2026-11-18 | 0 | 0 | 0 | Unknown |
+| 2026-11-19 | 0 | 0 | 0 | Unknown |
+| 2026-11-20 | 0 | 0 | 0 | Unknown |
+| 2026-11-23 | 0 | 0 | 0 | Unknown |
+| 2026-11-24 | 0 | 0 | 0 | Unknown |
+| 2026-11-25 | 0 | 0 | 0 | Unknown |
+| 2026-11-27 | 0 | 0 | 0 | Unknown |
+| 2026-11-30 | 0 | 0 | 0 | Unknown |
+| 2026-12-01 | 0 | 0 | 0 | Unknown |
+| 2026-12-02 | 0 | 0 | 0 | Unknown |
+| 2026-12-03 | 0 | 0 | 0 | Unknown |
+| 2026-12-04 | 0 | 0 | 0 | Unknown |
+| 2026-12-07 | 0 | 0 | 0 | Unknown |
+| 2026-12-08 | 0 | 0 | 0 | Unknown |
+| 2026-12-09 | 0 | 0 | 0 | Unknown |
+| 2026-12-10 | 0 | 0 | 0 | Unknown |
+| 2026-12-11 | 0 | 0 | 0 | Unknown |
+| 2026-12-14 | 0 | 0 | 0 | Unknown |
+| 2026-12-15 | 0 | 0 | 0 | Unknown |
+| 2026-12-16 | 0 | 0 | 0 | Unknown |
+| 2026-12-17 | 0 | 0 | 0 | Unknown |
+| 2026-12-18 | 0 | 0 | 0 | Unknown |
+| 2026-12-21 | 0 | 0 | 0 | Unknown |
+| 2026-12-22 | 450 | 0 | 0 | Unknown |
+| 2026-12-23 | 897 | 0 | 0 | Unknown |
+| 2026-12-24 | 194 | 0 | 0 | Unknown |
+| 2026-12-28 | 941 | 0 | 0 | Unknown |
+| 2026-12-29 | 912 | 0 | 0 | Unknown |
+| 2026-12-30 | 945 | 0 | 0 | Unknown |
+
+No canonical stock oldest/latest timestamps exist in this requested range. Retained ranking payloads include symbol/instrument ID, price, pre-close, last-trade time and change ratio, but explicitly lack dated public float, float as-of, previous-close date and input-availability evidence. Those missing fields leave the qualifying-stock denominator unknown. SPY ETF and option observations are excluded from this table. This is storage/operation metadata, not licensed price publication.
+
+### What executed, what did not, and continuation
+
+Prepared-code verification completed without code changes: PR #111's focused checks passed; PR #112's provided tests reached a Windows temporary SQLite cleanup `WinError 32` in the stock adapter test. The option loader's actual integer-date failure above is separate. These are diagnostics, not completed historical learning days or acceptance of the full pipeline. Exact code defects are handed back to ChatGPT in OpenIssues.md under the refreshed no-coding restriction; no fixes, new tests, broad review, repeated raw decode or new research program followed that refresh.
+
+No historical predictions, confidence updates, modeled buy/sell outcomes, hypothetical net profit, missed-window review or next-day trading watch have been produced by the new replay yet. Those remain pending until an actual day finishes. No synthetic trading outcome, prior catalog result, or mere source-file preparation is reported as WORKS or SUCCESSFUL. Historical news remains excluded; Max's independent forward news/blind-spot work is untouched.
+
+**Continue independently by strategy:** SPY needs the prepared input-adapter correction and actual cost manifest; FMP needs a factual authorized historical universe plus verified existing access and dated cohort evidence before its bounded pilot. Preserve all current files, logs and prior results. No new expenditure, orders, runtime activation, scheduler or service changes. Remaining Codex allowance is not exposed by the interface.
+
+## Preserved prior completed work
+
 Updated **2026-12-30 14:53 UTC**. **GREEN — bounded multi-pattern catalog completed and audited. RED — independent predictive validation, numerical redistribution permission and verified FMP cohort. Profitability not evaluated.** Existing six-session batch finished; no next discovery batch or FMP verification started.
 
 ## Single-pass multi-pattern catalog — completed December 30
