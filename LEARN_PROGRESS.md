@@ -1,5 +1,13 @@
 # MIDAS LEARN progress
 
+## FMP-H04 — January 1: RED, prepared v4 import rejected source OHLCV
+
+Executed only FMP-H04 from separate detached checkout `C:/Users/Lonnie Spears/OneDrive/Documents/ChatGPT/Midas/fmp-h04-20270101`, exact merged commit `a130f3cec3d3e4cc1def1296ca28fb94ed34da82` (PR #116). Existing Python312 successfully imported Databento; the project venv lacked it, so no package was installed. Both required source deliveries exist (initial combined archive and 67 later files); C: had approximately 5.36 TB free. Elevated process checks found no existing v3/v4 FMP worker before launch. No prior v4 output existed.
+
+Launched independent hidden Python process PID 35876 with `-u -B -m research.fmp_historical --root C:/PremarketResearch/data/raw/EQUS.MINI --output C:/Dev/midas_data/fmp-historical-v4 --phase discovery`. Private `launch.json`, `config.json`, `stdout.log`, `stderr.log`, and SQLite output are preserved in that output directory. The process initialized configuration and archive storage, then exited. Actual traceback: `research/fmp_historical.py:84`, `import_archive`, `ValueError: Invalid source OHLCV`. No completed import was printed and no dated checkpoint or day100 freeze exists. Subsequent elevated process check confirmed no FMP worker remained. This is an actual source-validation failure, not a completed discovery run or demonstrated learning result. The triggering row/field was not exposed or diagnosed; no raw data was streamed into AI.
+
+**Next action — ChatGPT:** review the prepared importer validation against actual authorized DBN semantics and supply an approved correction or precise diagnostic procedure. Codex made no code changes, no unchanged retry, and stopped at this blocker. Preserve this failed-run evidence for any corrected resume. No 57-session replay, provider calls, purchases, schedule changes, SPY interruption or trading. Remaining usage is not exposed.
+
 ## FMP-D01 — December 31: RED, 30-session historical ranking source unestablished
 
 Codex refreshed the active assignment and pinned PR #111 runbook. Reused the prepared loader already preserved in `midas-opportunity` on `research/opportunity-first-local`; its Git blob `c5d12489feba6a5732756dbf19f444f57ed1f951` exactly matches `dc6c886317699b26c0cc4c28360b587255116faf:research/webull_stock_backfill.py`. Existing untracked prepared files were preserved. No code changes or repeated archive inventory.
