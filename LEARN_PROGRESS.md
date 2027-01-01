@@ -1,5 +1,15 @@
 # MIDAS LEARN progress
 
+## FMP-D01 — December 31: RED, 30-session historical ranking source unestablished
+
+Codex refreshed the active assignment and pinned PR #111 runbook. Reused the prepared loader already preserved in `midas-opportunity` on `research/opportunity-first-local`; its Git blob `c5d12489feba6a5732756dbf19f444f57ed1f951` exactly matches `dc6c886317699b26c0cc4c28360b587255116faf:research/webull_stock_backfill.py`. Existing untracked prepared files were preserved. No code changes or repeated archive inventory.
+
+Executed the documented plan-only command using the existing venv, database `C:/Dev/midas_data/webull-evidence.sqlite3`, universe `C:/Dev/midas_data/stock-backfill-universe.json`, end date `2026-12-30` and 30 days. Actual result: `backfill_stopped`, `FileNotFoundError`, `order_authorized=false`; the universe path independently returned absent. No provider call or database write occurred.
+
+The saved private C03 evidence establishes that the inspected all-symbol archive ends October 31 exclusive and the older candidate report refers to March–July, outside the requested November 17–December 30 period. Previously recorded discovery captures cover only December 22, 23, 24, 28, 29 and 30; their payloads were not extracted in this run, and neither 03:00 ET availability nor a market-wide ranking denominator is established. Those captures and existing evidence remain preserved separately; no partial/full candidate manifest was fabricated. Other requested sessions remain unknown, not zero-candidate days. Existing source/coverage evidence is insufficient; provider entitlement denial has not been established.
+
+**Next action — ChatGPT coordination:** identify an authorized historical ranking source covering all 30 dated 03:00 ET lists, or a complete point-in-time historical universe plus appropriate data and prepared reconstruction procedure. PR #111 loads bars only after that prerequisite; PR #106 current-session ranking cannot fill historical lists. FMP-D02 was not started. SPY learning was untouched. No software development, orders, purchases, runtime restart or unrelated work. Remaining usage is not exposed. Codex stopped at the source blocker.
+
 ## C03 — December 31: RED, historical stock-universe prerequisite not recovered
 
 Bounded filename/metadata/index inspection found no usable `C:/Dev/midas_data/stock-backfill-universe.json` for November 17–December 30 (30 completed sessions). No factual manifest was fabricated. This means the requested universe is unestablished, not that qualifying stocks were absent.
