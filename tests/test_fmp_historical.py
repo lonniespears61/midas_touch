@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, datetime
 from midas_core.session_calendar import ET
-from research.fmp_historical import observations, clues, choose, add, MINUTE, sessions, samples, intraday_window, bounds
+from research.fmp_historical import observations, clues, choose, add, MINUTE, sessions, samples, intraday_window, bounds, signals, outcome
 
 class FMPHistoricalTest(unittest.TestCase):
     def test_calendar(self):
@@ -46,5 +46,19 @@ class FMPHistoricalTest(unittest.TestCase):
         self.assertTrue(outcomes)
         for i,j,*_ in outcomes:
             self.assertTrue(intraday_window(seq[i+1][0],seq[j][0]+MINUTE,co,cc))
+
+    def test_future_gap_does_not_remove_signal(self):
+        co,cc=bounds(date(2026,4,7))
+        _,pc=bounds(date(2026,4,6))
+        start=co-60*MINUTE
+        seq=[(start+i*MINUTE,100,100,100,100,10) for i in range(40)]
+        prefix=seq[:3]
+        before=[x for x in signals(prefix,pc,co,cc,100) if x[0]==2]
+        after=[x for x in signals(seq,pc,co,cc,100) if x[0]==2]
+        self.assertTrue(before)
+        self.assertEqual(before,after)
+        self.assertEqual(outcome(prefix,2,5)[0],"unresolved_entry")
+        self.assertEqual(outcome(seq[:4],2,5)[0],"unresolved_exit")
+        self.assertEqual(outcome(seq,2,5)[0],"closed")
 
 if __name__=="__main__":unittest.main()

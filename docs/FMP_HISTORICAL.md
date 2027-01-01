@@ -12,7 +12,7 @@ on the same Eastern calendar date as the target regular session. The exit
 must be at or before that session's regular close (including early closes).
 Prior-evening and overnight observations may supply context and event labels,
 but no simulated purchase on the previous evening may be carried forward.
-The same gate applies to discovery samples and both replay models; gaps do
+Replay decisions are generated from completed prefixes and the known session cutoff, independently of future bar availability. Missing entry or exit bars are unresolved, not silently discarded; unresolved exit blocks further modeled purchases of that instrument that day. The same gate applies to discovery samples and both replay models; gaps do
 not imply a fill. A fixed horizon crossing the cutoff is not admitted.
 One modeled share/return, no bank sizing, spread, fees or fill claims.
 The first available date may lack prior-close data. Do not count missing
@@ -28,7 +28,7 @@ Use existing Python/Databento SDK, no package purchase or new feed. In a
 separate preserved worktree at the reviewed commit, run:
 
 ```powershell
-python -u -m research.fmp_historical --root C:/PremarketResearch/data/raw/EQUS.MINI --output C:/Dev/midas_data/fmp-historical-v2 --phase discovery
+python -u -m research.fmp_historical --root C:/PremarketResearch/data/raw/EQUS.MINI --output C:/Dev/midas_data/fmp-historical-v3 --phase discovery
 ```
 
 First chunk: launch discovery independently using the existing verified

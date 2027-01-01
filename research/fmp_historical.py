@@ -11,7 +11,7 @@ import sqlite3
 from midas_core.session_calendar import session_hours
 from midas_core.atomic_output import write_json_new
 
-VERSION = "fmp-historical-v2"
+VERSION = "fmp-historical-v3"
 MINUTE = 60_000_000_000
 SCALES = (2, 5, 10, 20)
 HOLDS = (5, 15, 30)
@@ -162,28 +162,41 @@ def intraday_window(entry_at, exit_at, co, cc):
             eastern_date(entry_at) == eastern_date(exit_at) == eastern_date(co))
 
 
-def samples(seq,pc,co,cc,prior):
-    """Observe after bar close, model next contiguous bar open and later close.
-    Restrict simulated entries/exits to current calendar date premarket/core;
-    do not simulate holding a prior-evening purchase overnight.
-    """
-    from datetime import datetime, timezone
-    from midas_core.session_calendar import ET
-    day=datetime.fromtimestamp(co/1e9,timezone.utc).astimezone(ET).date()
+def signals(seq,pc,co,cc,prior):
+    """Causal decision opportunities, independent of future bar availability."""
     for i,r in enumerate(seq):
-        if not pc<=r[0]<cc or i+1>=len(seq):continue
-        nxt=seq[i+1]
-        if nxt[0]-r[0]!=MINUTE:continue
-        if datetime.fromtimestamp(nxt[0]/1e9,timezone.utc).astimezone(ET).date()!=day:continue
+        t=r[0]
+        if not pc<=t<cc:continue
         ks=clues(seq,i,prior)
         if not ks:continue
         for hold in HOLDS:
-            j=i+hold
-            if j>=len(seq) or seq[j][0]>=cc or seq[j][0]-r[0]!=hold*MINUTE:continue
-            if any(b[0]-a[0]!=MINUTE for a,b in zip(seq[i:j],seq[i+1:j+1])):continue
-            if not intraday_window(nxt[0],seq[j][0]+MINUTE,co,cc):continue
-            entry=nxt[1];exit=seq[j][4]
-            yield i,j,hold,ks,(exit-entry)/entry,entry,exit
+            entry_at=t+MINUTE
+            exit_at=t+(hold+1)*MINUTE
+            if intraday_window(entry_at,exit_at,co,cc):
+                yield i,hold,ks
+
+
+def outcome(seq,i,hold):
+    """Resolve a previously selected horizon; gaps are not simulated fills."""
+    start=seq[i][0]
+    j=i+hold
+    if i+1>=len(seq) or seq[i+1][0]!=start+MINUTE:
+        return "unresolved_entry",None,None,None
+    entry=seq[i+1][1]
+    if j>=len(seq) or seq[j][0]!=start+hold*MINUTE:
+        return "unresolved_exit",entry,None,None
+    if any(y[0]-x[0]!=MINUTE for x,y in zip(seq[i:j],seq[i+1:j+1])):
+        return "unresolved_exit",entry,None,None
+    exit=seq[j][4]
+    return "closed",entry,exit,(exit-entry)/entry
+
+
+def samples(seq,pc,co,cc,prior):
+    """Resolved discovery samples only; replay uses signals before scoring."""
+    for i,hold,ks in signals(seq,pc,co,cc,prior):
+        status,entry,exit,ret=outcome(seq,i,hold)
+        if status=="closed":
+            yield i,i+hold,hold,ks,ret,entry,exit
 
 
 def add(stats,key,ret,event,day,identity):
@@ -223,24 +236,41 @@ def day_run(db,previous,current,adaptive,frozen,training):
                            "extended_bars":len(ext),"last_extended_close_nano":ext[-1][4]})
         next_free={"adaptive":-1,"frozen":-1}
         matched=False
-        for i,j,hold,ks,ret,entry,exit in samples(seq,pc,co,cc,prior):
-            # Frozen models only; future outcome is used solely for scoring.
+        for i,hold,ks in signals(seq,pc,co,cc,prior):
+            signal_at=seq[i][0]+MINUTE
+            entry_at=signal_at
+            exit_at=seq[i][0]+(hold+1)*MINUTE
+            # Commit the causal decision before inspecting future bars.
+            decisions=[]
             if not training:
                 for name,model in (("adaptive",adaptive),("frozen",frozen)):
-                    if i<next_free[name]:continue
+                    if signal_at<next_free[name]:continue
                     pick=choose(model,ks,hold)
                     if pick:
                         mean,prob,key=pick
-                        if not intraday_window(seq[i+1][0],seq[j][0]+MINUTE,co,cc):
+                        if not intraday_window(entry_at,exit_at,co,cc):
                             raise ValueError("Overnight or after-cutoff simulated holding")
-                        trades[name].append({"source_identity":ident,"pattern":key,
-                            "signal_at_ns":seq[i][0]+MINUTE,"entry_at_ns":seq[i+1][0],
-                            "exit_at_ns":seq[j][0]+MINUTE,"entry_nano":entry,
-                            "exit_nano":exit,"gross_return":ret,"expected_gross_return":mean,
-                            "prior_positive_frequency":prob,"net_return":None})
-                        next_free[name]=j+1;matched=True
-            # All observed controls, including non-runners; no winner-only fit.
-            for k in ks:add(delta,f"{hold}:{k}",ret,event,day,ident)
+                        rec={"source_identity":ident,"pattern":key,
+                             "signal_at_ns":signal_at,"entry_expected_at_ns":entry_at,
+                             "exit_expected_at_ns":exit_at,
+                             "expected_gross_return":mean,
+                             "prior_positive_frequency":prob,"net_return":None}
+                        trades[name].append(rec)
+                        decisions.append((name,rec))
+                        next_free[name]=exit_at
+                        matched=True
+            status,entry,exit,ret=outcome(seq,i,hold)
+            for name,rec in decisions:
+                rec.update(status=status,entry_at_ns=entry_at if entry is not None else None,
+                           exit_at_ns=exit_at if exit is not None else None,
+                           entry_nano=entry,exit_nano=exit,gross_return=ret)
+                counts[name+"_"+status]+=1
+                # Unresolved position: no more modeled buys for this instrument today.
+                if status=="unresolved_exit":next_free[name]=cc
+            if status=="closed":
+                for k in ks:add(delta,f"{hold}:{k}",ret,event,day,ident)
+            else:
+                counts["learning_"+status]+=1
         counts["matched_paths"]+=matched
     # End-of-day merge only; predictions for all instruments used prior state.
     for k,x in delta.items():
