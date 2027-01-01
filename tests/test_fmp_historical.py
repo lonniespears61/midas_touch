@@ -1,7 +1,8 @@
 import unittest
 from datetime import date, datetime
+from research.fmp_historical import (observations, clues, choose, add, MINUTE,
+    sessions, intraday_window, bounds, signals, replay, discover, context_keys)
 from midas_core.session_calendar import ET
-from research.fmp_historical import observations, clues, choose, add, MINUTE, sessions, samples, intraday_window, bounds, signals, outcome
 
 class FMPHistoricalTest(unittest.TestCase):
     def test_calendar(self):
@@ -17,16 +18,34 @@ class FMPHistoricalTest(unittest.TestCase):
 
     def test_cross_symbol_and_day(self):
         state={}
-        add(state,"5:key",.1,True,"day1","A")
-        add(state,"5:key",.1,True,"day2","A")
-        self.assertIsNone(choose(state,["key"],5))
-        add(state,"5:key",.1,False,"day2","B")
-        self.assertIsNotNone(choose(state,["key"],5))
+        add(state,"hold:key",.1,True,"day1","A")
+        add(state,"hold:key",.1,True,"day2","A")
+        self.assertIsNone(choose(state,["key"],"hold"))
+        add(state,"hold:key",.1,False,"day2","B")
+        self.assertIsNotNone(choose(state,["key"],"hold"))
 
     def test_prefix_and_gaps(self):
         seq=[(i*MINUTE,100+i,100+i,100+i,100+i,10+i) for i in range(6)]
         self.assertEqual(clues(seq,4,100),clues(seq[:5],4,100))
         self.assertEqual(clues([seq[0],seq[2],seq[4]],2,100),[])
+
+    def fixture(self):
+        co,cc=bounds(date(2026,4,7))
+        _,pc=bounds(date(2026,4,6))
+        start=co-60*MINUTE
+        seq=[(start+i*MINUTE,100+i,100+i,100+i,100+i,10) for i in range(50)]
+        return seq,pc,co,cc
+
+    def model(self,seq,positive_until):
+        state={}
+        def teach(key,value):
+            for day,ident in (("day1","A"),("day2","B")):add(state,key,value,True,day,ident)
+        for k in clues(seq,2,100):teach("entry:"+k,.01)
+        # Specific position context determines whether to continue, not time.
+        for i in range(3,len(seq)):
+            for k in context_keys(seq,i,100,seq[3][1],seq[i][4]):
+                if "position:" in k:teach("hold:"+k,.01 if i<positive_until else -.01)
+        return state
 
     def test_no_overnight_or_after_close(self):
         co,cc=bounds(date(2026,4,7))
@@ -36,29 +55,39 @@ class FMPHistoricalTest(unittest.TestCase):
         self.assertFalse(intraday_window(ns(7,15,59),ns(7,16,1),co,cc))
         self.assertTrue(intraday_window(ns(7,15,55),cc,co,cc))
         self.assertTrue(intraday_window(ns(7,4,0),ns(7,4,5),co,cc))
-        _,pc=bounds(date(2026,4,6))
-        def bars(start,count):
-            return [(start+i*MINUTE,100,100,100,100,10) for i in range(count)]
-        prior_evening=bars(ns(6,23,40),20)
-        self.assertEqual(list(samples(prior_evening,pc,co,cc,100)),[])
-        seq=bars(cc-10*MINUTE,15)
-        outcomes=list(samples(seq,pc,co,cc,100))
-        self.assertTrue(outcomes)
-        for i,j,*_ in outcomes:
-            self.assertTrue(intraday_window(seq[i+1][0],seq[j][0]+MINUTE,co,cc))
 
-    def test_future_gap_does_not_remove_signal(self):
-        co,cc=bounds(date(2026,4,7))
-        _,pc=bounds(date(2026,4,6))
-        start=co-60*MINUTE
-        seq=[(start+i*MINUTE,100,100,100,100,10) for i in range(40)]
-        prefix=seq[:3]
-        before=[x for x in signals(prefix,pc,co,cc,100) if x[0]==2]
-        after=[x for x in signals(seq,pc,co,cc,100) if x[0]==2]
-        self.assertTrue(before)
-        self.assertEqual(before,after)
-        self.assertEqual(outcome(prefix,2,5)[0],"unresolved_entry")
-        self.assertEqual(outcome(seq[:4],2,5)[0],"unresolved_exit")
-        self.assertEqual(outcome(seq,2,5)[0],"closed")
+    def test_future_gap_does_not_remove_entry(self):
+        seq,pc,co,cc=self.fixture()
+        state=self.model(seq,20)
+        short=replay(seq[:3],pc,co,cc,100,state,"new")
+        full=replay(seq,pc,co,cc,100,state,"new")
+        self.assertTrue(short and full)
+        self.assertEqual(short[0]["signal_at_ns"],full[0]["signal_at_ns"])
+        self.assertEqual(short[0]["status"],"unresolved_entry")
+        self.assertEqual(replay(seq[:4],pc,co,cc,100,state,"new")[0]["status"],
+                         "unresolved_exit")
+
+    def test_conditional_exit_and_cutoff(self):
+        seq,pc,co,cc=self.fixture()
+        early=replay(seq,pc,co,cc,100,self.model(seq,3),"new")[0]
+        late=replay(seq,pc,co,cc,100,self.model(seq,40),"new")[0]
+        self.assertEqual(early["status"],"closed")
+        self.assertEqual(late["status"],"closed")
+        self.assertLess(early["exit_at_ns"],late["exit_at_ns"])
+        self.assertTrue(intraday_window(late["entry_at_ns"],late["exit_at_ns"],co,cc))
+        shift=cc-(seq[-1][0]+MINUTE)
+        shifted=[(r[0]+shift,*r[1:]) for r in seq]
+        close=replay(shifted,pc,co,cc,100,self.model(shifted,100),"new")[0]
+        self.assertEqual(close["exit_at_ns"],cc)
+        self.assertEqual(close["exit_reason"],"mandatory_regular_close")
+
+    def test_discovery_records_variable_oracle_and_signed_controls(self):
+        seq,pc,co,cc=self.fixture()
+        delta={}
+        windows=discover(seq,pc,co,cc,100,delta,True,"d","A")
+        self.assertTrue(windows)
+        self.assertTrue(all(intraday_window(w["entry_at_ns"],w["exit_at_ns"],co,cc)
+                            for w in windows))
+        self.assertTrue(any(k.startswith("hold:") for k in delta))
 
 if __name__=="__main__":unittest.main()

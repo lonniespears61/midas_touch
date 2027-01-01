@@ -11,10 +11,9 @@ import sqlite3
 from midas_core.session_calendar import session_hours
 from midas_core.atomic_output import write_json_new
 
-VERSION = "fmp-historical-v3"
+VERSION = "fmp-historical-v4"
 MINUTE = 60_000_000_000
 SCALES = (2, 5, 10, 20)
-HOLDS = (5, 15, 30)
 START = date(2026, 3, 19)
 END = date(2026, 10, 30)
 
@@ -163,40 +162,23 @@ def intraday_window(entry_at, exit_at, co, cc):
 
 
 def signals(seq,pc,co,cc,prior):
-    """Causal decision opportunities, independent of future bar availability."""
+    """Prefix-only decision points, regardless of future observations."""
     for i,r in enumerate(seq):
         t=r[0]
-        if not pc<=t<cc:continue
-        ks=clues(seq,i,prior)
-        if not ks:continue
-        for hold in HOLDS:
-            entry_at=t+MINUTE
-            exit_at=t+(hold+1)*MINUTE
-            if intraday_window(entry_at,exit_at,co,cc):
-                yield i,hold,ks
+        if pc<=t<cc and intraday_window(t+MINUTE,t+2*MINUTE,co,cc):
+            ks=clues(seq,i,prior)
+            if ks:yield i,ks
 
 
-def outcome(seq,i,hold):
-    """Resolve a previously selected horizon; gaps are not simulated fills."""
-    start=seq[i][0]
-    j=i+hold
-    if i+1>=len(seq) or seq[i+1][0]!=start+MINUTE:
-        return "unresolved_entry",None,None,None
-    entry=seq[i+1][1]
-    if j>=len(seq) or seq[j][0]!=start+hold*MINUTE:
-        return "unresolved_exit",entry,None,None
-    if any(y[0]-x[0]!=MINUTE for x,y in zip(seq[i:j],seq[i+1:j+1])):
-        return "unresolved_exit",entry,None,None
-    exit=seq[j][4]
-    return "closed",entry,exit,(exit-entry)/entry
-
-
-def samples(seq,pc,co,cc,prior):
-    """Resolved discovery samples only; replay uses signals before scoring."""
-    for i,hold,ks in signals(seq,pc,co,cc,prior):
-        status,entry,exit,ret=outcome(seq,i,hold)
-        if status=="closed":
-            yield i,i+hold,hold,ks,ret,entry,exit
+def context_keys(seq,i,prior,entry=None,peak=None):
+    keys=clues(seq,i,prior)
+    if not keys:return []
+    if entry is not None:
+        price=seq[i][4]
+        gain=band((price-entry)*10000/entry)
+        retreat=band((price-peak)*10000/peak)
+        keys=[f"{k}|position:{gain}:{retreat}" for k in keys]+keys
+    return keys
 
 
 def add(stats,key,ret,event,day,identity):
@@ -207,18 +189,153 @@ def add(stats,key,ret,event,day,identity):
     if len(r["identities"])<2 and identity not in r["identities"]:r["identities"].append(identity)
 
 
-def choose(stats,keys,hold):
+def choose(stats,keys,action):
     options=[]
     for k in keys:
-        key=f"{hold}:{k}";r=stats.get(key)
-        if r and len(r["days"])>=2 and len(r["identities"])>=2 and r["sum"]>0:
+        key=f"{action}:{k}";r=stats.get(key)
+        if r and len(r["days"])>=2 and len(r["identities"])>=2:
             options.append((r["sum"]/r["n"],r["wins"]/r["n"],key))
-    return max(options,default=None)
+    # Prefer the most specific supported state, then greater sample support.
+    if not options:return None
+    return max(options,key=lambda p:("position:" in p[2],stats[p[2]]["n"],p[2]))
+
+
+def segments(seq,co,cc):
+    """Same-day contiguous trade-minute segments; never bridge missing data."""
+    a=None
+    for i,r in enumerate(seq):
+        valid=intraday_window(r[0],r[0]+MINUTE,co,cc)
+        if not valid or (a is not None and r[0]-seq[i-1][0]!=MINUTE):
+            if a is not None:yield a,i
+            a=None
+        if valid and a is None:a=i
+    if a is not None:yield a,len(seq)
+
+
+def discover(seq,pc,co,cc,prior,delta,event,day,ident):
+    """Hindsight oracle restricted to observed contiguous same-day bars.
+
+    Entry labels compare the next open with the best subsequent observed
+    exit open (or last regular close). Entry and hold labels use signed observed incremental outcomes;
+    best later exits are recorded separately as hindsight opportunities.
+    No preset hold duration.
+    All labels are constructed only after the session's decisions.
+    """
+    windows=[]
+    for a,b in segments(seq,co,cc):
+        if b-a<2:continue
+        # Future marks are usable only for offline labels. No intrabar high/low ordering.
+        best=seq[b-1][4]; best_at=seq[b-1][0]+MINUTE
+        suffix=[None]*(b-a)
+        for j in range(b-1,a-1,-1):
+            suffix[j-a]=(best,best_at)
+            if seq[j][1]>=best:best,best_at=seq[j][1],seq[j][0]
+        low=seq[a][1];low_at=seq[a][0];peak=low
+        # The first entry observation needs a completed contiguous prefix.
+        for j in range(a,b):
+            entry=seq[j][1];entry_at=seq[j][0]
+            target,target_at=suffix[j-a]
+            if j>a and entry_at-seq[j-1][0]==MINUTE:
+                ks=context_keys(seq,j-1,prior)
+                if ks:
+                    ret=(target-entry)/entry
+                    # Include every observed opportunity/control, not just winners.
+                    for k in ks:
+                        # Entry targets include the signed next completed bar
+                        # outcome as an anti-oracle control. The oracle is
+                        # recorded separately, never called expected profit.
+                        add(delta,"entry:"+k,(seq[j][4]-entry)/entry,event,day,ident)
+                    if ret>0 and entry<=low:
+                        windows.append({"entry_at_ns":entry_at,"exit_at_ns":target_at,
+                            "gross_return":ret})
+            if entry<low:low=entry;low_at=entry_at;peak=entry
+            peak=max(peak,seq[j][4])
+            if j+1>=b:continue
+            immediate=seq[j+1][1]
+            # Compare selling at the next open with continuing through the
+            # next observation. This is a hindsight label, never the replay exit.
+            # The running peak/entry context is a proxy from the observed trough.
+            # Incremental continuation target uses the next observed mark.
+            # Unlike a positive-only maximum, it can be negative or zero.
+            next_mark=seq[j+1][4]
+            incremental=(next_mark-immediate)/immediate
+            if j+2<b:incremental=(seq[j+2][1]-immediate)/immediate
+            for k in context_keys(seq,j,prior,low,peak):
+                add(delta,"hold:"+k,incremental,event,day,ident)
+    return windows
+
+
+def replay(seq,pc,co,cc,prior,model,ident):
+    """State machine: entry and each hold/sell decision use completed bars only.
+
+    Orders are hypothetical next-minute open marks. A missing next minute
+    produces an unresolved event, never a fabricated trade. No fixed horizon.
+    """
+    records=[];pending=None;position=None;blocked=False;last=None
+    for i,r in enumerate(seq):
+        t,o,h,l,c,v=r
+        if not intraday_window(t,t+MINUTE,co,cc):continue
+        if last is not None and t-last!=MINUTE:
+            if position is not None:
+                position.update(status="unresolved_exit",gross_return=None)
+                records.append(position);position=None;blocked=True
+            elif pending is not None:
+                pending.update(status="unresolved_entry",gross_return=None)
+                records.append(pending);pending=None
+        last=t
+        if blocked:continue
+        if pending is not None:
+            if pending["entry_expected_at_ns"]!=t:
+                pending.update(status="unresolved_entry",gross_return=None)
+                records.append(pending);pending=None
+            else:
+                position=pending;pending=None
+                position.update(entry_at_ns=t,entry_nano=o,peak_nano=o,hold_decisions=[])
+        if position is not None and position.get("sell_expected_at_ns") is not None:
+            if position["sell_expected_at_ns"]!=t:raise ValueError("Unexpected exit clock")
+            position.update(status="closed",exit_at_ns=t,exit_nano=o,
+                            gross_return=(o-position["entry_nano"])/position["entry_nano"])
+            if not intraday_window(position["entry_at_ns"],t,co,cc):
+                raise ValueError("Invalid simulated holding")
+            records.append(position);position=None
+        if position is not None:
+            position["peak_nano"]=max(position["peak_nano"],c)
+            # Mandatory liquidation uses last regular bar close proxy, not
+            # a discretionary time horizon or proof of execution.
+            if t+MINUTE==cc:
+                position.update(status="closed",exit_at_ns=cc,exit_nano=c,
+                    exit_reason="mandatory_regular_close",
+                    gross_return=(c-position["entry_nano"])/position["entry_nano"])
+                records.append(position);position=None;continue
+            hold=choose(model,context_keys(seq,i,prior,position["entry_nano"],
+                                          position["peak_nano"]),"hold")
+            # Unknown/nonpositive incremental evidence favors exit, not a
+            # fabricated holding time. Research choice, not production rule.
+            keep=hold is not None and hold[0]>0
+            position["hold_decisions"].append({"at_ns":t+MINUTE,
+                "action":"hold" if keep else "sell","rule":hold[2] if hold else None,
+                "expected_incremental_gross":hold[0] if hold else None})
+            if not keep:
+                position["sell_expected_at_ns"]=t+MINUTE
+                position["exit_reason"]="nonpositive_or_unknown_continuation"
+            continue
+        if not intraday_window(t+MINUTE,t+2*MINUTE,co,cc):continue
+        pick=choose(model,context_keys(seq,i,prior),"entry")
+        if pick and pick[0]>0:
+            pending={"source_identity":ident,"pattern":pick[2],
+                "signal_at_ns":t+MINUTE,"entry_expected_at_ns":t+MINUTE,
+                "expected_initial_bar_gross":pick[0],"prior_initial_bar_positive_frequency":pick[1],
+                "net_return":None}
+    if pending is not None:
+        pending.update(status="unresolved_entry",gross_return=None);records.append(pending)
+    if position is not None:
+        position.update(status="unresolved_exit",gross_return=None);records.append(position)
+    return records
 
 
 def day_run(db,previous,current,adaptive,frozen,training):
     day=current.isoformat()
-    delta={}; events=[]; trades={"adaptive":[],"frozen":[]}
+    delta={};events=[];trades={"adaptive":[],"frozen":[]};windows=[]
     counts=Counter()
     for identity,seq,pc,co,cc in paths_for(db,previous,current):
         counts["observed_instrument_paths"]+=1
@@ -234,56 +351,29 @@ def day_run(db,previous,current,adaptive,frozen,training):
             events.append({"source_identity":ident,"crossing_interval_ns":crossing,
                            "peak_nano":peak,"prior_close_proxy_nano":prior,
                            "extended_bars":len(ext),"last_extended_close_nano":ext[-1][4]})
-        next_free={"adaptive":-1,"frozen":-1}
-        matched=False
-        for i,hold,ks in signals(seq,pc,co,cc,prior):
-            signal_at=seq[i][0]+MINUTE
-            entry_at=signal_at
-            exit_at=seq[i][0]+(hold+1)*MINUTE
-            # Commit the causal decision before inspecting future bars.
-            decisions=[]
-            if not training:
-                for name,model in (("adaptive",adaptive),("frozen",frozen)):
-                    if signal_at<next_free[name]:continue
-                    pick=choose(model,ks,hold)
-                    if pick:
-                        mean,prob,key=pick
-                        if not intraday_window(entry_at,exit_at,co,cc):
-                            raise ValueError("Overnight or after-cutoff simulated holding")
-                        rec={"source_identity":ident,"pattern":key,
-                             "signal_at_ns":signal_at,"entry_expected_at_ns":entry_at,
-                             "exit_expected_at_ns":exit_at,
-                             "expected_gross_return":mean,
-                             "prior_positive_frequency":prob,"net_return":None}
-                        trades[name].append(rec)
-                        decisions.append((name,rec))
-                        next_free[name]=exit_at
-                        matched=True
-            status,entry,exit,ret=outcome(seq,i,hold)
-            for name,rec in decisions:
-                rec.update(status=status,entry_at_ns=entry_at if entry is not None else None,
-                           exit_at_ns=exit_at if exit is not None else None,
-                           entry_nano=entry,exit_nano=exit,gross_return=ret)
-                counts[name+"_"+status]+=1
-                # Unresolved position: no more modeled buys for this instrument today.
-                if status=="unresolved_exit":next_free[name]=cc
-            if status=="closed":
-                for k in ks:add(delta,f"{hold}:{k}",ret,event,day,ident)
-            else:
-                counts["learning_"+status]+=1
-        counts["matched_paths"]+=matched
-    # End-of-day merge only; predictions for all instruments used prior state.
+        if not training:
+            for name,model in (("adaptive",adaptive),("frozen",frozen)):
+                records=replay(seq,pc,co,cc,prior,model,ident)
+                trades[name].extend(records)
+                counts[name+"_matched_paths"]+=bool(records)
+                for rec in records:counts[name+"_"+rec["status"]]+=1
+        found=discover(seq,pc,co,cc,prior,delta,event,day,ident)
+        counts["observed_oracle_windows"]+=len(found)
+        if event:
+            windows.extend(dict(w,source_identity=ident) for w in found)
+    # Neither model observes any current-day labels before its decisions.
     for k,x in delta.items():
         r=adaptive.setdefault(k,{"n":0,"wins":0,"sum":0.0,"events":0,"days":[],"identities":[]})
         for field in ("n","wins","sum","events"):r[field]+=x[field]
         for field in ("days","identities"):
             r[field]=list(dict.fromkeys(r[field]+x[field]))[:2]
     return {"date":day,"phase":"discovery" if training else "replay",
-            "counts":dict(counts),"events":events,"trades":trades,
-            "state":adaptive,"coverage":"observed EQUS.MINI only; missing intervals unknown",
+            "counts":dict(counts),"events":events,"oracle_windows_on_event_paths":windows,
+            "trades":trades,"state":adaptive,
+            "coverage":"observed EQUS.MINI only; missing intervals unknown",
             "identity":"publisher/instrument IDs; dated ticker and corporate actions unverified",
             "actual_fills":False,"order_authorized":False,"costs":None,
-            "holding_policy":"same_Eastern_date_exit_by_regular_close_no_overnight"}
+            "holding_policy":"conditional_continuation_same_Eastern_date_exit_by_regular_close"}
 
 
 def run(root,output,phase):
