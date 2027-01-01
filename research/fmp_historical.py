@@ -11,7 +11,7 @@ import sqlite3
 from midas_core.session_calendar import session_hours
 from midas_core.atomic_output import write_json_new
 
-VERSION = "fmp-historical-v1"
+VERSION = "fmp-historical-v2"
 MINUTE = 60_000_000_000
 SCALES = (2, 5, 10, 20)
 HOLDS = (5, 15, 30)
@@ -152,6 +152,16 @@ def clues(seq,i,prior):
     return out
 
 
+def intraday_window(entry_at, exit_at, co, cc):
+    """Explicit same-Eastern-date holding and regular close cutoff."""
+    from datetime import datetime, timezone
+    from midas_core.session_calendar import ET
+    def eastern_date(ns):
+        return datetime.fromtimestamp(ns // 1_000_000_000, timezone.utc).astimezone(ET).date()
+    return (entry_at < exit_at <= cc and
+            eastern_date(entry_at) == eastern_date(exit_at) == eastern_date(co))
+
+
 def samples(seq,pc,co,cc,prior):
     """Observe after bar close, model next contiguous bar open and later close.
     Restrict simulated entries/exits to current calendar date premarket/core;
@@ -171,6 +181,7 @@ def samples(seq,pc,co,cc,prior):
             j=i+hold
             if j>=len(seq) or seq[j][0]>=cc or seq[j][0]-r[0]!=hold*MINUTE:continue
             if any(b[0]-a[0]!=MINUTE for a,b in zip(seq[i:j],seq[i+1:j+1])):continue
+            if not intraday_window(nxt[0],seq[j][0]+MINUTE,co,cc):continue
             entry=nxt[1];exit=seq[j][4]
             yield i,j,hold,ks,(exit-entry)/entry,entry,exit
 
@@ -220,6 +231,8 @@ def day_run(db,previous,current,adaptive,frozen,training):
                     pick=choose(model,ks,hold)
                     if pick:
                         mean,prob,key=pick
+                        if not intraday_window(seq[i+1][0],seq[j][0]+MINUTE,co,cc):
+                            raise ValueError("Overnight or after-cutoff simulated holding")
                         trades[name].append({"source_identity":ident,"pattern":key,
                             "signal_at_ns":seq[i][0]+MINUTE,"entry_at_ns":seq[i+1][0],
                             "exit_at_ns":seq[j][0]+MINUTE,"entry_nano":entry,
@@ -239,7 +252,8 @@ def day_run(db,previous,current,adaptive,frozen,training):
             "counts":dict(counts),"events":events,"trades":trades,
             "state":adaptive,"coverage":"observed EQUS.MINI only; missing intervals unknown",
             "identity":"publisher/instrument IDs; dated ticker and corporate actions unverified",
-            "actual_fills":False,"order_authorized":False,"costs":None}
+            "actual_fills":False,"order_authorized":False,"costs":None,
+            "holding_policy":"same_Eastern_date_exit_by_regular_close_no_overnight"}
 
 
 def run(root,output,phase):

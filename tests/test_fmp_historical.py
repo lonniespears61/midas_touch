@@ -1,5 +1,7 @@
 import unittest
-from research.fmp_historical import observations, clues, choose, add, MINUTE, sessions
+from datetime import date, datetime
+from midas_core.session_calendar import ET
+from research.fmp_historical import observations, clues, choose, add, MINUTE, sessions, samples, intraday_window, bounds
 
 class FMPHistoricalTest(unittest.TestCase):
     def test_calendar(self):
@@ -25,5 +27,24 @@ class FMPHistoricalTest(unittest.TestCase):
         seq=[(i*MINUTE,100+i,100+i,100+i,100+i,10+i) for i in range(6)]
         self.assertEqual(clues(seq,4,100),clues(seq[:5],4,100))
         self.assertEqual(clues([seq[0],seq[2],seq[4]],2,100),[])
+
+    def test_no_overnight_or_after_close(self):
+        co,cc=bounds(date(2026,4,7))
+        def ns(day,h,m):
+            return int(datetime(2026,4,day,h,m,tzinfo=ET).timestamp())*10**9
+        self.assertFalse(intraday_window(ns(6,23,59),ns(7,0,5),co,cc))
+        self.assertFalse(intraday_window(ns(7,15,59),ns(7,16,1),co,cc))
+        self.assertTrue(intraday_window(ns(7,15,55),cc,co,cc))
+        self.assertTrue(intraday_window(ns(7,4,0),ns(7,4,5),co,cc))
+        _,pc=bounds(date(2026,4,6))
+        def bars(start,count):
+            return [(start+i*MINUTE,100,100,100,100,10) for i in range(count)]
+        prior_evening=bars(ns(6,23,40),20)
+        self.assertEqual(list(samples(prior_evening,pc,co,cc,100)),[])
+        seq=bars(cc-10*MINUTE,15)
+        outcomes=list(samples(seq,pc,co,cc,100))
+        self.assertTrue(outcomes)
+        for i,j,*_ in outcomes:
+            self.assertTrue(intraday_window(seq[i+1][0],seq[j][0]+MINUTE,co,cc))
 
 if __name__=="__main__":unittest.main()
