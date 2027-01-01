@@ -7,8 +7,11 @@ minute highs against previous regular final-minute close proxy. Retain
 collapse and non-event controls. Learn cross-symbol price shapes,
 movement, volume, range, gap, position return and retreat from observed
 peak. Hindsight same-day next-open-to-later-mark opportunities recorded
-separately. Initial policy uses signed next-bar entry and incremental
-hold targets, estimated from prior sessions; a positive continuation
+separately. Initial policy learns signed returns to variable-length observed price-wave endpoints,
+including falling/flat controls, estimated from prior sessions; entry clues
+must have historical event support, without using later event labels in decisions.
+For holding, the signed target compares the next possible sell mark to a later
+price-wave endpoint; a positive continuation
 estimate holds, nonpositive/unsupported continuation signals a sell.
 These are initial bounded research estimators, NOT demonstrated optimal
 entry/exit rules or calibrated trade-profit probabilities. No fixed

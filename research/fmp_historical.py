@@ -193,7 +193,8 @@ def choose(stats,keys,action):
     options=[]
     for k in keys:
         key=f"{action}:{k}";r=stats.get(key)
-        if r and len(r["days"])>=2 and len(r["identities"])>=2:
+        if (r and len(r["days"])>=2 and len(r["identities"])>=2
+                and (action!="entry" or r["events"]>0)):
             options.append((r["sum"]/r["n"],r["wins"]/r["n"],key))
     # Prefer the most specific supported state, then greater sample support.
     if not options:return None
@@ -212,57 +213,81 @@ def segments(seq,co,cc):
     if a is not None:yield a,len(seq)
 
 
-def discover(seq,pc,co,cc,prior,delta,event,day,ident):
-    """Hindsight oracle restricted to observed contiguous same-day bars.
+def turning_points(marks):
+    """Next observed directional-run endpoint for every mark, in O(n).
 
-    Entry labels compare the next open with the best subsequent observed
-    exit open (or last regular close). Entry and hold labels use signed observed incremental outcomes;
-    best later exits are recorded separately as hindsight opportunities.
-    No preset hold duration.
-    All labels are constructed only after the session's decisions.
+    A flat stretch inherits the next direction. Downward runs produce
+    negative targets, upward runs positive ones; no fixed elapsed time.
+    The endpoint is a hindsight label, never a replay feature.
     """
-    windows=[]
+    ends=list(range(len(marks)))
+    direction=0
+    for i in range(len(marks)-2,-1,-1):
+        move=(marks[i+1]>marks[i])-(marks[i+1]<marks[i])
+        if move==0 or move==direction:
+            ends[i]=ends[i+1]
+        else:
+            ends[i]=i+1
+            direction=move
+    return ends
+
+
+def discover(seq,pc,co,cc,prior,delta,event,day,ident):
+    """Learn signed variable-length continuation from observed price waves.
+
+    Record best same-day gross window per contiguous segment and local
+    trough-to-peak opportunities, subject to a completed prefix before
+    entry. All comparable observations, including falling/flat waves and
+    non-event paths, contribute signed continuation targets. No fixed
+    holding timer, no intrabar high/low order, no bridge across gaps.
+    """
+    windows={}
     for a,b in segments(seq,co,cc):
         if b-a<2:continue
-        # Future marks are usable only for offline labels. No intrabar high/low ordering.
-        best=seq[b-1][4]; best_at=seq[b-1][0]+MINUTE
-        suffix=[None]*(b-a)
-        for j in range(b-1,a-1,-1):
-            suffix[j-a]=(best,best_at)
-            if seq[j][1]>=best:best,best_at=seq[j][1],seq[j][0]
-        low=seq[a][1];low_at=seq[a][0];peak=low
-        # The first entry observation needs a completed contiguous prefix.
+        marks=[seq[j][1] for j in range(a,b)]
+        clocks=[seq[j][0] for j in range(a,b)]
+        # Last observed close is a proxy mark, not an assumed execution.
+        marks.append(seq[b-1][4]);clocks.append(seq[b-1][0]+MINUTE)
+        ends=turning_points(marks)
+        low=None;peak=None
+        best_global=None
         for j in range(a,b):
-            entry=seq[j][1];entry_at=seq[j][0]
-            target,target_at=suffix[j-a]
-            if j>a and entry_at-seq[j-1][0]==MINUTE:
+            k=j-a
+            entry=marks[k];entry_at=clocks[k]
+            if j>a:
                 ks=context_keys(seq,j-1,prior)
-                if ks:
-                    ret=(target-entry)/entry
-                    # Include every observed opportunity/control, not just winners.
-                    for k in ks:
-                        # Entry targets include the signed next completed bar
-                        # outcome as an anti-oracle control. The oracle is
-                        # recorded separately, never called expected profit.
-                        add(delta,"entry:"+k,(seq[j][4]-entry)/entry,event,day,ident)
-                    if ret>0 and entry<=low:
-                        windows.append({"entry_at_ns":entry_at,"exit_at_ns":target_at,
-                            "gross_return":ret})
-            if entry<low:low=entry;low_at=entry_at;peak=entry
+                if ks and intraday_window(entry_at,clocks[k+1],co,cc):
+                    end=ends[k]
+                    ret=(marks[end]-entry)/entry
+                    for key in ks:add(delta,"entry:"+key,ret,event,day,ident)
+                    # Best attainable entry must itself have a usable prefix.
+                    if low is None or entry<low:low=entry;peak=entry
+                    if end>k and ret>0 and (k==1 or
+                            marks[k]<=marks[k-1] or ends[k-1]!=end):
+                        windows[(entry_at,clocks[end])]=ret
+                    # Best gross opportunity across local reversals, too.
+            if low is None:continue
             peak=max(peak,seq[j][4])
-            if j+1>=b:continue
-            immediate=seq[j+1][1]
-            # Compare selling at the next open with continuing through the
-            # next observation. This is a hindsight label, never the replay exit.
-            # The running peak/entry context is a proxy from the observed trough.
-            # Incremental continuation target uses the next observed mark.
-            # Unlike a positive-only maximum, it can be negative or zero.
-            next_mark=seq[j+1][4]
-            incremental=(next_mark-immediate)/immediate
-            if j+2<b:incremental=(seq[j+2][1]-immediate)/immediate
-            for k in context_keys(seq,j,prior,low,peak):
-                add(delta,"hold:"+k,incremental,event,day,ident)
-    return windows
+            if j+1<b:
+                immediate=marks[k+1];end=ends[k+1]
+                incremental=(marks[end]-immediate)/immediate
+                for key in context_keys(seq,j,prior,low,peak):
+                    add(delta,"hold:"+key,incremental,event,day,ident)
+        # Scan for the best actionable trough-to-later-peak pair separately.
+        low_idx=None
+        for k,price in enumerate(marks):
+            if low_idx is not None and price>marks[low_idx]:
+                ret=price/marks[low_idx]-1
+                if best_global is None or ret>best_global[0]:
+                    best_global=(ret,clocks[low_idx],clocks[k])
+            j=a+k
+            if j<b and j>a and context_keys(seq,j-1,prior):
+                if low_idx is None or price<marks[low_idx]:low_idx=k
+        if best_global:
+            ret,entry_at,exit_at=best_global
+            windows[(entry_at,exit_at)]=ret
+    return [{"entry_at_ns":entry,"exit_at_ns":exit,"gross_return":ret}
+            for (entry,exit),ret in sorted(windows.items())]
 
 
 def replay(seq,pc,co,cc,prior,model,ident):
@@ -324,7 +349,7 @@ def replay(seq,pc,co,cc,prior,model,ident):
         if pick and pick[0]>0:
             pending={"source_identity":ident,"pattern":pick[2],
                 "signal_at_ns":t+MINUTE,"entry_expected_at_ns":t+MINUTE,
-                "expected_initial_bar_gross":pick[0],"prior_initial_bar_positive_frequency":pick[1],
+                "expected_price_wave_gross":pick[0],"prior_positive_wave_frequency":pick[1],
                 "net_return":None}
     if pending is not None:
         pending.update(status="unresolved_entry",gross_return=None);records.append(pending)

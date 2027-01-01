@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, datetime
 from research.fmp_historical import (observations, clues, choose, add, MINUTE,
-    sessions, intraday_window, bounds, signals, replay, discover, context_keys)
+    sessions, intraday_window, bounds, signals, replay, discover, context_keys, turning_points)
 from midas_core.session_calendar import ET
 
 class FMPHistoricalTest(unittest.TestCase):
@@ -89,5 +89,16 @@ class FMPHistoricalTest(unittest.TestCase):
         self.assertTrue(all(intraday_window(w["entry_at_ns"],w["exit_at_ns"],co,cc)
                             for w in windows))
         self.assertTrue(any(k.startswith("hold:") for k in delta))
+
+    def test_variable_turns_and_negative_controls(self):
+        self.assertEqual(turning_points([1,2,3,2,1,2,2,3]),[2,2,4,4,7,7,7,7])
+        seq,pc,co,cc=self.fixture()
+        falling=[(r[0],200-i,200-i,200-i,200-i,r[5]) for i,r in enumerate(seq)]
+        delta={}
+        self.assertEqual(discover(falling,pc,co,cc,200,delta,False,"d","B"),[])
+        self.assertTrue(any(k.startswith("entry:") and v["sum"]<0
+                            for k,v in delta.items()))
+        self.assertTrue(any(k.startswith("hold:") and v["sum"]<0
+                            for k,v in delta.items()))
 
 if __name__=="__main__":unittest.main()
