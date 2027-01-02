@@ -311,20 +311,32 @@ def add(stats,key,ret,event,day,identity):
     if len(r["identities"])<2 and identity not in r["identities"]:r["identities"].append(identity)
 
 
-def choose(stats,keys,action):
+def choose(stats,keys,action,feedback=None):
     options=[]
     for k in keys:
         key=f"{action}:{k}";r=stats.get(key)
         if (r and len(r["days"])>=2 and len(r["identities"])>=2
                 and (action!="entry" or r["events"]>0)):
             options.append((r["sum"]/r["n"],r["wins"]/r["n"],key))
+    # Prefer observed simulated episode evidence when supported across days.
+    # The wave fallback and the episode frequency are distinct targets.
+    episode_options=[]
+    if action=="entry" and feedback:
+        for p in options:
+            q=feedback.get("patterns",{}).get(p[2])
+            if q and q["n"]>0 and len(q["days"])>=2:
+                episode_options.append((q["sum"]/q["n"],q["wins"]/q["n"],p[2]))
+            else:
+                episode_options.append(p)
+        options=episode_options
     # Compare only states with a positive signed historical wave expectation.
     # Wilson lower score is a conservative ranking heuristic, NOT a
     # calibrated probability: overlapping bars are dependent observations.
     options = [p for p in options if p[0] > 0]
     if not options:return None
     def rank(p):
-        n = stats[p[2]]["n"]
+        episode = (feedback or {}).get("patterns",{}).get(p[2]) if action=="entry" else None
+        n = episode["n"] if episode and episode["n"]>0 and len(episode["days"])>=2 else stats[p[2]]["n"]
         q = p[1]
         z = 1.96
         lower = (q + z*z/(2*n) - z*math.sqrt(q*(1-q)/n + z*z/(4*n*n))) / (1+z*z/n)
@@ -421,7 +433,7 @@ def discover(seq,pc,co,cc,prior,delta,event,day,ident):
             for (entry,exit),ret in sorted(windows.items())]
 
 
-def replay(seq,pc,co,cc,prior,model,ident):
+def replay(seq,pc,co,cc,prior,model,ident,feedback=None):
     """State machine: entry and each hold/sell decision use completed bars only.
 
     Orders are hypothetical next-minute open marks. A missing next minute
@@ -476,11 +488,14 @@ def replay(seq,pc,co,cc,prior,model,ident):
                 position["exit_reason"]="nonpositive_or_unknown_continuation"
             continue
         if not intraday_window(t+MINUTE,t+2*MINUTE,co,cc):continue
-        pick=choose(model,context_keys(seq,i,prior),"entry")
+        pick=choose(model,context_keys(seq,i,prior),"entry",feedback)
         if pick and pick[0]>0:
             pending={"source_identity":ident,"pattern":pick[2],
                 "signal_at_ns":t+MINUTE,"entry_expected_at_ns":t+MINUTE,
-                "expected_price_wave_gross":pick[0],"prior_positive_wave_frequency":pick[1],
+                "expected_price_wave_gross":model[pick[2]]["sum"]/model[pick[2]]["n"],
+                "prior_positive_wave_frequency":model[pick[2]]["wins"]/model[pick[2]]["n"],
+                "ranking_expected_gross":pick[0],"ranking_positive_frequency":pick[1],
+                "ranking_basis":"simulated_episode_gross" if feedback and len(feedback.get("patterns",{}).get(pick[2],{}).get("days",[]))>=2 else "price_wave",
                 "net_return":None}
     if pending is not None:
         pending.update(status="unresolved_entry",gross_return=None);records.append(pending)
@@ -514,7 +529,9 @@ def evaluate_path(records, windows):
             "unresolved_overlap_possible":bool(counts["unresolved"])}
 
 
-def day_run(db,previous,current,adaptive,frozen,training):
+def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
+    from midas_core.ben_learning import fmp_replay_feedback
+    feedback=feedback or {}
     day=current.isoformat()
     delta={};events=[];trades={"adaptive":[],"frozen":[]};windows=[]
     counts=Counter()
@@ -536,7 +553,7 @@ def day_run(db,previous,current,adaptive,frozen,training):
         path_records={}
         if not training:
             for name,model in (("adaptive",adaptive),("frozen",frozen)):
-                records=replay(seq,pc,co,cc,prior,model,ident)
+                records=replay(seq,pc,co,cc,prior,model,ident,feedback if name=="adaptive" else None)
                 path_records[name]=records
                 trades[name].extend(records)
                 counts[name+"_matched_paths"]+=bool(records)
@@ -555,7 +572,10 @@ def day_run(db,previous,current,adaptive,frozen,training):
         for field in ("n","wins","sum","events"):r[field]+=x[field]
         for field in ("days","identities"):
             r[field]=list(dict.fromkeys(r[field]+x[field]))[:2]
+    if not training:
+        feedback=fmp_replay_feedback(feedback,day=day,trades=trades["adaptive"],evaluations=evaluations["adaptive"])
     return {"date":day,"phase":"discovery" if training else "replay",
+            "ben_feedback":feedback,
             "counts":dict(counts),"events":events,"oracle_windows_on_event_paths":windows,
             "trades":trades,"state":adaptive,"trade_evaluations":evaluations,
             "coverage":"observed EQUS.MINI only; missing intervals unknown",
@@ -591,7 +611,7 @@ def run(root,output,phase):
             print("Load complete; usable rows",report["usable_rows"],
                   "quarantined rows",report["quarantined_rows"],flush=True)
             if phase=="load":return
-            adaptive={};frozen=None
+            adaptive={};frozen=None;feedback={}
             prior=dates[0]-timedelta(days=1)
             while session_hours(prior) is None:prior-=timedelta(days=1)
             for index,current in enumerate(dates):
@@ -601,9 +621,11 @@ def run(root,output,phase):
                 if p.exists():
                     record=json.loads(p.read_text())
                     if record["date"]!=current.isoformat():raise ValueError("Checkpoint mismatch")
-                    adaptive=record["state"]
+                    if "ben_feedback" not in record:raise ValueError("Legacy research checkpoint; preserve and use separate research output")
+                    adaptive=record["state"];feedback=record["ben_feedback"]
                 else:
-                    record=day_run(db,prior,current,adaptive,frozen,training)
+                    record=day_run(db,prior,current,adaptive,frozen,training,feedback)
+                    feedback=record["ben_feedback"]
                     write_json_new(p,record)
                     print(current,record["phase"],record["counts"],flush=True)
                 if index==99:
