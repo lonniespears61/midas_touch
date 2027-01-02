@@ -311,6 +311,17 @@ def add(stats,key,ret,event,day,identity):
     if len(r["identities"])<2 and identity not in r["identities"]:r["identities"].append(identity)
 
 
+def feedback_basis(feedback,key):
+    """Completed episodes take precedence; abstained paths are a distinct label."""
+    for basis, cohort in (("simulated_episode_gross","patterns"),
+                          ("abstained_path_wave","abstentions")):
+        row=(feedback or {}).get(cohort,{}).get(key)
+        if row and row["n"]>0 and len(row["days"])>=2 and (
+                cohort=="patterns" or len(row["identities"])>=2):
+            return basis,row
+    return "price_wave",None
+
+
 def choose(stats,keys,action,feedback=None):
     options=[]
     for k in keys:
@@ -323,8 +334,8 @@ def choose(stats,keys,action,feedback=None):
     episode_options=[]
     if action=="entry" and feedback:
         for p in options:
-            q=feedback.get("patterns",{}).get(p[2])
-            if q and q["n"]>0 and len(q["days"])>=2:
+            _,q=feedback_basis(feedback,p[2])
+            if q is not None:
                 episode_options.append((q["sum"]/q["n"],q["wins"]/q["n"],p[2]))
             else:
                 episode_options.append(p)
@@ -335,8 +346,8 @@ def choose(stats,keys,action,feedback=None):
     options = [p for p in options if p[0] > 0]
     if not options:return None
     def rank(p):
-        episode = (feedback or {}).get("patterns",{}).get(p[2]) if action=="entry" else None
-        n = episode["n"] if episode and episode["n"]>0 and len(episode["days"])>=2 else stats[p[2]]["n"]
+        _,episode = feedback_basis(feedback,p[2]) if action=="entry" else ("price_wave",None)
+        n = episode["n"] if episode is not None else stats[p[2]]["n"]
         q = p[1]
         z = 1.96
         lower = (q + z*z/(2*n) - z*math.sqrt(q*(1-q)/n + z*z/(4*n*n))) / (1+z*z/n)
@@ -495,7 +506,7 @@ def replay(seq,pc,co,cc,prior,model,ident,feedback=None):
                 "expected_price_wave_gross":model[pick[2]]["sum"]/model[pick[2]]["n"],
                 "prior_positive_wave_frequency":model[pick[2]]["wins"]/model[pick[2]]["n"],
                 "ranking_expected_gross":pick[0],"ranking_positive_frequency":pick[1],
-                "ranking_basis":"simulated_episode_gross" if feedback and len(feedback.get("patterns",{}).get(pick[2],{}).get("days",[]))>=2 else "price_wave",
+                "ranking_basis":feedback_basis(feedback,pick[2])[0],
                 "net_return":None}
     if pending is not None:
         pending.update(status="unresolved_entry",gross_return=None);records.append(pending)
@@ -533,7 +544,7 @@ def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
     from midas_core.ben_learning import fmp_replay_feedback
     feedback=feedback or {}
     day=current.isoformat()
-    delta={};events=[];trades={"adaptive":[],"frozen":[]};windows=[]
+    delta={};abstentions={};events=[];trades={"adaptive":[],"frozen":[]};windows=[]
     counts=Counter()
     evaluations={"adaptive":[],"frozen":[]}
     for identity,seq,pc,co,cc in paths_for(db,previous,current):
@@ -558,7 +569,20 @@ def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
                 trades[name].extend(records)
                 counts[name+"_matched_paths"]+=bool(records)
                 for rec in records:counts[name+"_"+rec["status"]]+=1
-        found=discover(seq,pc,co,cc,prior,delta,event,day,ident)
+        path_delta={}
+        found=discover(seq,pc,co,cc,prior,path_delta,event,day,ident)
+        # Entire paths with no simulated entries are unambiguous abstentions.
+        # Do not interpret unresolved entries or partially traded paths as such.
+        for key,row in path_delta.items():
+            targets=[delta]
+            if not training and not path_records["adaptive"] and key.startswith("entry:"):
+                targets.append(abstentions)
+            for target in targets:
+                dest=target.setdefault(key,dict(n=0,wins=0,sum=0.0,events=0,days=[],identities=[]))
+                for field in ("n","wins","sum","events"):
+                    dest[field]+=row[field]
+                for field in ("days","identities"):
+                    dest[field]=list(dict.fromkeys(dest[field]+row[field]))[:2]
         counts["observed_oracle_windows"]+=len(found)
         if not training:
             for name,records in path_records.items():
@@ -573,7 +597,7 @@ def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
         for field in ("days","identities"):
             r[field]=list(dict.fromkeys(r[field]+x[field]))[:2]
     if not training:
-        feedback=fmp_replay_feedback(feedback,day=day,trades=trades["adaptive"],evaluations=evaluations["adaptive"])
+        feedback=fmp_replay_feedback(feedback,day=day,trades=trades["adaptive"],evaluations=evaluations["adaptive"],abstentions=abstentions)
     return {"date":day,"phase":"discovery" if training else "replay",
             "ben_feedback":feedback,
             "counts":dict(counts),"events":events,"oracle_windows_on_event_paths":windows,

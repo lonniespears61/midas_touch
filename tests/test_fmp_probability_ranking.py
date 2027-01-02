@@ -70,3 +70,26 @@ class BenFeedbackTests(unittest.TestCase):
             evaluations=[dict(unmatched_hindsight_windows=[{}])])
         self.assertEqual(result["patterns"]["entry:a"]["n"],0)
         self.assertEqual(result["unmatched_windows"],1)
+
+
+class BenAbstentionTests(unittest.TestCase):
+    def test_signed_abstention_feedback_changes_only_adaptive(self):
+        from midas_core.ben_learning import fmp_replay_feedback
+        from research.fmp_historical import feedback_basis
+        model={"entry:a":state(100,90,.02),"entry:b":state(100,70,.01)}
+        feedback={}
+        for day in ("2026-08-12","2026-08-13"):
+            feedback=fmp_replay_feedback(feedback,day=day,trades=[],evaluations=[],
+                abstentions={"entry:a":dict(n=10,wins=2,sum=-.2,identities=["x","y"]),
+                             "entry:b":dict(n=10,wins=8,sum=.2,identities=["x","y"])})
+        self.assertEqual(choose(model,["a","b"],"entry",feedback)[2],"entry:b")
+        self.assertEqual(choose(model,["a","b"],"entry")[2],"entry:a")
+        self.assertEqual(feedback_basis(feedback,"entry:b")[0],"abstained_path_wave")
+        self.assertEqual(feedback["abstentions"]["entry:a"]["wins"],4)
+        self.assertEqual(feedback["abstentions"]["entry:a"]["n"],20)
+
+    def test_episode_evidence_takes_precedence(self):
+        from research.fmp_historical import feedback_basis
+        row=dict(n=10,wins=8,sum=.1,days=["a","b"],identities=["x","y"])
+        feedback=dict(patterns={"entry:a":row},abstentions={"entry:a":row})
+        self.assertEqual(feedback_basis(feedback,"entry:a")[0],"simulated_episode_gross")
