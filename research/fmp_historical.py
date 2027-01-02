@@ -12,6 +12,7 @@ from midas_core.session_calendar import session_hours
 from midas_core.atomic_output import write_json_new
 
 VERSION = "fmp-historical-v5"
+RESEARCH_FEATURES = "momentum-first-v1"
 MINUTE = 60_000_000_000
 SCALES = (2, 5, 10, 20)
 START = date(2026, 3, 19)
@@ -265,11 +266,32 @@ def clues(seq,i,prior):
                       for a,b in zip(window,window[1:]))
         change=band((r[4]-old)*10000/old)
         vbase=sum(x[5] for x in window[:-1])/n
-        volume=band(100*(r[5]/vbase-1))
+        volume=band(100*(r[5]/vbase-1)) if vbase>0 else "unknown"
         spread=band((max(x[2] for x in window)-min(x[3] for x in window))*10000/old)
         gap=band((r[4]-prior)*10000/prior)
         # Time relative to session not ticker; raw shape and combined clues.
         out.extend((f"{n}|{shape}",f"{n}|{change}|{volume}|{spread}|{gap}"))
+    # Independent price/volume features; no catalyst or country assumption.
+    # Volume is observed trade volume, not order-book pressure.
+    for n in (1,*SCALES):
+        if i<n:continue
+        w=seq[i-n:i+1]
+        if any(b[0]-a[0]!=MINUTE for a,b in zip(w,w[1:])):continue
+        old=w[0][4];price=r[4]
+        change=band(10000*(price-old)/old)
+        high=max(x[2] for x in w)
+        retreat=band(10000*(price-high)/high)
+        prior_volume=sum(x[5] for x in w[:-1])/n
+        vol=band(100*(r[5]/prior_volume-1)) if prior_volume>0 else "unknown"
+        loc=band(100*(2*price-r[2]-r[3])/(r[2]-r[3])) if r[2]>r[3] else 0
+        out.extend((f"momentum:{n}|{change}|{vol}",
+                    f"exhaustion:{n}|{change}|{retreat}|{vol}|{loc}"))
+        if n>=2:
+            previous=w[-2][4]
+            first=(previous-old)/old/(n-1)
+            last=(price-previous)/previous
+            accel=band(10000*(last-first))
+            out.append(f"acceleration:{n}|{change}|{accel}|{vol}")
     return out
 
 
@@ -644,6 +666,7 @@ def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
     if not training:
         feedback=fmp_replay_feedback(feedback,day=day,trades=trades["adaptive"],evaluations=evaluations["adaptive"],abstentions=abstentions,timing=timing)
     return {"date":day,"phase":"discovery" if training else "replay",
+            "research_features":RESEARCH_FEATURES,"news_required":False,
             "ben_feedback":feedback,
             "counts":dict(counts),"events":events,"oracle_windows_on_event_paths":windows,
             "trades":trades,"state":adaptive,"trade_evaluations":evaluations,
@@ -690,7 +713,8 @@ def run(root,output,phase):
                 if p.exists():
                     record=json.loads(p.read_text())
                     if record["date"]!=current.isoformat():raise ValueError("Checkpoint mismatch")
-                    if "ben_feedback" not in record:raise ValueError("Legacy research checkpoint; preserve and use separate research output")
+                    if "ben_feedback" not in record or record.get("research_features")!=RESEARCH_FEATURES:
+                        raise ValueError("Incompatible research checkpoint; preserve previous results and use separate research output")
                     adaptive=record["state"];feedback=record["ben_feedback"]
                 else:
                     record=day_run(db,prior,current,adaptive,frozen,training,feedback)
