@@ -489,10 +489,36 @@ def replay(seq,pc,co,cc,prior,model,ident):
     return records
 
 
+def evaluate_path(records, windows):
+    """Score hypothetical completed trades and unmatched hindsight windows.
+    Windows overlap and are not additive profits or executable fills.
+    Unknown costs remain unknown; wave frequency is not trade probability.
+    """
+    counts=Counter()
+    closed=[]
+    for rec in records:
+        if rec["status"]!="closed":
+            counts["unresolved"]+=1
+            continue
+        closed.append(rec)
+        gross=rec["gross_return"]
+        counts["gross_wins" if gross>0 else "gross_losses" if gross<0 else "gross_flat"]+=1
+        counts["net_unknown"]+=1
+    missed=[]
+    for w in windows:
+        if not any(r["entry_at_ns"]<w["exit_at_ns"] and
+                   r["exit_at_ns"]>w["entry_at_ns"] for r in closed):
+            missed.append(w)
+    return {"counts":dict(counts),"gross_return_sum":sum(r["gross_return"] for r in closed),
+            "net_return":None,"unmatched_hindsight_windows":missed,
+            "unresolved_overlap_possible":bool(counts["unresolved"])}
+
+
 def day_run(db,previous,current,adaptive,frozen,training):
     day=current.isoformat()
     delta={};events=[];trades={"adaptive":[],"frozen":[]};windows=[]
     counts=Counter()
+    evaluations={"adaptive":[],"frozen":[]}
     for identity,seq,pc,co,cc in paths_for(db,previous,current):
         counts["observed_instrument_paths"]+=1
         prior,ext,crossing,peak=observations(seq,pc,co)
@@ -507,14 +533,20 @@ def day_run(db,previous,current,adaptive,frozen,training):
             events.append({"source_identity":ident,"crossing_interval_ns":crossing,
                            "peak_nano":peak,"prior_close_proxy_nano":prior,
                            "extended_bars":len(ext),"last_extended_close_nano":ext[-1][4]})
+        path_records={}
         if not training:
             for name,model in (("adaptive",adaptive),("frozen",frozen)):
                 records=replay(seq,pc,co,cc,prior,model,ident)
+                path_records[name]=records
                 trades[name].extend(records)
                 counts[name+"_matched_paths"]+=bool(records)
                 for rec in records:counts[name+"_"+rec["status"]]+=1
         found=discover(seq,pc,co,cc,prior,delta,event,day,ident)
         counts["observed_oracle_windows"]+=len(found)
+        if not training:
+            for name,records in path_records.items():
+                result=evaluate_path(records,found)
+                evaluations[name].append(dict(result,source_identity=ident))
         if event:
             windows.extend(dict(w,source_identity=ident) for w in found)
     # Neither model observes any current-day labels before its decisions.
@@ -525,7 +557,7 @@ def day_run(db,previous,current,adaptive,frozen,training):
             r[field]=list(dict.fromkeys(r[field]+x[field]))[:2]
     return {"date":day,"phase":"discovery" if training else "replay",
             "counts":dict(counts),"events":events,"oracle_windows_on_event_paths":windows,
-            "trades":trades,"state":adaptive,
+            "trades":trades,"state":adaptive,"trade_evaluations":evaluations,
             "coverage":"observed EQUS.MINI only; missing intervals unknown",
             "identity":"publisher/instrument IDs; dated ticker and corporate actions unverified",
             "actual_fills":False,"order_authorized":False,"costs":None,
