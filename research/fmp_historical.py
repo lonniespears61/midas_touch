@@ -2,16 +2,16 @@
 import argparse
 from collections import defaultdict, Counter
 from datetime import date, timedelta
-import hashlib
 import json
 import math
 from pathlib import Path
 import sqlite3
+from itertools import islice
 
 from midas_core.session_calendar import session_hours
 from midas_core.atomic_output import write_json_new
 
-VERSION = "fmp-historical-v4"
+VERSION = "fmp-historical-v5"
 MINUTE = 60_000_000_000
 SCALES = (2, 5, 10, 20)
 START = date(2026, 3, 19)
@@ -43,62 +43,184 @@ def fingerprint(paths):
              "mtime_ns": p.stat().st_mtime_ns} for p in paths]
 
 
+BATCH_SIZE = 50000
+FIELDS = ("publisher_id","instrument_id","ts_event","open","high","low","close","volume")
+MAX_I64 = 2**63-1
+
+
 def open_db(path):
     db = sqlite3.connect(path)
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")
     db.executescript("""
     CREATE TABLE IF NOT EXISTS bars(
-      publisher INTEGER, instrument INTEGER, t INTEGER,
-      o INTEGER, h INTEGER, l INTEGER, c INTEGER, v INTEGER,
+      publisher INTEGER NOT NULL, instrument INTEGER NOT NULL, t INTEGER NOT NULL,
+      o INTEGER NOT NULL, h INTEGER NOT NULL, l INTEGER NOT NULL,
+      c INTEGER NOT NULL, v INTEGER NOT NULL,
       PRIMARY KEY(publisher,instrument,t)) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS imported(path TEXT PRIMARY KEY, identity TEXT);
+    CREATE TABLE IF NOT EXISTS load_cursor(
+      path TEXT PRIMARY KEY, identity TEXT NOT NULL,
+      ordinal INTEGER NOT NULL, complete INTEGER NOT NULL,
+      counts TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS quarantine(
+      path TEXT NOT NULL, ordinal INTEGER NOT NULL, reason TEXT NOT NULL,
+      record_json TEXT NOT NULL, PRIMARY KEY(path,ordinal,reason));
+    CREATE TABLE IF NOT EXISTS conflicted(
+      publisher INTEGER, instrument INTEGER, t INTEGER,
+      PRIMARY KEY(publisher,instrument,t)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS bars_time ON bars(t);
     """)
     return db
 
 
-def import_archive(db, paths):
-    # Existing installed SDK only; no network, credentials or data downloads.
+def reject_reason(row):
+    """Local record validation; never coerce questionable values into bars."""
+    p,i,t,o,h,l,c,v=row
+    if any(x < -MAX_I64-1 or x > MAX_I64 for x in row):
+        return "integer_out_of_storage_range"
+    if p<=0 or i<=0:return "invalid_identity"
+    if t<=0 or t%MINUTE:return "off_minute_timestamp"
+    if max(o,h,l,c)>=MAX_I64:return "undefined_price"
+    if min(o,h,l,c)<=0:return "nonpositive_price"
+    if l>min(o,c):return "low_above_open_or_close"
+    if h<max(o,c):return "high_below_open_or_close"
+    if v<=0:return "nonpositive_volume"
+    return None
+
+
+def quarantine(db,path,ordinal,reason,row):
+    db.execute("INSERT INTO quarantine VALUES (?,?,?,?)",
+               (path,ordinal,reason,json.dumps(row,separators=(",",":"))))
+
+
+def save_batch(db,path,identity,cursor,batch,counts):
+    """Rows, quarantine, conflict tombstones and cursor commit atomically."""
+    totals=Counter(counts)
+    with db:
+        for ordinal,row in enumerate(batch,cursor+1):
+            totals["scanned"]+=1
+            reason=reject_reason(row)
+            if reason:
+                quarantine(db,path,ordinal,reason,row)
+                totals["rejected"]+=1;totals["reason:"+reason]+=1
+                continue
+            key=row[:3]
+            if db.execute("SELECT 1 FROM conflicted WHERE publisher=? AND instrument=? AND t=?",key).fetchone():
+                quarantine(db,path,ordinal,"previous_conflict",row)
+                totals["conflict_records"]+=1
+                continue
+            # Fast path: new records use one INSERT and no separate lookup.
+            result=db.execute("INSERT OR IGNORE INTO bars VALUES (?,?,?,?,?,?,?,?)",row)
+            if result.rowcount:
+                totals["inserted"]+=1
+                continue
+            prior=db.execute("SELECT * FROM bars WHERE publisher=? AND instrument=? AND t=?",key).fetchone()
+            if prior==row:
+                totals["identical_duplicates"]+=1
+                continue
+            # Neither side of a contradictory overlap is trusted. Tombstone
+            # prevents a third occurrence from silently reintroducing it.
+            quarantine(db,path,ordinal,"conflicting_incoming",row)
+            quarantine(db,path,ordinal,"conflicting_prior",prior)
+            db.execute("INSERT INTO conflicted VALUES (?,?,?)",key)
+            db.execute("DELETE FROM bars WHERE publisher=? AND instrument=? AND t=?",key)
+            totals["conflict_records"]+=1;totals["removed_prior"]+=1
+        cursor+=len(batch)
+        db.execute("""INSERT INTO load_cursor VALUES (?,?,?,?,?)
+            ON CONFLICT(path) DO UPDATE SET ordinal=excluded.ordinal,
+            counts=excluded.counts""",
+            (path,identity,cursor,0,json.dumps(totals,sort_keys=True)))
+    return cursor,totals
+
+
+def load_records(db,path,identity,records,batch_size=BATCH_SIZE):
+    """Consume a streaming decoder, resume committed prefix without reinserting.
+
+    Compressed files may require decoding the prefix on resume. No previous
+    committed record is revalidated or rewritten. Decoder/schema failures
+    stop; the last committed batch survives.
+    """
+    old=db.execute("SELECT identity,ordinal,complete,counts FROM load_cursor WHERE path=?",(path,)).fetchone()
+    if old and old[0]!=identity:raise ValueError("Archive changed; new output required")
+    if old and old[2]:return json.loads(old[3])
+    cursor=old[1] if old else 0
+    counts=Counter(json.loads(old[3])) if old else Counter()
+    iterator=iter(records)
+    for _ in range(cursor):
+        try:next(iterator)
+        except StopIteration:raise ValueError("Archive shorter than committed cursor") from None
+    while True:
+        batch=list(islice(iterator,batch_size))
+        if not batch:break
+        cursor,counts=save_batch(db,path,identity,cursor,batch,counts)
+        if cursor % (20*batch_size)==0:
+            print("Load checkpoint",Path(path).name,"scanned",cursor,
+                  "rejected",counts["rejected"],"conflicts",counts["conflict_records"],flush=True)
+    if not cursor:raise ValueError("Source contains no OHLCV records")
+    with db:
+        db.execute("UPDATE load_cursor SET complete=1 WHERE path=?",(path,))
+    return dict(counts)
+
+
+def decoded_records(store):
+    for r in store:
+        if not all(hasattr(r,k) for k in FIELDS):
+            raise ValueError("Expected OHLCV records only; systemic schema failure")
+        yield tuple(int(getattr(r,k)) for k in FIELDS)
+
+
+def import_archive(db,paths):
     import databento as d
     for p in paths:
-        ident = json.dumps(fingerprint([p])[0], sort_keys=True)
-        old = db.execute("SELECT identity FROM imported WHERE path=?",
-                         (str(p.resolve()),)).fetchone()
-        if old:
-            if old[0] != ident:
-                raise ValueError("Archive changed; new output required")
-            continue
-        store = d.DBNStore.from_file(p)
-        batch = []
-        # DBNStore iteration returns raw DBN records; prices are fixed point.
-        with db:
-            for r in store:
-                if not all(hasattr(r,k) for k in ("open","high","low","close","volume")):
-                    raise ValueError("Expected OHLCV records only")
-                row = tuple(int(getattr(r,k)) for k in (
-                    "publisher_id","instrument_id","ts_event",
-                    "open","high","low","close","volume"))
-                _,_,t,o,h,l,c,v = row
-                if t % MINUTE or min(o,h,l,c)<=0 or max(o,h,l,c)>=2**63-1 or l>min(o,c) or h<max(o,c) or v<=0:
-                    raise ValueError("Invalid source OHLCV")
-                batch.append(row)
-                if len(batch)>=50000:
-                    insert(db,batch);batch.clear()
-            if batch: insert(db,batch)
-            db.execute("INSERT INTO imported VALUES (?,?)",(str(p.resolve()),ident))
-        print("Imported",p.name,flush=True)
+        path=str(p.resolve())
+        identity=json.dumps(fingerprint([p])[0],sort_keys=True)
+        old=db.execute("SELECT identity,complete FROM load_cursor WHERE path=?",(path,)).fetchone()
+        if old and old[0]!=identity:raise ValueError("Archive changed; new output required")
+        if old and old[1]:continue
+        counts=load_records(db,path,identity,decoded_records(d.DBNStore.from_file(p)))
+        if identity!=json.dumps(fingerprint([p])[0],sort_keys=True):
+            raise ValueError("Source changed during import; do not use output")
+        print("Source complete",p.name,counts,flush=True)
 
 
-def insert(db, batch):
-    # Identical overlaps are safe; conflicting bars must not be silently ignored.
-    db.executemany("""INSERT INTO bars VALUES (?,?,?,?,?,?,?,?)
-      ON CONFLICT(publisher,instrument,t) DO UPDATE SET
-      o=CASE WHEN bars.o=excluded.o AND bars.h=excluded.h AND bars.l=excluded.l
-      AND bars.c=excluded.c AND bars.v=excluded.v THEN bars.o ELSE NULL END
-      """, batch)
-    if db.execute("SELECT 1 FROM bars WHERE o IS NULL LIMIT 1").fetchone():
-        raise ValueError("Conflicting source bars")
+def coverage_report(db,dates):
+    """Observed counts only. Sparse trades are not proof of complete coverage."""
+    sources=[];totals=Counter()
+    for path,ordinal,complete,counts in db.execute(
+            "SELECT path,ordinal,complete,counts FROM load_cursor ORDER BY path"):
+        c=json.loads(counts);totals.update(c)
+        sources.append({"source":Path(path).name,"scanned":ordinal,
+                        "complete":bool(complete),"counts":c})
+    days=[]
+    prior=dates[0]-timedelta(days=1)
+    while session_hours(prior) is None:prior-=timedelta(days=1)
+    for day in dates:
+        _,pc=bounds(prior);co,cc=bounds(day)
+        close_count=db.execute("SELECT COUNT(*) FROM bars WHERE t=?",(pc-MINUTE,)).fetchone()[0]
+        extended=db.execute("SELECT COUNT(*),COUNT(DISTINCT t) FROM bars WHERE t>=? AND t<?",(pc,co)).fetchone()
+        core=db.execute("SELECT COUNT(*),COUNT(DISTINCT t) FROM bars WHERE t>=? AND t<?",(co,cc)).fetchone()
+        days.append({"date":day.isoformat(),"prior_close_proxy_rows":close_count,
+            "extended_rows":extended[0],"extended_observed_minutes":extended[1],
+            "extended_calendar_minutes":(co-pc)//MINUTE,
+            "core_rows":core[0],"core_observed_minutes":core[1],
+            "core_expected_minutes":(cc-co)//MINUTE})
+        prior=day
+    usable=db.execute("SELECT COUNT(*) FROM bars").fetchone()[0]
+    conflicted=db.execute("SELECT COUNT(*) FROM conflicted").fetchone()[0]
+    quarantined=db.execute("SELECT COUNT(*) FROM quarantine").fetchone()[0]
+    if usable!=totals["inserted"]-totals["removed_prior"]:
+        raise ValueError("Loaded row accounting mismatch")
+    if totals["scanned"]!=sum(totals[k] for k in
+            ("inserted","rejected","identical_duplicates","conflict_records")):
+        raise ValueError("Source record accounting mismatch")
+    if quarantined!=totals["rejected"]+totals["conflict_records"]+totals["removed_prior"]:
+        raise ValueError("Quarantine accounting mismatch")
+    return {"version":VERSION,"source_files":sources,"totals":dict(totals),
+            "usable_rows":usable,"quarantined_rows":quarantined,
+            "conflicted_keys":conflicted,"sessions":days,
+            "all_sources_processed":bool(sources) and all(s["complete"] for s in sources),
+            "coverage_verified":False,"dated_symbol_mapping_verified":False,
+            "note":"Observed trade bars only; gaps and excluded records are not zero activity."}
 
 
 def paths_for(db, previous, current):
@@ -417,6 +539,17 @@ def run(root,output,phase):
         db=open_db(output/"archive.sqlite3")
         try:
             import_archive(db,source)
+            report_path=output/"load-report.json"
+            if report_path.exists():
+                report=json.loads(report_path.read_text())
+            else:
+                report=coverage_report(db,dates)
+                write_json_new(report_path,report)
+            if not report["all_sources_processed"] or not report["usable_rows"]:
+                raise ValueError("No completed usable archive load")
+            print("Load complete; usable rows",report["usable_rows"],
+                  "quarantined rows",report["quarantined_rows"],flush=True)
+            if phase=="load":return
             adaptive={};frozen=None
             prior=dates[0]-timedelta(days=1)
             while session_hours(prior) is None:prior-=timedelta(days=1)
@@ -445,7 +578,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",required=True)
     p.add_argument("--output",required=True)
-    p.add_argument("--phase",choices=("discovery","all"),default="discovery")
+    p.add_argument("--phase",choices=("load","discovery","all"),default="load")
     a=p.parse_args()
     run(a.root,a.output,a.phase)
 

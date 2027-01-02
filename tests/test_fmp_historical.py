@@ -1,7 +1,8 @@
 import unittest
+import sqlite3
 from datetime import date, datetime
 from research.fmp_historical import (observations, clues, choose, add, MINUTE,
-    sessions, intraday_window, bounds, signals, replay, discover, context_keys, turning_points)
+    sessions, intraday_window, bounds, signals, replay, discover, context_keys, turning_points, open_db, load_records, coverage_report, reject_reason)
 from midas_core.session_calendar import ET
 
 class FMPHistoricalTest(unittest.TestCase):
@@ -100,5 +101,43 @@ class FMPHistoricalTest(unittest.TestCase):
                             for k,v in delta.items()))
         self.assertTrue(any(k.startswith("hold:") and v["sum"]<0
                             for k,v in delta.items()))
+
+    def test_loader_quarantine_conflict_and_resume(self):
+        db=open_db(":memory:")
+        self.addCleanup(db.close)
+        co,cc=bounds(date(2026,4,7))
+        row=(1,1,co,100,110,90,105,10)
+        bad=(1,2,co,100,110,90,105,0)
+        valid=(1,3,co,100,110,90,105,10)
+        conflict=(1,1,co,100,120,90,105,10)
+        def broken():
+            yield row
+            yield bad
+            raise RuntimeError("decoder interruption")
+        with self.assertRaises(RuntimeError):
+            load_records(db,"source","identity",broken(),batch_size=2)
+        self.assertEqual(db.execute("SELECT ordinal,complete FROM load_cursor").fetchone(),(2,0))
+        rows=[row,bad,valid,row,conflict,row]
+        counts=load_records(db,"source","identity",rows,batch_size=2)
+        self.assertEqual(counts["scanned"],6)
+        self.assertEqual(counts["rejected"],1)
+        self.assertEqual(counts["identical_duplicates"],1)
+        self.assertEqual(counts["removed_prior"],1)
+        self.assertEqual(counts["conflict_records"],2)
+        self.assertEqual(db.execute("SELECT * FROM bars").fetchall(),[valid])
+        report=coverage_report(db,[date(2026,4,7)])
+        self.assertEqual(report["usable_rows"],1)
+        self.assertEqual(report["quarantined_rows"],4)
+        self.assertTrue(report["all_sources_processed"])
+        self.assertFalse(report["coverage_verified"])
+        self.assertEqual(report["sessions"][0]["core_rows"],1)
+        self.assertEqual(load_records(db,"source","identity",[],2),counts)
+        with self.assertRaises(ValueError):
+            load_records(db,"source","changed",rows,2)
+
+    def test_reject_storage_overflow_and_bad_range(self):
+        row=(1,1,MINUTE,100,90,80,105,10)
+        self.assertEqual(reject_reason(row),"high_below_open_or_close")
+        self.assertEqual(reject_reason((*row[:7],2**64-1)),"integer_out_of_storage_range")
 
 if __name__=="__main__":unittest.main()

@@ -1,4 +1,4 @@
-# FMP historical research v4 — conditional exits
+# FMP historical research v5 — resilient loading, then conditional exits
 
 Existing EQUS.MINI archive only. 100 discovery dates (March 19–August 11);
 57 chronological replay dates (August 12–October 30), 2026. No preset
@@ -28,17 +28,31 @@ may lack prior-close proxy. Missing bars are unknown, not zero activity.
 No country/float/price admission filters for exploratory research.
 No production/collector/SPY changes, provider calls, or spending.
 
-Use existing Python/Databento SDK, no new feed. Separate preserved checkout:
+## First task: load data only
+
+Use existing Python/Databento SDK and existing source files, in a separate
+preserved checkout. No new spending or downloads.
 
 ```powershell
-python -u -m research.fmp_historical --root C:/PremarketResearch/data/raw/EQUS.MINI --output C:/Dev/midas_data/fmp-historical-v4 --phase discovery
+python -u -m research.fmp_historical --root C:/PremarketResearch/data/raw/EQUS.MINI --output C:/Dev/midas_data/fmp-historical-v5 --phase load
 ```
 
-First chunk: check existing source paths, SDK, disk capacity, no duplicate
-writer; launch independently via verified local Python procedure.
-Keep private PID/config/stdout/stderr, checkpoint per date and import
-transaction per source file. Verify actual dated advancement. Stop AI work
-after launch/evidence; do not poll a long import. Preserve earlier v3
-output separately, never resume it into v4. No Codex coding. After verified
-day100 freeze, separately authorize `--phase all` in same output.
-Publish permitted aggregates only; no raw/derived licensed records to AI.
+Default phase is load. Individual invalid OHLCV records are quarantined
+privately by source and ordinal, with reason and original values. Valid rows
+continue. Identical duplicates are counted once; conflicting valid versions
+are both excluded and preserved locally, with a permanent tombstone.
+Schema/decode/storage errors remain fatal. No values are fabricated.
+Every 50,000 decoded records, bars, quarantine and cursor commit together.
+Resume skips already committed records; compressed files may need prefix
+decoding, but not reinsertion. Keep v4 output unchanged. Source identity
+checks use path, size and modification time, not full content hashes.
+Completion writes private load-report.json with source and row accounting,
+observed extended/core minutes and prior-close availability by session.
+This is observed coverage, not proof of full market data. No discovery
+or replay in load mode. Verify source paths, existing interpreter,
+disk capacity, no duplicate process; launch via existing detached procedure,
+save PID/private logs, and verify cursor progress. If still loading, stop
+AI work rather than poll. No Codex code changes. Only permitted aggregate
+status in LEARN_PROGRESS.md; never publish private quarantine or market rows.
+Separate later assignment may authorize discovery using the same v5 output.
+Do not touch SPY or trading suspension.
