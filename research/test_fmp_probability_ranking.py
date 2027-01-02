@@ -21,3 +21,25 @@ class ProbabilityRankingTests(unittest.TestCase):
         model={"entry:a":state(100,100,.01,0),"entry:b":state(100,80,.01)}
         model["entry:b"]["days"]=["a"]
         self.assertIsNone(choose(model,["a","b"],"entry"))
+
+
+class TradeEvaluationTests(unittest.TestCase):
+    def test_outcomes_and_unmatched_windows(self):
+        from research.fmp_historical import evaluate_path
+        records=[
+            dict(status="closed",gross_return=.1,entry_at_ns=10,exit_at_ns=20),
+            dict(status="closed",gross_return=-.05,entry_at_ns=30,exit_at_ns=40),
+            dict(status="unresolved_exit",gross_return=None)]
+        windows=[dict(entry_at_ns=12,exit_at_ns=18,gross_return=.2),
+                 dict(entry_at_ns=50,exit_at_ns=60,gross_return=.3)]
+        result=evaluate_path(records,windows)
+        self.assertEqual(result["counts"],dict(gross_wins=1,gross_losses=1,net_unknown=2,unresolved=1))
+        self.assertAlmostEqual(result["gross_return_sum"],.05)
+        self.assertIsNone(result["net_return"])
+        self.assertEqual(result["unmatched_hindsight_windows"],windows[1:])
+        self.assertTrue(result["unresolved_overlap_possible"])
+
+    def test_abstention_preserves_windows(self):
+        from research.fmp_historical import evaluate_path
+        windows=[dict(entry_at_ns=10,exit_at_ns=20,gross_return=.1)]
+        self.assertEqual(evaluate_path([],windows)["unmatched_hindsight_windows"],windows)
