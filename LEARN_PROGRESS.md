@@ -1,5 +1,13 @@
 # MIDAS LEARN progress
 
+## FMP load verification — January 1 Central: GREEN advancing; RED dataset readiness
+
+Owner-requested verification only, performed January 2 at 03:58 UTC (January 1 Central). Refreshed main AGENTS.md/OpenIssues.md and recovered the existing private launch record. The clean detached research checkout remains at the H06 pinned code; no implementation edits. Authorized Windows process inspection confirmed the sole matching FMP loader is original **PID 8716**, using the recorded Python312 executable. No duplicate or restart was launched.
+
+Two separate read-only SQLite checks in this verification showed committed `load_cursor.ordinal` advancing from **14,650,000 to 14,700,000**. At **03:58:55 UTC**, `complete=0`, aggregate accounting was **14,699,610 inserted + 390 rejected = 14,700,000 scanned**; recorded rejection reason was `nonpositive_volume`. No duplicate/conflict counter was present in this partial cursor accounting; final archive accounting is pending. Earlier H06 evidence was 200,000 committed records. Stderr was empty at inspection. `load-report.json` is absent, and no source-completion cursor was observed. These are partial loading counts, not final usable dataset counts or complete historical coverage.
+
+**GREEN:** existing independent loader continues committing actual archive data. **RED:** complete 157-session dataset readiness, final source completion/accounting, observed extended/core session coverage, prior-close availability and measurement-quality limitations remain unverified while loading continues. No full-data validation scan was started against the active writer. This advances the prerequisite for historical pattern evidence without claiming discovery or profit. Following the owner's running-loader branch, stopped after advancement verification and left Python running. Next: recover final load report and validate actual 157-session coverage and the 100/57 chronological split after completion; no discovery before separate authorization. Private quarantine and market rows remain local. No SPY, production, trading, spending or source changes; usage allowance unavailable.
+
 ## FMP-H06 — January 1: GREEN for independent load progress only
 
 Codex executed only the authorized load phase from a clean separate detached checkout `fmp-h06-20270101` at pinned merged commit `fd7035ecbef018e36d048cc040c13cd081156ca9` (PR #117). Refreshed current main directions; no code changes or repeated diagnostics/tests. Existing Python312/Databento import succeeded, source root remained present, approximately 5.35 TB disk space remained available, and authorized Windows process inspection found no competing FMP writer.
