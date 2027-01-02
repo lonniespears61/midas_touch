@@ -361,3 +361,45 @@ def matched_news_feedback(ledger, *, since, through, after=None, limit=128):
         last=baselines[limit-1]
         result["next_after"]=[last[2],last[0]]
     return result
+
+
+def fmp_replay_feedback(state, *, day, trades, evaluations):
+    """Advance offline gross-only feedback after a complete replay day.
+
+    This namespace is separate from prospective grades and actual fills.
+    Only completed simulated episodes contribute to gross win frequency.
+    Unmatched oracle windows are descriptive, never assumed net wins.
+    """
+    import math
+    from copy import deepcopy
+    from datetime import date
+    if date.fromisoformat(day).isoformat()!=day:
+        raise ValueError("Invalid replay day")
+    out=deepcopy(state)
+    if out.get("through", "")>=day:
+        raise ValueError("Nonchronological or duplicate FMP feedback")
+    patterns=out.setdefault("patterns", {})
+    seen=set()
+    for trade in trades:
+        ident=(trade["source_identity"],trade["signal_at_ns"])
+        if ident in seen:
+            raise ValueError("Duplicate simulated episode")
+        seen.add(ident)
+        if trade.get("net_return") is not None:
+            raise ValueError("Unexpected net evidence in gross-only replay")
+        p=patterns.setdefault(trade["pattern"],dict(n=0,wins=0,sum=0.0,days=[]))
+        if trade["status"]!="closed":
+            continue
+        value=trade["gross_return"]
+        if not math.isfinite(value):
+            raise ValueError("Invalid gross outcome")
+        p["n"]+=1
+        p["wins"]+=value>0
+        p["sum"]+=value
+        if day not in p["days"]:
+            p["days"].append(day)
+    out["unmatched_windows"]=out.get("unmatched_windows",0)+sum(
+        len(e["unmatched_hindsight_windows"]) for e in evaluations)
+    out["through"]=day
+    out["provenance"]="historical_ohlcv_hypothetical_gross"
+    return out
