@@ -147,6 +147,9 @@ def study_day(db,previous,current,news,adaptive,frozen,training):
                 else:
                     scores[name]["paired"]+=1
                     scores[name]["brier_improvement_sum"]+=score["brier_improvement"]
+                    scores[name]["probability_change_sum"]+=score["market_news"]["probability"]-score["market"]["probability"]
+                    scores[name]["expected_gross_change_sum"]+=score["market_news"]["expected_gross"]-score["market"]["expected_gross"]
+                    scores[name]["expected_minutes_change_sum"]+=score["market_news"]["expected_wave_minutes"]-score["market"]["expected_wave_minutes"]
         for key in keys(row):update(delta,key,row)
     # Complete all same-day comparisons before adding a single outcome.
     for key,row in delta.items():
@@ -175,6 +178,9 @@ def run(archive,ledger,journal,config,mapping,output):
         evidence.execute("BEGIN");source.execute("BEGIN")
         news=HistoricalNews(evidence,source,json.loads(Path(config).read_text()),
                             json.loads(Path(mapping).read_text()))
+        from research.fmp_historical import bounds
+        if news.earliest is None or news.earliest>=instant(bounds(dates[-1])[1]).timestamp():
+            raise ValueError("Recorded news polling does not overlap the historical FMP archive")
         adaptive={};frozen=None
         previous=dates[0]-timedelta(days=1)
         while session_hours(previous) is None:previous-=timedelta(days=1)
