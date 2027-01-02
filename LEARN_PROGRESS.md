@@ -1,5 +1,11 @@
 # MIDAS LEARN progress
 
+## FMP-H06 status — January 1, 23:08 Central: GREEN progress; RED completion
+
+Read-only verification at **2027-01-02 05:08:02 UTC**: committed cursor accounting shows **26,900,000 scanned**, **26,899,310 inserted**, and **690 rejected**, all recorded rejections for `nonpositive_volume`. Source files **0 completed / 68 configured total**, with one source started. The original process **PID 8716** remains running with the exact recorded Python312 load-only command. `load-report.json` **does not exist**; stderr is empty. The committed scan count has advanced from 14,700,000 at the preceding verification, confirming continued progress across sessions.
+
+**GREEN for ongoing load progress only; RED for completed dataset readiness.** Total record workload is not established, so no overall completion percentage or ETA is estimated; file-count completion is not proportional to record-processing work. The configured 157 dates do not prove observed coverage. Remaining prerequisite for pattern evidence: final load report, completed source accounting, actual historical session coverage and quality validation. Loader left untouched; no interruption, restart, duplicate, discovery, or market-row disclosure. Stop after this verification; further acceptance remains pending. Usage allowance unavailable.
+
 ## FMP load verification — January 1 Central: GREEN advancing; RED dataset readiness
 
 Owner-requested verification only, performed January 2 at 03:58 UTC (January 1 Central). Refreshed main AGENTS.md/OpenIssues.md and recovered the existing private launch record. The clean detached research checkout remains at the H06 pinned code; no implementation edits. Authorized Windows process inspection confirmed the sole matching FMP loader is original **PID 8716**, using the recorded Python312 executable. No duplicate or restart was launched.
