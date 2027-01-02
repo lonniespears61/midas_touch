@@ -1,0 +1,72 @@
+import unittest
+from research.fmp_historical import choose
+
+def state(n, wins, mean, events=1):
+    return dict(n=n, wins=wins, sum=n*mean, events=events,
+                days=["a","b"], identities=["x","y"])
+
+class ProbabilityRankingTests(unittest.TestCase):
+    def test_frequency_over_count(self):
+        model={"entry:a":state(1000,510,.01),"entry:b":state(100,90,.02)}
+        self.assertEqual(choose(model,["a","b"],"entry")[2],"entry:b")
+
+    def test_negative_expectation_excluded(self):
+        model={"entry:a":state(100,99,-.01),"entry:b":state(100,70,.01)}
+        self.assertEqual(choose(model,["a","b"],"entry")[2],"entry:b")
+
+    def test_no_positive_expectation(self):
+        self.assertIsNone(choose({"hold:a":state(100,90,0)},["a"],"hold"))
+
+    def test_sparse_or_no_event_excluded(self):
+        model={"entry:a":state(100,100,.01,0),"entry:b":state(100,80,.01)}
+        model["entry:b"]["days"]=["a"]
+        self.assertIsNone(choose(model,["a","b"],"entry"))
+
+
+class TradeEvaluationTests(unittest.TestCase):
+    def test_outcomes_and_unmatched_windows(self):
+        from research.fmp_historical import evaluate_path
+        records=[
+            dict(status="closed",gross_return=.1,entry_at_ns=10,exit_at_ns=20),
+            dict(status="closed",gross_return=-.05,entry_at_ns=30,exit_at_ns=40),
+            dict(status="unresolved_exit",gross_return=None)]
+        windows=[dict(entry_at_ns=12,exit_at_ns=18,gross_return=.2),
+                 dict(entry_at_ns=50,exit_at_ns=60,gross_return=.3)]
+        result=evaluate_path(records,windows)
+        self.assertEqual(result["counts"],dict(gross_wins=1,gross_losses=1,net_unknown=2,unresolved=1))
+        self.assertAlmostEqual(result["gross_return_sum"],.05)
+        self.assertIsNone(result["net_return"])
+        self.assertEqual(result["unmatched_hindsight_windows"],windows[1:])
+        self.assertTrue(result["unresolved_overlap_possible"])
+
+    def test_abstention_preserves_windows(self):
+        from research.fmp_historical import evaluate_path
+        windows=[dict(entry_at_ns=10,exit_at_ns=20,gross_return=.1)]
+        self.assertEqual(evaluate_path([],windows)["unmatched_hindsight_windows"],windows)
+
+
+class BenFeedbackTests(unittest.TestCase):
+    def test_prior_day_feedback_changes_adaptive_not_frozen(self):
+        from midas_core.ben_learning import fmp_replay_feedback
+        import json
+        model={"entry:a":state(100,90,.02),"entry:b":state(100,70,.01)}
+        feedback={}
+        for day in ("2026-08-12","2026-08-13"):
+            feedback=fmp_replay_feedback(feedback,day=day,trades=[
+                dict(source_identity="x",signal_at_ns=1,pattern="entry:a",
+                     status="closed",gross_return=-.1,net_return=None)],
+                evaluations=[])
+        restored=json.loads(json.dumps(feedback))
+        self.assertEqual(choose(model,["a","b"],"entry",restored)[2],"entry:b")
+        self.assertEqual(choose(model,["a","b"],"entry")[2],"entry:a")
+        with self.assertRaises(ValueError):
+            fmp_replay_feedback(restored,day="2026-08-13",trades=[],evaluations=[])
+
+    def test_unresolved_not_counted_as_loss(self):
+        from midas_core.ben_learning import fmp_replay_feedback
+        result=fmp_replay_feedback({},day="2026-08-12",trades=[
+            dict(source_identity="x",signal_at_ns=1,pattern="entry:a",
+                 status="unresolved_exit",gross_return=None,net_return=None)],
+            evaluations=[dict(unmatched_hindsight_windows=[{}])])
+        self.assertEqual(result["patterns"]["entry:a"]["n"],0)
+        self.assertEqual(result["unmatched_windows"],1)
