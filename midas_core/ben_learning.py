@@ -363,7 +363,7 @@ def matched_news_feedback(ledger, *, since, through, after=None, limit=128):
     return result
 
 
-def fmp_replay_feedback(state, *, day, trades, evaluations):
+def fmp_replay_feedback(state, *, day, trades, evaluations, abstentions=()):
     """Advance offline gross-only feedback after a complete replay day.
 
     This namespace is separate from prospective grades and actual fills.
@@ -400,6 +400,18 @@ def fmp_replay_feedback(state, *, day, trades, evaluations):
             p["days"].append(day)
     out["unmatched_windows"]=out.get("unmatched_windows",0)+sum(
         len(e["unmatched_hindsight_windows"]) for e in evaluations)
+    # Signed counterfactual wave labels are not episode returns. Include
+    # unfavorable and flat controls, not merely profitable oracle windows.
+    cohort=out.setdefault("abstentions",{})
+    for key, row in abstentions.items() if hasattr(abstentions,"items") else abstentions:
+        if (row["n"]<=0 or not 0<=row["wins"]<=row["n"]
+                or not math.isfinite(row["sum"])):
+            raise ValueError("Invalid abstention evidence")
+        p=cohort.setdefault(key,dict(n=0,wins=0,sum=0.0,days=[],identities=[]))
+        for field in ("n","wins","sum"):
+            p[field]+=row[field]
+        if day not in p["days"]:p["days"].append(day)
+        p["identities"]=list(dict.fromkeys(p["identities"]+row["identities"]))[:2]
     out["through"]=day
     out["provenance"]="historical_ohlcv_hypothetical_gross"
     return out
