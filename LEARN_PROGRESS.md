@@ -1,5 +1,13 @@
 # MIDAS LEARN progress
 
+## FMP-H06 — January 1: GREEN for independent load progress only
+
+Codex executed only the authorized load phase from a clean separate detached checkout `fmp-h06-20270101` at pinned merged commit `fd7035ecbef018e36d048cc040c13cd081156ca9` (PR #117). Refreshed current main directions; no code changes or repeated diagnostics/tests. Existing Python312/Databento import succeeded, source root remained present, approximately 5.35 TB disk space remained available, and authorized Windows process inspection found no competing FMP writer.
+
+Hidden independent Python process **PID 8716** launched with `-u -B -m research.fmp_historical --root C:/PremarketResearch/data/raw/EQUS.MINI --output C:/Dev/midas_data/fmp-historical-v5 --phase load`. Private `launch.json` records executable, arguments, checkout, pinned commit and UTC start; `stdout.log`, `stderr.log`, configuration and `archive.sqlite3` remain in that output directory. A subsequent separate read-only SQLite connection verified committed `load_cursor.ordinal=200000`, `complete=0`, with aggregate counts `inserted=200000, scanned=200000`; stderr was empty at that check. This proves actual committed progress after the launching command returned, not merely process creation. Prior v4 output and failure evidence remain unchanged.
+
+This removes the initial loading blocker toward cross-symbol historical evidence; it does not establish complete archive coverage, discovery, predictions, executable outcomes or profit. **Remaining evidence / next action — ChatGPT acceptance after deterministic completion:** recover the existing process/checkpoint and `load-report.json`; verify final usable/rejected/conflicting/duplicate accounting, source completion and observed session coverage before separately assigning discovery/replay. Codex stopped at the authorized launch-and-cursor condition with Python left running; no further polling, acquisition, SPY interruption, production or trading changes. Usage allowance is not exposed.
+
 ## FMP-H04A — January 1: RED, first failing record not reached within bounded diagnostic
 
 Performed one read-only DBNStore scan using the existing Python312 interpreter and Databento SDK `0.90.0`, from the clean pinned checkout `a130f3cec3d3e4cc1def1296ca28fb94ed34da82`. Used the prepared module's `files()` ordering and exact six validation predicates after its integer conversions. Bound was 1,000,000 records or 20 seconds of scan time, whichever came first; stopped at the record bound.
