@@ -1,5 +1,13 @@
 # MIDAS LEARN progress
 
+## FMP-H04A — January 1: RED, first failing record not reached within bounded diagnostic
+
+Performed one read-only DBNStore scan using the existing Python312 interpreter and Databento SDK `0.90.0`, from the clean pinned checkout `a130f3cec3d3e4cc1def1296ca28fb94ed34da82`. Used the prepared module's `files()` ordering and exact six validation predicates after its integer conversions. Bound was 1,000,000 records or 20 seconds of scan time, whichever came first; stopped at the record bound.
+
+Actual diagnostic result: `bounded_scan_stopped`; source filename `2026-03-19_2026-07-29.dbn.zst`; 1-based record ordinal **1,000,000**, total scanned **1,000,000**. No predicate failure was encountered in that prefix. The first failing record, its predicate counts and field types remain unestablished; do not infer validity of the remaining archive or a cause for H04. No later files were scanned. The original import failure and output remain preserved.
+
+**Next action — ChatGPT:** specify a separately authorized bounded continuation/diagnostic capable of reaching the failure, without repeating this unchanged scan. Codex stopped at the explicit bound, did not restart discovery, edit code, download files, write the archive, expose raw records or touch SPY. No source-validation correction is justified by this negative prefix alone. Remaining usage is not exposed.
+
 ## FMP-H04 — January 1: RED, prepared v4 import rejected source OHLCV
 
 Executed only FMP-H04 from separate detached checkout `C:/Users/Lonnie Spears/OneDrive/Documents/ChatGPT/Midas/fmp-h04-20270101`, exact merged commit `a130f3cec3d3e4cc1def1296ca28fb94ed34da82` (PR #116). Existing Python312 successfully imported Databento; the project venv lacked it, so no package was installed. Both required source deliveries exist (initial combined archive and 67 later files); C: had approximately 5.36 TB free. Elevated process checks found no existing v3/v4 FMP worker before launch. No prior v4 output existed.
