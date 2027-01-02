@@ -318,9 +318,18 @@ def choose(stats,keys,action):
         if (r and len(r["days"])>=2 and len(r["identities"])>=2
                 and (action!="entry" or r["events"]>0)):
             options.append((r["sum"]/r["n"],r["wins"]/r["n"],key))
-    # Prefer the most specific supported state, then greater sample support.
+    # Compare only states with a positive signed historical wave expectation.
+    # Wilson lower score is a conservative ranking heuristic, NOT a
+    # calibrated probability: overlapping bars are dependent observations.
+    options = [p for p in options if p[0] > 0]
     if not options:return None
-    return max(options,key=lambda p:("position:" in p[2],stats[p[2]]["n"],p[2]))
+    def rank(p):
+        n = stats[p[2]]["n"]
+        q = p[1]
+        z = 1.96
+        lower = (q + z*z/(2*n) - z*math.sqrt(q*(1-q)/n + z*z/(4*n*n))) / (1+z*z/n)
+        return (lower, p[0], "position:" in p[2], n, p[2])
+    return max(options,key=rank)
 
 
 def segments(seq,co,cc):
