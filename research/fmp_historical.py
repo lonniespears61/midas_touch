@@ -314,7 +314,9 @@ def add(stats,key,ret,event,day,identity):
 def feedback_basis(feedback,key):
     """Completed episodes take precedence; abstained paths are a distinct label."""
     for basis, cohort in (("simulated_episode_gross","patterns"),
-                          ("abstained_path_wave","abstentions")):
+                          ("entry_timing_wave","entry_timing"),
+                          ("abstained_path_wave","abstentions"),
+                          ("actual_position_continuation_wave","hold_timing")):
         row=(feedback or {}).get(cohort,{}).get(key)
         if row and row["n"]>0 and len(row["days"])>=2 and (
                 cohort=="patterns" or len(row["identities"])>=2):
@@ -332,7 +334,7 @@ def choose(stats,keys,action,feedback=None):
     # Prefer observed simulated episode evidence when supported across days.
     # The wave fallback and the episode frequency are distinct targets.
     episode_options=[]
-    if action=="entry" and feedback:
+    if feedback:
         for p in options:
             _,q=feedback_basis(feedback,p[2])
             if q is not None:
@@ -346,7 +348,7 @@ def choose(stats,keys,action,feedback=None):
     options = [p for p in options if p[0] > 0]
     if not options:return None
     def rank(p):
-        _,episode = feedback_basis(feedback,p[2]) if action=="entry" else ("price_wave",None)
+        _,episode = feedback_basis(feedback,p[2])
         n = episode["n"] if episode is not None else stats[p[2]]["n"]
         q = p[1]
         z = 1.96
@@ -444,7 +446,7 @@ def discover(seq,pc,co,cc,prior,delta,event,day,ident):
             for (entry,exit),ret in sorted(windows.items())]
 
 
-def replay(seq,pc,co,cc,prior,model,ident,feedback=None):
+def replay(seq,pc,co,cc,prior,model,ident,feedback=None,decision_log=None):
     """State machine: entry and each hold/sell decision use completed bars only.
 
     Orders are hypothetical next-minute open marks. A missing next minute
@@ -486,11 +488,14 @@ def replay(seq,pc,co,cc,prior,model,ident,feedback=None):
                     exit_reason="mandatory_regular_close",
                     gross_return=(c-position["entry_nano"])/position["entry_nano"])
                 records.append(position);position=None;continue
-            hold=choose(model,context_keys(seq,i,prior,position["entry_nano"],
-                                          position["peak_nano"]),"hold")
+            keys=context_keys(seq,i,prior,position["entry_nano"],position["peak_nano"])
+            hold=choose(model,keys,"hold",feedback)
             # Unknown/nonpositive incremental evidence favors exit, not a
             # fabricated holding time. Research choice, not production rule.
             keep=hold is not None and hold[0]>0
+            if decision_log is not None:
+                decision_log.append({"at_ns":t+MINUTE,"action":"hold" if keep else "sell",
+                                     "keys":["hold:"+k for k in keys]})
             position["hold_decisions"].append({"at_ns":t+MINUTE,
                 "action":"hold" if keep else "sell","rule":hold[2] if hold else None,
                 "expected_incremental_gross":hold[0] if hold else None})
@@ -499,7 +504,11 @@ def replay(seq,pc,co,cc,prior,model,ident,feedback=None):
                 position["exit_reason"]="nonpositive_or_unknown_continuation"
             continue
         if not intraday_window(t+MINUTE,t+2*MINUTE,co,cc):continue
-        pick=choose(model,context_keys(seq,i,prior),"entry",feedback)
+        keys=context_keys(seq,i,prior)
+        pick=choose(model,keys,"entry",feedback)
+        if decision_log is not None:
+            decision_log.append({"at_ns":t+MINUTE,"action":"buy" if pick and pick[0]>0 else "wait",
+                                 "keys":["entry:"+k for k in keys]})
         if pick and pick[0]>0:
             pending={"source_identity":ident,"pattern":pick[2],
                 "signal_at_ns":t+MINUTE,"entry_expected_at_ns":t+MINUTE,
@@ -540,11 +549,44 @@ def evaluate_path(records, windows):
             "unresolved_overlap_possible":bool(counts["unresolved"])}
 
 
+def timing_feedback(seq,co,cc,decisions,day,ident,cohorts):
+    """Grade alternative decisions only after the day, at observed wave endpoints.
+
+    The immediate mark and later endpoint must be in one contiguous segment.
+    Positive/negative/flat labels describe a price-wave alternative, not an
+    executable trade, fixed holding period, or optimal hindsight strategy.
+    """
+    observed={}
+    for a,b in segments(seq,co,cc):
+        if b-a<2:continue
+        marks=[seq[j][1] for j in range(a,b)]
+        clocks=[seq[j][0] for j in range(a,b)]
+        marks.append(seq[b-1][4]);clocks.append(seq[b-1][0]+MINUTE)
+        ends=turning_points(marks)
+        for i in range(len(marks)-1):
+            observed[clocks[i]]=(marks[ends[i]]-marks[i])/marks[i]
+    counts=Counter()
+    for d in decisions:
+        action=d["action"]
+        # Buy episodes already have separate realized-in-replay feedback.
+        if action=="buy":continue
+        if d["at_ns"] not in observed:
+            counts["unknown_"+action]+=1
+            continue
+        value=observed[d["at_ns"]]
+        outcome="positive" if value>0 else "negative" if value<0 else "flat"
+        counts[action+"_"+outcome]+=1
+        cohort="entry_timing" if action=="wait" else "hold_timing"
+        for key in set(d["keys"]):
+            add(cohorts[cohort],key,value,False,day,ident)
+    return dict(counts)
+
+
 def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
     from midas_core.ben_learning import fmp_replay_feedback
     feedback=feedback or {}
     day=current.isoformat()
-    delta={};abstentions={};events=[];trades={"adaptive":[],"frozen":[]};windows=[]
+    delta={};abstentions={};timing={"entry_timing":{},"hold_timing":{}};events=[];trades={"adaptive":[],"frozen":[]};windows=[]
     counts=Counter()
     evaluations={"adaptive":[],"frozen":[]}
     for identity,seq,pc,co,cc in paths_for(db,previous,current):
@@ -561,10 +603,11 @@ def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
             events.append({"source_identity":ident,"crossing_interval_ns":crossing,
                            "peak_nano":peak,"prior_close_proxy_nano":prior,
                            "extended_bars":len(ext),"last_extended_close_nano":ext[-1][4]})
-        path_records={}
+        path_records={};decisions={}
         if not training:
             for name,model in (("adaptive",adaptive),("frozen",frozen)):
-                records=replay(seq,pc,co,cc,prior,model,ident,feedback if name=="adaptive" else None)
+                decisions[name]=[]
+                records=replay(seq,pc,co,cc,prior,model,ident,feedback if name=="adaptive" else None,decisions[name])
                 path_records[name]=records
                 trades[name].extend(records)
                 counts[name+"_matched_paths"]+=bool(records)
@@ -587,7 +630,9 @@ def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
         if not training:
             for name,records in path_records.items():
                 result=evaluate_path(records,found)
-                evaluations[name].append(dict(result,source_identity=ident))
+                grades=timing_feedback(seq,co,cc,decisions[name],day,ident,
+                    timing if name=="adaptive" else {"entry_timing":{},"hold_timing":{}})
+                evaluations[name].append(dict(result,source_identity=ident,timing=grades))
         if event:
             windows.extend(dict(w,source_identity=ident) for w in found)
     # Neither model observes any current-day labels before its decisions.
@@ -597,7 +642,7 @@ def day_run(db,previous,current,adaptive,frozen,training,feedback=None):
         for field in ("days","identities"):
             r[field]=list(dict.fromkeys(r[field]+x[field]))[:2]
     if not training:
-        feedback=fmp_replay_feedback(feedback,day=day,trades=trades["adaptive"],evaluations=evaluations["adaptive"],abstentions=abstentions)
+        feedback=fmp_replay_feedback(feedback,day=day,trades=trades["adaptive"],evaluations=evaluations["adaptive"],abstentions=abstentions,timing=timing)
     return {"date":day,"phase":"discovery" if training else "replay",
             "ben_feedback":feedback,
             "counts":dict(counts),"events":events,"oracle_windows_on_event_paths":windows,
