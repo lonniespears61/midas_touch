@@ -102,6 +102,18 @@ def canonical_news_observations(db,reference,start,through,as_of,*,require_inges
     exclude a relevant row whose actual ingestion was after its decision.
     """
     instrument=getattr(reference.contract,"underlying",reference.contract.provider_id)
+    return canonical_news_for_instrument(db,instrument,start,through,as_of,
+                                         require_ingested=require_ingested)
+
+
+def canonical_news_for_instrument(db,instrument,start,through,as_of,*,require_ingested=False):
+    """Shared canonical news selection for an independently resolved symbol.
+
+    Historical bar research must not fabricate a VerifiedQuote to use this.
+    Caller owns exact dated instrument identity and coverage verification.
+    """
+    if not isinstance(instrument,str) or not instrument.strip():
+        raise ValueError("Exact news instrument required")
     rows=db.execute("""SELECT id,version,payload,ingested_at,story,seen_at FROM news_observations
         WHERE seen_at>? AND seen_at<=? ORDER BY id LIMIT ?""",
         (_iso(start),_iso(through),MAX_SAMPLES+1)).fetchall()

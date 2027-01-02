@@ -25,6 +25,51 @@ def _bucket(values):
     return next(iter(values)) if len(values)==1 else "mixed" if values else "none"
 
 
+def recorded_health(source,sources,start,as_of):
+    """Shared recorded polling coverage at the original decision clock."""
+    receipts=[]
+    healthy=True
+    stamp=as_of.timestamp()
+    begin=start.timestamp()
+    for ident,interval in sorted(sources.items()):
+        row=source.execute("""SELECT attempted,finished,state FROM poll_history
+            WHERE source=? AND attempted<=? ORDER BY attempted DESC LIMIT 1""",
+            (ident,stamp)).fetchone()
+        if row is None:
+            healthy=False
+            continue
+        attempted,finished,state=row
+        # Poll that finished after this observation was still in progress
+        # then. Do not backdate its success.
+        if (finished is None or not attempted<=finished<=stamp
+                or state!="ok" or stamp-finished>interval):
+            healthy=False
+        # Verify the entire requested interval, not merely current health.
+        anchor=source.execute("""SELECT attempted,finished,state FROM poll_history
+            WHERE source=? AND attempted<=? ORDER BY attempted DESC LIMIT 1""",
+            (ident,begin)).fetchone()
+        if anchor is None or anchor[1] is None or not anchor[0]<=anchor[1]<=begin or anchor[2]!="ok" or begin-anchor[1]>interval:
+            healthy=False
+        else:
+            prior=anchor[1]
+            receipts.append([ident,*anchor])
+            for a,f,state_at in source.execute("""SELECT attempted,finished,state FROM poll_history
+                WHERE source=? AND attempted>? AND attempted<=? ORDER BY attempted""",
+                (ident,anchor[0],stamp)):
+                if f is None or not a<=f<=stamp or state_at!="ok" or f-prior>interval:
+                    healthy=False
+                    break
+                receipts.append([ident,a,f,state_at])
+                prior=f
+            if stamp-prior>interval:
+                healthy=False
+        if finished is not None and attempted<=finished<=stamp:
+            receipts.append([ident,attempted,finished,state])
+        else:
+            receipts.append([ident,attempted,None,"unknown_at_clock"])
+    return ("recent_success" if healthy else "degraded"),receipts
+
+
 class CronkiteTriggerContext:
     """Read-only callbacks for the existing pattern-learning service.
 
@@ -72,47 +117,7 @@ class CronkiteTriggerContext:
         return cls(evidence,json.loads(Path(path).read_text(encoding="utf-8-sig")))
 
     def _health(self,start,as_of):
-        receipts=[]
-        healthy=True
-        stamp=as_of.timestamp()
-        begin=start.timestamp()
-        for ident,interval in sorted(self.sources.items()):
-            row=self.source.execute("""SELECT attempted,finished,state FROM poll_history
-                WHERE source=? AND attempted<=? ORDER BY attempted DESC LIMIT 1""",
-                (ident,stamp)).fetchone()
-            if row is None:
-                healthy=False
-                continue
-            attempted,finished,state=row
-            # Poll that finished after this observation was still in progress
-            # then. Do not backdate its success.
-            if (finished is None or not attempted<=finished<=stamp
-                    or state!="ok" or stamp-finished>interval):
-                healthy=False
-            # Verify the entire requested interval, not merely current health.
-            anchor=self.source.execute("""SELECT attempted,finished,state FROM poll_history
-                WHERE source=? AND attempted<=? ORDER BY attempted DESC LIMIT 1""",
-                (ident,begin)).fetchone()
-            if anchor is None or anchor[1] is None or not anchor[0]<=anchor[1]<=begin or anchor[2]!="ok" or begin-anchor[1]>interval:
-                healthy=False
-            else:
-                prior=anchor[1]
-                receipts.append([ident,*anchor])
-                for a,f,state_at in self.source.execute("""SELECT attempted,finished,state FROM poll_history
-                    WHERE source=? AND attempted>? AND attempted<=? ORDER BY attempted""",
-                    (ident,anchor[0],stamp)):
-                    if f is None or not a<=f<=stamp or state_at!="ok" or f-prior>interval:
-                        healthy=False
-                        break
-                    receipts.append([ident,a,f,state_at])
-                    prior=f
-                if stamp-prior>interval:
-                    healthy=False
-            if finished is not None and attempted<=finished<=stamp:
-                receipts.append([ident,attempted,finished,state])
-            else:
-                receipts.append([ident,attempted,None,"unknown_at_clock"])
-        return ("recent_success" if healthy else "degraded"),receipts
+        return recorded_health(self.source,self.sources,start,as_of)
 
     def _read(self,reference,start,as_of):
         if not isinstance(reference,VerifiedQuote):
