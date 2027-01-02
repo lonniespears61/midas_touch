@@ -363,7 +363,7 @@ def matched_news_feedback(ledger, *, since, through, after=None, limit=128):
     return result
 
 
-def fmp_replay_feedback(state, *, day, trades, evaluations, abstentions=()):
+def fmp_replay_feedback(state, *, day, trades, evaluations, abstentions=(), timing=None):
     """Advance offline gross-only feedback after a complete replay day.
 
     This namespace is separate from prospective grades and actual fills.
@@ -412,6 +412,18 @@ def fmp_replay_feedback(state, *, day, trades, evaluations, abstentions=()):
             p[field]+=row[field]
         if day not in p["days"]:p["days"].append(day)
         p["identities"]=list(dict.fromkeys(p["identities"]+row["identities"]))[:2]
+    # Timing labels are signed counterfactuals, not realized episode P&L.
+    for cohort, rows in (timing or {}).items():
+        if cohort not in ("entry_timing", "hold_timing"):
+            raise ValueError("Unknown timing cohort")
+        dest=out.setdefault(cohort,{})
+        for key,row in rows.items():
+            if row["n"]<=0 or not 0<=row["wins"]<=row["n"] or not math.isfinite(row["sum"]):
+                raise ValueError("Invalid timing evidence")
+            p=dest.setdefault(key,dict(n=0,wins=0,sum=0.0,days=[],identities=[]))
+            for field in ("n","wins","sum"):p[field]+=row[field]
+            if day not in p["days"]:p["days"].append(day)
+            p["identities"]=list(dict.fromkeys(p["identities"]+row["identities"]))[:2]
     out["through"]=day
     out["provenance"]="historical_ohlcv_hypothetical_gross"
     return out
